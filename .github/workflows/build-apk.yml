@@ -131,25 +131,52 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install NDK r26d and export ANDROID_NDK_HOME
+      - name: Configure Android SDK, accept licenses, and install platform + NDK r26d
         run: |
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          if [ -z "${SDK_ROOT}" ]; then
-            echo "::error::Neither ANDROID_SDK_ROOT nor ANDROID_HOME is set after setup-android."
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "${SDK_ROOT}" ]; then
+            echo "::error::Android SDK directory not found: ${SDK_ROOT}"
             exit 1
           fi
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "ndk;26.3.11579264"
+
+          SDKMANAGER=""
+          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          elif command -v sdkmanager > /dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          else
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "${SDKMANAGER}" ] || [ ! -x "${SDKMANAGER}" ]; then
+            echo "::error::Executable sdkmanager not found under ${SDK_ROOT} or on PATH."
+            exit 1
+          fi
+
+          echo "Using SDK_ROOT=${SDK_ROOT}"
+          echo "Using SDKMANAGER=${SDKMANAGER}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "$(dirname "${SDKMANAGER}")" >> "$GITHUB_PATH"
+          echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
+
+          # Accept SDK licenses without installing unrelated add-ons.
+          set +o pipefail
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null
+          set -o pipefail
+
+          # Install only the required Android SDK components using valid package IDs (no obsolete 'tools').
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" \
+            "platform-tools" \
+            "platforms;android-24" \
+            "ndk;26.3.11579264"
+
           NDK_DIR="${SDK_ROOT}/ndk/26.3.11579264"
           if [ ! -d "${NDK_DIR}" ]; then
             echo "::error::Expected NDK directory not found: ${NDK_DIR}"
             exit 1
           fi
           echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
-          echo "Configured ANDROID_NDK_HOME=${NDK_DIR}"
+          echo "Configured ANDROID_HOME=${SDK_ROOT}, ANDROID_SDK_ROOT=${SDK_ROOT}, ANDROID_NDK_HOME=${NDK_DIR}"
 
       - name: Install Rust toolchain with Android targets
         uses: dtolnay/rust-toolchain@stable
