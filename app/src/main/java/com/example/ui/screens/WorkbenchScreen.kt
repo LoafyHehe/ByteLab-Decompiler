@@ -118,6 +118,21 @@ fun WorkbenchScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    Text(
+                        text = "Cert Pin: ${securityReport.pinStatus.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (securityReport.pinStatus == com.example.core.security.SignatureVerifier.PinStatus.RELEASE_PIN_VERIFIED) ProvenanceEmerald else SignalAmber
+                    )
+                    Text(
+                        text = "Asset Manifest: ${securityReport.manifestVerifiedCount}/${securityReport.manifestTotalCount} verified • ABI lib: ${securityReport.nativeLibAbiStatus.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Native ops executed: ${if (securityReport.executedNativeOps.isEmpty()) "none (Kotlin path)" else securityReport.executedNativeOps.sorted().joinToString(", ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     if (securityReport.certDigests.isNotEmpty()) {
                         Text(
                             text = "Signer SHA-256: ${securityReport.certDigests.first().take(20)}…",
@@ -338,7 +353,12 @@ fun WorkbenchScreen(
                         Icon(
                             Icons.Rounded.Usb,
                             contentDescription = "Shizuku access status",
-                            tint = if (shizukuStatus == ShizukuAccessManager.Status.GRANTED) ProvenanceEmerald else ElectricCyan,
+                            tint = when (shizukuStatus) {
+                                ShizukuAccessManager.Status.SERVICE_CONNECTED -> ProvenanceEmerald
+                                ShizukuAccessManager.Status.PERMISSION_GRANTED_DISCONNECTED,
+                                ShizukuAccessManager.Status.RUNNING_PERMISSION_REQUIRED -> SignalAmber
+                                else -> ElectricCyan
+                            },
                             modifier = Modifier.size(18.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {

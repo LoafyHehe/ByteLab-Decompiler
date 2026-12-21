@@ -9,7 +9,15 @@ import com.example.core.engine.backends.ReactNativeBackend
 import com.example.core.engine.backends.ReconstructionBackend
 import com.example.core.engine.backends.SmaliBackend
 import com.example.core.engine.backends.UnityBackend
+import com.example.core.nativecore.NativeBridge
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Coordinates all 8 specialized reconstruction backends plus the raw/AXML/hex fallback inspector.
@@ -191,6 +199,27 @@ class BackendManager(
             )
         }
 
+        if (node.kind == NodeKind.RESOURCE_TABLE || rawPath.endsWith(".arsc")) {
+            val arscReport = inspectArscTable(rawPath, bytes, node.sizeBytes)
+            return ReconstructionOutput(
+                backend = BackendType.RAW_INFO,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = arscReport,
+                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                confidence = 0.90f,
+                metadataNotes = listOf(
+                    if (NativeBridge.executedNativeOperations().contains("arsc_header")) {
+                        "ARSC header inspected via Rust native core."
+                    } else {
+                        "ARSC header inspected via Kotlin fallback parser."
+                    }
+                ),
+                availableBackends = listOf(BackendType.RAW_INFO),
+                durationMs = System.currentTimeMillis() - startMs
+            )
+        }
+
         val looksText = bytes.isNotEmpty() && isLikelyUtf8Text(bytes)
         val body = if (looksText) {
             String(bytes, Charsets.UTF_8)
@@ -287,5 +316,43 @@ class BackendManager(
             i += 16
         }
         return sb.toString()
+    }
+
+    internal fun inspectArscTable(path: String, bytes: ByteArray, sizeBytes: Long): String {
+        if (NativeBridge.isAvailable) {
+            val raw = NativeBridge.inspectArscHeaderJson(bytes)
+            if (raw != null) {
+                val report = runCatching {
+                    val obj = Json.parseToJsonElement(raw).jsonObject
+                    val isArsc = obj["is_arsc"]?.jsonPrimitive?.booleanOrNull == true
+                    val hdrSize = obj["header_size"]?.jsonPrimitive?.intOrNull ?: 0
+                    val declSize = obj["declared_size"]?.jsonPrimitive?.intOrNull ?: 0
+                    val pkgCount = obj["package_count"]?.jsonPrimitive?.intOrNull ?: 0
+                    buildString {
+                        appendLine("// ByteLab Resource Table Inspector (Rust Native Core)")
+                        appendLine("// Path          : $path ($sizeBytes bytes)")
+                        appendLine("// Valid ARSC    : $isArsc")
+                        appendLine("// Header Size   : $hdrSize bytes")
+                        appendLine("// Declared Size : $declSize bytes")
+                        appendLine("// Package Count : $pkgCount")
+                    }
+                }.getOrNull()
+                if (report != null) return report
+            }
+        }
+        if (bytes.size < 12) return "// Malformed or truncated ARSC resource table ($path: ${bytes.size} bytes)"
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val chunkType = buf.getShort(0).toInt() and 0xFFFF
+        val headerSize = buf.getShort(2).toInt() and 0xFFFF
+        val declaredSize = buf.getInt(4).toLong() and 0xFFFFFFFFL
+        val pkgCount = buf.getInt(8).toLong() and 0xFFFFFFFFL
+        return buildString {
+            appendLine("// ByteLab Resource Table Inspector (Kotlin Fallback)")
+            appendLine("// Path          : $path ($sizeBytes bytes)")
+            appendLine("// Valid ARSC    : ${chunkType == 0x0002} (type=0x${chunkType.toString(16)})")
+            appendLine("// Header Size   : $headerSize bytes")
+            appendLine("// Declared Size : $declaredSize bytes")
+            appendLine("// Package Count : $pkgCount")
+        }
     }
 }

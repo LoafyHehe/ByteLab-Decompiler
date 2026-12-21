@@ -1,0 +1,270 @@
+# ByteLab — Final Integration and Verification Pass
+
+You have completed the second major development pass on ByteLab. Now perform a focused final engineering pass to correct the remaining issues identified during an independent source-code review.
+
+**Do not restart the project. Do not replace the existing architecture. Preserve all working implementations, existing UI, and the current application identity.**
+
+The objective is to finish integration and verification, not generate more files just to make the project appear complete.
+
+## 1. Fix the GitHub Actions Rust-to-APK dependency
+
+File: `.github/workflows/build-apk.yml`
+
+The current `build-bytelab` job only depends on `reference-corpus`, despite requiring the Rust library produced by `build-rust-core`.
+
+Correct this.
+
+Requirements:
+
+- Make `build-bytelab` depend on both `reference-corpus` and `build-rust-core`.
+- Do not allow the APK build to start before the Rust build finishes.
+- Remove `continue-on-error: true` from the required Rust artifact download.
+- Fail the APK build if the Rust artifact is missing.
+- Verify that the expected `.so` libraries exist for every supported ABI:
+  - `arm64-v8a`
+  - `armeabi-v7a`
+  - `x86_64`
+- Verify that the libraries are actually packaged inside the resulting APK.
+- Make the workflow fail if any required library is absent.
+
+The APK must not silently succeed with Kotlin fallback when the workflow is supposed to produce a native-enabled build.
+
+Keep local development fallback functionality available when a developer deliberately builds without the native library.
+
+## 2. Add reproducible Rust dependency management
+
+The `native-rust` project currently has no committed `Cargo.lock`.
+
+Requirements:
+
+- Generate and commit `native-rust/Cargo.lock`.
+- Pin and verify the dependency resolution.
+- Run `cargo test --locked`.
+- Remove the fallback pattern `cargo test --locked || cargo test`.
+- Make dependency or lockfile errors visible.
+- Ensure the Android target builds use the same locked dependency versions as host tests.
+
+Do not silently resolve a different dependency graph when the locked build fails.
+
+## 3. Finish actual Rust/JNI integration
+
+The Rust crate currently provides archive, DEX, AXML, ARSC, integrity, diagnostics, and sentinel modules.
+
+However, most native inspection functions aren't called by the main Android engine.
+
+Connect the native operations to the existing Kotlin architecture.
+
+### Required integration
+
+**Archive inspection**
+- Connect native archive inspection to the archive inspection pipeline.
+- Preserve streaming and bounded-memory behavior.
+- Avoid loading entire archives into memory just to call JNI.
+
+**DEX**
+- Connect native DEX header inspection to the DEX indexing pipeline.
+- Validate the header before passing data to subsequent parsing operations.
+- Preserve dexlib2 and JADX as the actual class/method analysis tools.
+
+**AXML**
+- Connect native binary XML validation and inspection to the existing AXML decoder.
+- Use the native implementation as an actual validation or parsing component, not an unused API.
+
+**ARSC**
+- Connect native resource-table inspection to the existing resource inspection pipeline.
+
+**Integrity and diagnostics**
+- Connect native SHA-256 and diagnostics functions where they provide useful functionality.
+
+**Sentinel**
+- Preserve the existing Kotlin fallback.
+- Ensure native and Kotlin sentinel results are consistent.
+- Never let native scanner failure bypass the Kotlin fallback.
+
+### Important
+
+Do not force every operation through JNI if doing so creates unnecessary copies or memory overhead.
+
+Use the native core where it provides a measurable benefit.
+
+Keep Kotlin fallback behavior reliable.
+
+Never claim that a native operation is active merely because `System.loadLibrary` succeeded.
+
+## 4. Add meaningful Rust unit tests
+
+The Rust crate currently has no actual unit tests.
+
+Add tests for:
+
+- ZIP path traversal rejection.
+- Null-byte rejection.
+- ZIP archive entry limits.
+- Malformed archive handling.
+- DEX header validation.
+- Invalid DEX sizes.
+- AXML header validation.
+- ARSC header validation.
+- Sentinel detection.
+- Sentinel detection across chunk boundaries.
+- SHA-256 correctness.
+- Malformed input handling.
+
+Use small deterministic byte fixtures.
+
+Tests must exercise the actual parser functions, not just verify that modules exist.
+
+Run them using `cargo test --locked`.
+
+## 5. Make release signature verification functional
+
+The existing `SignatureVerifier` defaults to an empty trusted certificate digest set.
+
+`ByteLabApp` currently creates `SecurityManager(context = this)` without providing a release certificate digest.
+
+Correct this.
+
+Requirements:
+
+- Add a proper release certificate SHA-256 configuration.
+- Allow the public certificate digest to be supplied through a Gradle property or CI environment variable.
+- Pass the configured digest into `SecurityManager`.
+- Never put private signing keys or passwords in source code.
+- Never treat an empty digest configuration as a successful release verification.
+- Show an explicit status such as `RELEASE PIN NOT CONFIGURED`.
+- Keep debug builds usable without pretending they have passed release verification.
+- Make release builds fail validation when the required trusted certificate digest is missing.
+
+Support certificate rotation through an explicitly configured set of trusted certificate digests.
+
+## 6. Improve packaged resource integrity verification
+
+The existing `IntegrityChecker` calculates the reference corpus SHA-256 but doesn't compare it against an expected trusted value.
+
+Improve this.
+
+Requirements:
+
+- Generate an integrity manifest during the build.
+- Include hashes for important packaged resources.
+- Verify the packaged files against the generated manifest.
+- Detect missing or unexpectedly modified assets.
+- Report the exact component that failed verification.
+- Verify that expected native libraries are present for the running ABI.
+- Distinguish unavailable optional components from verified components.
+
+Do not label an integrity check successful simply because a file exists.
+
+Remember that client-side checks can be bypassed. Keep the security system honest about its limitations.
+
+## 7. Finish Shizuku file access
+
+The current `ShizukuAccessManager` handles binder availability, permission requests, and status reporting.
+
+However, it does not provide actual privileged file operations.
+
+Implement the optional Shizuku file-access service using the appropriate supported Shizuku UserService and Binder/AIDL architecture.
+
+Requirements:
+
+- Implement a real connection to the Shizuku service.
+- Implement authorized file metadata and read operations.
+- Return file descriptors or streams safely.
+- Handle service disconnection and reconnection.
+- Handle permission revocation.
+- Close all file descriptors and streams.
+- Avoid blocking the main thread.
+- Do not require root.
+- Keep SAF and PackageManager fallbacks fully functional.
+- Make Shizuku optional.
+
+The UI must distinguish between:
+- Shizuku installed.
+- Shizuku running.
+- Permission granted.
+- Actual privileged service connected.
+- SAF fallback active.
+
+Do not display Shizuku file access as active when only permission status has been checked.
+
+## 8. Improve reference corpus validation
+
+Keep the current eight fixtures and their honest compilation status.
+
+Do not falsely report that optional frameworks were compiled.
+
+Improve validation by ensuring each available fixture is actually passed through the corresponding ByteLab backend in automated tests.
+
+Test:
+- Kotlin metadata extraction.
+- Java DEX class discovery.
+- Smali output.
+- ELF structure parsing.
+- Flutter artifact identification.
+- Unity metadata parsing.
+- React Native Hermes identification.
+- Godot PCK directory parsing.
+
+For unavailable external toolchains, retain explicit skipped statuses.
+
+Do not pretend that source-only fixtures are compiled APKs.
+
+## 9. Improve test coverage
+
+Preserve all existing 18 tests.
+
+Add tests for the newly integrated functionality:
+
+- Rust/JNI availability and fallback behavior.
+- Native parser integration.
+- Release certificate pin configuration.
+- Empty certificate configuration.
+- Resource hash mismatch detection.
+- Native library presence verification.
+- Shizuku permission lifecycle.
+- Shizuku service connection and disconnection.
+- SAF fallback after Shizuku failure.
+- Temporary-file cleanup after cancellation.
+- Correct backend selection and provenance.
+
+Use Robolectric where appropriate and actual Android instrumentation tests for functionality that cannot be accurately simulated.
+
+Do not write tests that only check class existence or non-null return values.
+
+## 10. Final build verification
+
+Run the following stages:
+
+1. `cargo test --locked`
+2. Build all supported Android Rust ABIs using cargo-ndk.
+3. Verify all expected native libraries.
+4. Run Android unit and Robolectric tests.
+5. Run the Gradle debug APK build.
+6. Inspect the APK ZIP contents.
+7. Verify the packaged native libraries.
+8. Verify the sentinel marker.
+9. Verify the reference corpus.
+10. Verify application identity and manifest.
+11. Verify the application can still start with and without optional Shizuku access.
+
+Do not report a successful native-enabled build if the `.so` files aren't packaged.
+
+## 11. Final report
+
+Provide:
+
+- Files created and modified.
+- Rust tests and results.
+- Android tests and results.
+- Build results.
+- Supported native ABIs actually packaged.
+- Release certificate pin configuration status.
+- Shizuku service functionality status.
+- Reference fixtures actually compiled.
+- Remaining unsupported features.
+- Actual memory measurements if available.
+- Final APK artifact location.
+
+**Final rule:** Preserve ByteLab's existing working features. Do not introduce unnecessary rewrites, fake functionality, empty classes, simulated test results, or misleading success messages.
+
+Finish the integration and verify the actual APK before declaring ByteLab complete.

@@ -1,5 +1,10 @@
 package com.example.core.engine
 
+import com.example.core.nativecore.NativeBridge
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -33,6 +38,17 @@ object AxmlDecoder {
 
     fun decode(bytes: ByteArray, maxOutputChars: Int = 180_000): String {
         if (bytes.size < 8) return "<!-- Empty or malformed AXML -->"
+        if (NativeBridge.isAvailable) {
+            val rawHeader = NativeBridge.inspectAxmlHeaderJson(bytes)
+            if (rawHeader != null) {
+                val isNativeAxml = runCatching {
+                    Json.parseToJsonElement(rawHeader).jsonObject["is_axml"]?.jsonPrimitive?.booleanOrNull
+                }.getOrNull()
+                if (isNativeAxml == false) {
+                    return String(bytes, Charsets.UTF_8)
+                }
+            }
+        }
         if (!isBinaryXml(bytes)) {
             return String(bytes, Charsets.UTF_8)
         }

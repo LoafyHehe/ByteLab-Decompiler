@@ -139,27 +139,47 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
-      - name: Run Rust core unit tests (host)
+      - name: Verify committed Cargo.lock exists
         working-directory: native-rust
-        run: cargo test --locked || cargo test
+        run: |
+          if [ ! -f "Cargo.lock" ]; then
+            echo "::error::native-rust/Cargo.lock is required for reproducible locked builds. Generate and commit it with 'cargo generate-lockfile' before running CI."
+            exit 1
+          fi
 
-      - name: Build libbytelab_core.so via cargo-ndk
+      - name: Run Rust core unit tests (strictly locked)
+        working-directory: native-rust
+        run: cargo test --locked
+
+      - name: Build libbytelab_core.so for all required ABIs via cargo-ndk (strictly locked)
         working-directory: native-rust
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
         run: |
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release --locked
+
+      - name: Verify all required ABI .so libraries exist
+        run: |
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            LIB="app/src/main/jniLibs/${ABI}/libbytelab_core.so"
+            if [ ! -s "${LIB}" ]; then
+              echo "::error::Missing or empty required native library: ${LIB}"
+              exit 1
+            fi
+            ls -lh "${LIB}"
+          done
 
       - name: Upload compiled native libraries
         uses: actions/upload-artifact@v4
         with:
           name: bytelab-rust-jnilibs
           path: app/src/main/jniLibs/
+          if-no-files-found: error
           retention-days: 14
 
   build-bytelab:
     name: 9-10. Build ByteLab APK & Run Tests
-    needs: [ reference-corpus ]
+    needs: [ reference-corpus, build-rust-core ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -171,12 +191,22 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Download optional Rust native libraries (if built)
+      - name: Download required Rust native libraries (fails if missing)
         uses: actions/download-artifact@v4
-        continue-on-error: true
         with:
           name: bytelab-rust-jnilibs
           path: app/src/main/jniLibs
+
+      - name: Verify required native libraries before Gradle build
+        run: |
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            LIB="app/src/main/jniLibs/${ABI}/libbytelab_core.so"
+            if [ ! -s "${LIB}" ]; then
+              echo "::error::Required native library missing before Gradle build: ${LIB}"
+              exit 1
+            fi
+            echo "Verified pre-build native lib: ${LIB}"
+          done
 
       - name: Ensure gradlew is executable
         run: chmod +x ./gradlew || true
@@ -184,22 +214,46 @@ jobs:
       - name: 9a. Run unit & Robolectric verification tests
         run: bash ./gradlew :app:testDebugUnitTest --stacktrace
 
-      - name: 9b. Compile ByteLab Debug APK (independent of Unity)
+      - name: 9b. Compile ByteLab Debug APK (native-enabled, independent of Unity)
+        env:
+          BYTELAB_RELEASE_CERT_SHA256: ${{ vars.BYTELAB_RELEASE_CERT_SHA256 }}
         run: bash ./gradlew :app:assembleDebug --stacktrace
 
-      - name: 9c. Inspect built APK contents
+      - name: 9c. Verify APK contents and required packaged Rust ABIs
         run: |
           python3 - <<'PY'
-          import glob, zipfile
+          import glob, sys, zipfile
           apks = glob.glob("app/build/outputs/apk/debug/*.apk")
-          assert apks, "No debug APK produced"
-          with zipfile.ZipFile(apks[0]) as z:
-              names = z.namelist()
-              print("APK:", apks[0], "entries:", len(names))
-              for key in ["classes.dex", "AndroidManifest.xml", "assets/bytelab_sentinel.marker", "assets/reference-corpus/corpus-index.json"]:
-                  print(f"  {key}: {'OK' if key in names else 'MISSING'}")
-              sos = [n for n in names if n.endswith("libbytelab_core.so")]
-              print("  libbytelab_core.so:", sos if sos else "Not packaged (Kotlin fallback active)")
+          if not apks:
+              print("ERROR: No debug APK produced", file=sys.stderr)
+              sys.exit(1)
+          apk = apks[0]
+          required_entries = [
+              "classes.dex",
+              "AndroidManifest.xml",
+              "assets/bytelab_sentinel.marker",
+              "assets/reference-corpus/corpus-index.json",
+              "assets/integrity-manifest.json",
+          ]
+          required_abis = ["arm64-v8a", "armeabi-v7a", "x86_64"]
+          missing = []
+          with zipfile.ZipFile(apk) as z:
+              names = set(z.namelist())
+              print(f"APK: {apk} entries: {len(names)}")
+              for key in required_entries:
+                  ok = key in names
+                  print(f"  {key}: {'OK' if ok else 'MISSING'}")
+                  if not ok:
+                      missing.append(key)
+              for abi in required_abis:
+                  so_path = f"lib/{abi}/libbytelab_core.so"
+                  ok = so_path in names and z.getinfo(so_path).file_size > 0
+                  print(f"  {so_path}: {'OK' if ok else 'MISSING'}")
+                  if not ok:
+                      missing.append(so_path)
+          if missing:
+              print(f"ERROR: Missing required APK entries: {missing}", file=sys.stderr)
+              sys.exit(1)
           PY
 
       - name: 10. Upload ByteLab APK artifact
@@ -207,4 +261,5 @@ jobs:
         with:
           name: bytelab-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
           retention-days: 30

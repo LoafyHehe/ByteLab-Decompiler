@@ -148,6 +148,11 @@ fun CorpusMemoryScreen(
                             "Rust native core",
                             if (com.example.core.nativecore.NativeBridge.isAvailable) "Loaded (libbytelab_core.so)" else "Not packaged — Kotlin fallback"
                         )
+                        val executedOps = com.example.core.nativecore.NativeBridge.executedNativeOperations()
+                        BenchmarkRow(
+                            "Native ops run",
+                            if (executedOps.isEmpty()) "0 (Kotlin fallback used)" else executedOps.sorted().joinToString(", ")
+                        )
                         Text(
                             text = benchmarkResult.notes,
                             style = MaterialTheme.typography.labelSmall,

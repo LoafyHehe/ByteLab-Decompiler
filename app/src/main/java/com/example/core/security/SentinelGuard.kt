@@ -31,9 +31,7 @@ object SentinelGuard {
 
         // 1. Prefer Rust native sentinel scanner if libbytelab_core.so is packaged
         if (NativeBridge.isAvailable) {
-            val nativeHit = runCatching {
-                NativeBridge.scanFileForSentinel(file.absolutePath, SENTINEL_MARKER)
-            }.getOrNull()
+            val nativeHit = NativeBridge.scanFileForSentinel(file.absolutePath, SENTINEL_MARKER)
             if (nativeHit == true) {
                 return SentinelScanResult(
                     detected = true,
@@ -41,6 +39,7 @@ object SentinelGuard {
                     usedNativeScanner = true
                 )
             }
+            // If native returned false or null (error), fall through to Kotlin scan for defense-in-depth
         }
 
         // 2. Kotlin streaming fallback (handles single files and multidex APKs)

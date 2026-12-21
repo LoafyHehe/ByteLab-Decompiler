@@ -8,6 +8,7 @@ import com.example.core.engine.SourceReconstructionEngine
 import com.example.core.engine.WorkspacePaths
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.security.SecurityManager
+import com.example.core.security.SignatureVerifier
 import com.example.data.ByteLabDatabase
 import com.example.data.ByteLabRepository
 
@@ -45,7 +46,8 @@ class ByteLabApp : Application() {
         )
         val db = ByteLabDatabase.getInstance(this)
         repository = ByteLabRepository(db.byteLabDao())
-        securityManager = SecurityManager(context = this)
+        val releasePins = SignatureVerifier.parseCertDigestPins(BuildConfig.RELEASE_CERT_SHA256)
+        securityManager = SecurityManager(context = this, expectedReleaseCertSha256 = releasePins)
         securityManager.refresh(force = true)
         shizukuManager = ShizukuAccessManager(context = this)
         shizukuManager.register()

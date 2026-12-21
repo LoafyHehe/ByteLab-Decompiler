@@ -71,3 +71,60 @@ pub fn scan_file_for_sentinel(path: &str, marker: &str) -> bool {
         Err(_) => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    const MARKER: &str = "BYTELAB_SENTINEL_V1::7c9e2b4a8f10d63e5a9b1c4f8e2d7a05b3c6e9f1a4d8b2c7";
+
+    #[test]
+    fn detects_marker_in_slice_and_empty_is_false() {
+        assert!(bytes_contain_marker(format!("pre{MARKER}post").as_bytes(), MARKER.as_bytes()));
+        assert!(!bytes_contain_marker(b"clean bytes", MARKER.as_bytes()));
+        assert!(!bytes_contain_marker(b"anything", b""));
+    }
+
+    #[test]
+    fn detects_marker_across_chunk_boundary() {
+        let p = std::env::temp_dir().join(format!("bytelab_rust_sent_split_{}.bin", std::process::id()));
+        let mut data = vec![b'A'; CHUNK_SIZE - 12];
+        data.extend_from_slice(MARKER.as_bytes());
+        data.extend_from_slice(b"tail");
+        std::fs::write(&p, &data).unwrap();
+        let hit = scan_file_for_sentinel(p.to_str().unwrap(), MARKER);
+        let _ = std::fs::remove_file(&p);
+        assert!(hit);
+    }
+
+    #[test]
+    fn detects_marker_in_multidex_zip_and_passes_clean_zip() {
+        let p_hit = std::env::temp_dir().join(format!("bytelab_rust_sent_hit_{}.apk", std::process::id()));
+        {
+            let f = File::create(&p_hit).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default();
+            zw.start_file("classes.dex", opts).unwrap();
+            zw.write_all(b"clean primary").unwrap();
+            zw.start_file("classes2.dex", opts).unwrap();
+            zw.write_all(format!("x{MARKER}y").as_bytes()).unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(scan_file_for_sentinel(p_hit.to_str().unwrap(), MARKER));
+        let _ = std::fs::remove_file(&p_hit);
+
+        let p_clean = std::env::temp_dir().join(format!("bytelab_rust_sent_clean_{}.apk", std::process::id()));
+        {
+            let f = File::create(&p_clean).unwrap();
+            let mut zw = ZipWriter::new(f);
+            zw.start_file("classes.dex", SimpleFileOptions::default()).unwrap();
+            zw.write_all(b"ordinary dex").unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(!scan_file_for_sentinel(p_clean.to_str().unwrap(), MARKER));
+        let _ = std::fs::remove_file(&p_clean);
+    }
+}

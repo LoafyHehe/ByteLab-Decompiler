@@ -2,6 +2,13 @@ package com.example.core.engine
 
 import android.content.Context
 import android.net.Uri
+import com.example.core.nativecore.NativeBridge
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -80,11 +87,15 @@ class StreamingArchiveReader {
 
     /**
      * Computes SHA-256 hash of a local file using bounded streaming reads.
+     * Prefers Rust native SHA-256 when available and no cancellation callback is active.
      */
     fun hashFileStreaming(
         file: File,
         isCancelled: () -> Boolean = { false }
     ): String {
+        if (!isCancelled() && NativeBridge.isAvailable && file.exists() && file.canRead()) {
+            NativeBridge.sha256File(file.absolutePath)?.let { return it }
+        }
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(STREAM_BUFFER_SIZE)
         file.inputStream().buffered(STREAM_BUFFER_SIZE).use { input ->
@@ -102,11 +113,16 @@ class StreamingArchiveReader {
 
     /**
      * Streams central directory entries from a ZIP/APK/AAB without decompressing payloads.
+     * Uses Rust archive metadata inspection for compact archives (non-truncated JSON) and
+     * falls back to streaming ZipFile enumeration otherwise.
      */
     fun listEntriesLazily(
         archiveFile: File,
         maxEntries: Int = MAX_ARCHIVE_ENTRIES
     ): List<ArchiveEntryMeta> {
+        if (NativeBridge.isAvailable && archiveFile.exists() && archiveFile.canRead()) {
+            parseNativeArchiveEntries(archiveFile.absolutePath, maxEntries)?.let { return it }
+        }
         val result = ArrayList<ArchiveEntryMeta>(256)
         ZipFile(archiveFile).use { zip ->
             val entries = zip.entries()
@@ -128,6 +144,30 @@ class StreamingArchiveReader {
             }
         }
         return result
+    }
+
+    private fun parseNativeArchiveEntries(path: String, maxEntries: Int): List<ArchiveEntryMeta>? {
+        val raw = NativeBridge.inspectArchiveEntriesJson(path) ?: return null
+        return runCatching {
+            val root = Json.parseToJsonElement(raw).jsonObject
+            if (root["ok"]?.jsonPrimitive?.booleanOrNull != true) return null
+            // If Rust capped the JSON preview (e.g. >500 entries), use streaming ZipFile for the full list
+            if (root["truncated"]?.jsonPrimitive?.booleanOrNull == true) return null
+            val arr = root["entries"]?.jsonArray ?: return null
+            arr.take(maxEntries).mapNotNull { elem ->
+                val obj = elem.jsonObject
+                val entryPath = obj["path"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                val safe = sanitizeZipPath(entryPath) ?: return@mapNotNull null
+                ArchiveEntryMeta(
+                    path = safe,
+                    compressedSize = obj["compressed_size"]?.jsonPrimitive?.longOrNull ?: -1L,
+                    uncompressedSize = obj["uncompressed_size"]?.jsonPrimitive?.longOrNull ?: -1L,
+                    crc32 = obj["crc32"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    method = -1,
+                    isDirectory = safe.endsWith("/")
+                )
+            }
+        }.getOrNull()
     }
 
     /**

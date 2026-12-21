@@ -3,6 +3,12 @@ package com.example.core.engine
 import com.android.tools.smali.dexlib2.Opcodes
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
 import com.android.tools.smali.dexlib2.iface.ClassDef
+import com.example.core.nativecore.NativeBridge
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.RandomAccessFile
@@ -20,6 +26,30 @@ class DexBinaryParser {
      */
     fun readHeader(dexFile: File): DexHeaderInfo? {
         if (!dexFile.exists() || dexFile.length() < 112L) return null
+        // Validate via Rust native DEX header parser when packaged
+        if (NativeBridge.isAvailable) {
+            val nativeJson = NativeBridge.inspectDexHeaderJson(dexFile.absolutePath)
+            if (nativeJson != null) {
+                val parsed = runCatching {
+                    val obj = Json.parseToJsonElement(nativeJson).jsonObject
+                    val valid = obj["valid"]?.jsonPrimitive?.booleanOrNull == true
+                    if (!valid) return null // Reject malformed DEX before dexlib2 runs
+                    DexHeaderInfo(
+                        version = obj["version"]?.jsonPrimitive?.content ?: "unknown",
+                        fileSize = obj["file_size"]?.jsonPrimitive?.intOrNull ?: return@runCatching null,
+                        headerSize = 112,
+                        isLittleEndian = true,
+                        stringCount = obj["string_ids_size"]?.jsonPrimitive?.intOrNull ?: 0,
+                        typeCount = obj["type_ids_size"]?.jsonPrimitive?.intOrNull ?: 0,
+                        protoCount = obj["proto_ids_size"]?.jsonPrimitive?.intOrNull ?: 0,
+                        fieldCount = obj["field_ids_size"]?.jsonPrimitive?.intOrNull ?: 0,
+                        methodCount = obj["method_ids_size"]?.jsonPrimitive?.intOrNull ?: 0,
+                        classCount = obj["class_defs_size"]?.jsonPrimitive?.intOrNull ?: 0
+                    )
+                }.getOrNull()
+                if (parsed != null) return parsed
+            }
+        }
         return runCatching {
             val header = ByteArray(112)
             RandomAccessFile(dexFile, "r").use { raf ->
@@ -33,6 +63,7 @@ class DexBinaryParser {
             val fileSize = buf.int
             val headerSize = buf.int
             val endianTag = buf.int
+            if (fileSize < 112 || fileSize.toLong() > dexFile.length()) return null
             buf.position(56)
             val stringIdsSize = buf.int
             buf.int // stringIdsOff

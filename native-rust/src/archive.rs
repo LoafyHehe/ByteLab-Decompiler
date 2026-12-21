@@ -100,3 +100,80 @@ pub fn inspect_archive(path: &str) -> ArchiveSummary {
         error: None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("bytelab_rust_arch_{}_{}", std::process::id(), name))
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_null_bytes() {
+        assert_eq!(sanitize_zip_path("../../etc/passwd"), None);
+        assert_eq!(sanitize_zip_path("foo/../bar.dex"), None);
+        assert_eq!(sanitize_zip_path("classes\0.dex"), None);
+        assert_eq!(sanitize_zip_path(""), None);
+        assert_eq!(sanitize_zip_path("/"), None);
+        assert_eq!(
+            sanitize_zip_path("/res\\values\\strings.xml").as_deref(),
+            Some("res/values/strings.xml")
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_archive() {
+        let p = temp_path("bad.apk");
+        std::fs::write(&p, b"not a zip archive payload").unwrap();
+        let report = inspect_archive(p.to_str().unwrap());
+        let _ = std::fs::remove_file(&p);
+        assert!(!report.ok);
+        assert!(report.error.is_some());
+    }
+
+    #[test]
+    fn inspects_valid_zip_and_filters_unsafe_entries() {
+        let p = temp_path("valid.apk");
+        {
+            let f = File::create(&p).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default();
+            zw.start_file("classes.dex", opts).unwrap();
+            zw.write_all(b"dex\n039\0payload").unwrap();
+            zw.start_file("../evil.sh", opts).unwrap();
+            zw.write_all(b"echo bad").unwrap();
+            zw.finish().unwrap();
+        }
+        let report = inspect_archive(p.to_str().unwrap());
+        let _ = std::fs::remove_file(&p);
+        assert!(report.ok);
+        assert_eq!(report.entry_count, 2);
+        assert_eq!(report.entries.len(), 1);
+        assert_eq!(report.entries[0].path, "classes.dex");
+    }
+
+    #[test]
+    fn caps_returned_entries_below_limit() {
+        let p = temp_path("many.zip");
+        {
+            let f = File::create(&p).unwrap();
+            let mut zw = ZipWriter::new(f);
+            let opts = SimpleFileOptions::default();
+            for i in 0..515 {
+                zw.start_file(format!("a/f{i}.txt"), opts).unwrap();
+                zw.write_all(b"x").unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        let report = inspect_archive(p.to_str().unwrap());
+        let _ = std::fs::remove_file(&p);
+        assert!(report.ok);
+        assert_eq!(report.entry_count, 515);
+        assert_eq!(report.entries.len(), 500);
+        assert!(report.truncated);
+    }
+}

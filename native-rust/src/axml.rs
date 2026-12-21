@@ -50,3 +50,30 @@ pub fn inspect_axml_header(bytes: &[u8]) -> AxmlHeaderInfo {
         error: None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_valid_axml_with_string_pool() {
+        let mut buf = vec![0u8; 20];
+        buf[0..2].copy_from_slice(&0x0003u16.to_le_bytes()); // RES_XML_TYPE
+        buf[2..4].copy_from_slice(&8u16.to_le_bytes());      // header_size
+        buf[4..8].copy_from_slice(&20u32.to_le_bytes());     // declared_size
+        buf[8..10].copy_from_slice(&0x0001u16.to_le_bytes()); // RES_STRING_POOL_TYPE
+        buf[16..20].copy_from_slice(&7u32.to_le_bytes());     // string_count
+        let info = inspect_axml_header(&buf);
+        assert!(info.is_axml);
+        assert_eq!(info.header_size, 8);
+        assert_eq!(info.declared_size, 20);
+        assert_eq!(info.string_pool_count, 7);
+    }
+
+    #[test]
+    fn rejects_short_and_non_axml_buffers() {
+        assert!(!inspect_axml_header(b"<xml").is_axml);
+        assert!(inspect_axml_header(b"<xml").error.is_some());
+        assert!(!inspect_axml_header(b"<?xml ve").is_axml);
+    }
+}

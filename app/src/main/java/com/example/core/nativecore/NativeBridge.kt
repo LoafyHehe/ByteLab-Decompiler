@@ -1,15 +1,23 @@
 package com.example.core.nativecore
 
+import java.util.Collections
+
 /**
  * Safe JNI bridge into the optional Rust native core (libbytelab_core.so).
- * Automatically falls back to pure-Kotlin implementations if the native shared library
- * has not been compiled for the current ABI or test JVM environment.
+ * Tracks which specific operations actually ran natively rather than claiming
+ * native acceleration solely because System.loadLibrary succeeded.
  */
 object NativeBridge {
     val isAvailable: Boolean = runCatching {
         System.loadLibrary("bytelab_core")
         true
     }.getOrDefault(false)
+
+    private val nativeOpsExecuted: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
+
+    @Volatile
+    var lastNativeError: String? = null
+        private set
 
     @JvmStatic
     external fun nativeDiagnosticsJson(): String
@@ -32,12 +40,57 @@ object NativeBridge {
     @JvmStatic
     external fun nativeInspectArscHeader(bytes: ByteArray): String
 
-    fun scanFileForSentinel(path: String, marker: String): Boolean =
-        if (isAvailable) nativeScanFileForSentinel(path, marker) else false
+    fun scanFileForSentinel(path: String, marker: String): Boolean? = invokeNative("sentinel") {
+        nativeScanFileForSentinel(path, marker)
+    }
 
-    fun diagnosticsJson(): String? =
-        if (isAvailable) runCatching { nativeDiagnosticsJson() }.getOrNull() else null
+    fun diagnosticsJson(): String? = invokeNative("diagnostics") {
+        nativeDiagnosticsJson()
+    }
 
-    fun sha256File(path: String): String? =
-        if (isAvailable) runCatching { nativeSha256File(path) }.getOrNull() else null
+    fun sha256File(path: String): String? = invokeNative("sha256") {
+        nativeSha256File(path).takeIf { it.length == 64 && !it.startsWith("error") }
+    }
+
+    fun inspectArchiveEntriesJson(path: String): String? = invokeNative("archive") {
+        nativeInspectArchiveEntries(path)
+    }
+
+    fun inspectDexHeaderJson(path: String): String? = invokeNative("dex_header") {
+        nativeInspectDexHeader(path)
+    }
+
+    fun inspectAxmlHeaderJson(bytes: ByteArray): String? = invokeNative("axml_header") {
+        val slice = if (bytes.size > 4096) bytes.copyOf(4096) else bytes
+        nativeInspectAxmlHeader(slice)
+    }
+
+    fun inspectArscHeaderJson(bytes: ByteArray): String? = invokeNative("arsc_header") {
+        val slice = if (bytes.size > 1024) bytes.copyOf(1024) else bytes
+        nativeInspectArscHeader(slice)
+    }
+
+    /**
+     * Returns names of operations that genuinely executed through JNI in this session.
+     */
+    fun executedNativeOperations(): Set<String> = synchronized(nativeOpsExecuted) {
+        LinkedHashSet(nativeOpsExecuted)
+    }
+
+    fun clearTelemetry() {
+        nativeOpsExecuted.clear()
+        lastNativeError = null
+    }
+
+    private inline fun <T> invokeNative(opName: String, block: () -> T): T? {
+        if (!isAvailable) return null
+        return try {
+            val res = block()
+            nativeOpsExecuted.add(opName)
+            res
+        } catch (t: Throwable) {
+            lastNativeError = "$opName: ${t.javaClass.simpleName}: ${t.message}"
+            null
+        }
+    }
 }
