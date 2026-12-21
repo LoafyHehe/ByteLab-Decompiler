@@ -42,6 +42,8 @@ class BackendManager(
         BackendType.GODOT to godotBackend
     )
 
+    private val fallbackStubKeys = java.util.Collections.synchronizedSet(HashSet<String>())
+
     suspend fun reconstructNode(
         workspaceArchive: File,
         tempDexDir: File,
@@ -54,15 +56,20 @@ class BackendManager(
         val cacheKey = "${node.projectId}|${node.virtualPath}|${targetType.id}"
 
         cacheManager.getCode(cacheKey)?.let { cached ->
+            val wasFallback = fallbackStubKeys.contains(cacheKey)
             return ReconstructionOutput(
                 backend = targetType,
                 title = node.displayName,
                 virtualPath = node.virtualPath,
                 content = cached,
-                provenance = provenanceFor(node, targetType),
-                confidence = node.confidence,
-                metadataNotes = listOf("Served from bounded LRU / disk-spill cache."),
-                availableBackends = availableBackendsFor(node, classSummary)
+                provenance = if (wasFallback) SourceProvenance.GENERATED_APPROXIMATION else provenanceFor(node, targetType),
+                confidence = if (wasFallback) 0.45f else node.confidence,
+                metadataNotes = buildList {
+                    add("Served from bounded LRU / disk-spill cache.")
+                    if (wasFallback) add("Fallback structural stub (full decompilation was unavailable).")
+                },
+                availableBackends = availableBackendsFor(node, classSummary),
+                isFallbackStub = wasFallback
             )
         }
 
@@ -80,6 +87,11 @@ class BackendManager(
         }
 
         if (!output.isTruncated && output.content.length <= 512_000) {
+            if (output.isFallbackStub) {
+                fallbackStubKeys.add(cacheKey)
+            } else {
+                fallbackStubKeys.remove(cacheKey)
+            }
             cacheManager.putCode(cacheKey, output.content)
         }
         return output
@@ -223,6 +235,23 @@ class BackendManager(
         backend == BackendType.JAVA || backend == BackendType.SMALI -> SourceProvenance.DECOMPILED_REPRESENTATION
         backend == BackendType.KOTLIN -> SourceProvenance.RECONSTRUCTED_METADATA
         backend == BackendType.NATIVE_CPP || backend == BackendType.FLUTTER -> SourceProvenance.GENERATED_APPROXIMATION
+        backend == BackendType.UNITY -> if (node.rawArchivePath?.endsWith(".cs") == true) {
+            SourceProvenance.ORIGINAL_SOURCE
+        } else if (node.rawArchivePath?.contains("global-metadata.dat") == true || node.rawArchivePath?.endsWith(".dll") == true) {
+            SourceProvenance.RECONSTRUCTED_METADATA
+        } else {
+            SourceProvenance.GENERATED_APPROXIMATION
+        }
+        backend == BackendType.REACT_NATIVE -> if (node.rawArchivePath?.endsWith(".ts") == true || node.rawArchivePath?.endsWith(".tsx") == true) {
+            SourceProvenance.ORIGINAL_SOURCE
+        } else {
+            SourceProvenance.GENERATED_APPROXIMATION
+        }
+        backend == BackendType.GODOT -> if (node.rawArchivePath?.endsWith(".pck") == true) {
+            SourceProvenance.RECONSTRUCTED_METADATA
+        } else {
+            SourceProvenance.ORIGINAL_SOURCE
+        }
         else -> node.provenance
     }
 

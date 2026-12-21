@@ -3,6 +3,7 @@ package com.example.core.engine
 import android.util.LruCache
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Bounded LRU cache system with byte-weighted eviction and optional disk spill cache.
@@ -11,6 +12,8 @@ import java.security.MessageDigest
 class CacheManager(
     private val spillDir: File? = null
 ) {
+    private val hits = AtomicLong(0L)
+    private val misses = AtomicLong(0L)
     private val baseCodeLimitKb = 8 * 1024       // 8 MB cap for decompiled source views
     private val baseMetaLimitKb = 3 * 1024       // 3 MB cap for archive/resource metadata
     private val baseNodeLimitKb = 1 * 1024       // 1 MB cap for frequently accessed nodes
@@ -37,15 +40,25 @@ class CacheManager(
     }
 
     fun getCode(key: String): String? {
-        codeCache.get(key)?.let { return it }
+        codeCache.get(key)?.let {
+            hits.incrementAndGet()
+            return it
+        }
         // Attempt bounded disk-spill read (ignore oversized > 1.5 MB entries)
-        val file = spillFileFor(key) ?: return null
-        if (!file.exists() || file.length() > MAX_DISK_SPILL_BYTES) return null
+        val file = spillFileFor(key)
+        if (file == null || !file.exists() || file.length() > MAX_DISK_SPILL_BYTES) {
+            misses.incrementAndGet()
+            return null
+        }
         return runCatching {
             val text = file.readText(Charsets.UTF_8)
             codeCache.put(key, text)
+            hits.incrementAndGet()
             text
-        }.getOrNull()
+        }.getOrElse {
+            misses.incrementAndGet()
+            null
+        }
     }
 
     fun putCode(key: String, content: String) {
@@ -102,6 +115,10 @@ class CacheManager(
     }
 
     fun totalUsedKb(): Int = codeCache.size() + metadataCache.size() + nodeCache.size()
+
+    fun hitsCount(): Long = hits.get()
+
+    fun missesCount(): Long = misses.get()
 
     fun totalLimitKb(): Int =
         ((baseCodeLimitKb + baseMetaLimitKb + baseNodeLimitKb) * activeMultiplier)

@@ -21,16 +21,18 @@ class StreamingArchiveReader {
 
     /**
      * Copies a SAF content URI to an app-private workspace file using a bounded 8 KB buffer,
-     * computing its SHA-256 digest in a single streaming pass.
+     * computing its SHA-256 digest in a single streaming pass. Writes atomically via a temp file.
      */
     fun copyUriToWorkspaceStreaming(
         context: Context,
         uri: Uri,
         destinationFile: File,
         maxBytes: Long = MAX_ARCHIVE_FILE_BYTES,
+        isCancelled: () -> Boolean = { false },
         onProgress: ((Long) -> Unit)? = null
     ): Pair<Long, String> {
         destinationFile.parentFile?.mkdirs()
+        val tempFile = File(destinationFile.parentFile, "${destinationFile.name}.part")
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(STREAM_BUFFER_SIZE)
         var totalWritten = 0L
@@ -38,25 +40,39 @@ class StreamingArchiveReader {
         val inputStream = context.contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("Unable to open selected document stream.")
 
-        inputStream.use { rawIn ->
-            BufferedInputStream(rawIn, STREAM_BUFFER_SIZE).use { input ->
-                FileOutputStream(destinationFile).use { out ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        totalWritten += read
-                        if (totalWritten > maxBytes) {
-                            destinationFile.delete()
-                            throw SecurityException("Archive exceeds safe inspection limit (${maxBytes / (1024 * 1024)} MB).")
+        try {
+            inputStream.use { rawIn ->
+                BufferedInputStream(rawIn, STREAM_BUFFER_SIZE).use { input ->
+                    FileOutputStream(tempFile).use { out ->
+                        while (true) {
+                            if (isCancelled() || Thread.currentThread().isInterrupted) {
+                                throw java.util.concurrent.CancellationException("Archive streaming cancelled.")
+                            }
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            totalWritten += read
+                            if (totalWritten > maxBytes) {
+                                throw SecurityException("Archive exceeds safe inspection limit (${maxBytes / (1024 * 1024)} MB).")
+                            }
+                            out.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            if (totalWritten % (256L * 1024L) < read) {
+                                onProgress?.invoke(totalWritten)
+                            }
                         }
-                        out.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                        if (totalWritten % (256L * 1024L) < read) {
-                            onProgress?.invoke(totalWritten)
-                        }
+                        out.fd.sync()
                     }
                 }
             }
+            if (destinationFile.exists()) destinationFile.delete()
+            if (!tempFile.renameTo(destinationFile)) {
+                tempFile.copyTo(destinationFile, overwrite = true)
+                tempFile.delete()
+            }
+        } catch (t: Throwable) {
+            tempFile.delete()
+            if (t is java.util.concurrent.CancellationException) destinationFile.delete()
+            throw t
         }
         val sha = digest.digest().joinToString("") { "%02x".format(it) }
         return totalWritten to sha
@@ -65,11 +81,17 @@ class StreamingArchiveReader {
     /**
      * Computes SHA-256 hash of a local file using bounded streaming reads.
      */
-    fun hashFileStreaming(file: File): String {
+    fun hashFileStreaming(
+        file: File,
+        isCancelled: () -> Boolean = { false }
+    ): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(STREAM_BUFFER_SIZE)
         file.inputStream().buffered(STREAM_BUFFER_SIZE).use { input ->
             while (true) {
+                if (isCancelled() || Thread.currentThread().isInterrupted) {
+                    throw java.util.concurrent.CancellationException("Hashing cancelled.")
+                }
                 val read = input.read(buffer)
                 if (read <= 0) break
                 digest.update(buffer, 0, read)
@@ -126,44 +148,58 @@ class StreamingArchiveReader {
     }
 
     /**
-     * Streams a single ZIP entry directly to an output file (e.g., temporary DEX or SO slice).
-     * Never trusts declared entry sizes; enforces actual byte count and expansion ratio limits.
+     * Streams a single ZIP entry directly to an output file atomically (tmp -> rename).
+     * Never trusts declared entry sizes; enforces actual byte count, expansion ratio, and cancellation.
      */
     fun extractEntryToFileBounded(
         archiveFile: File,
         entryPath: String,
         destinationFile: File,
-        maxBytes: Long = MAX_SINGLE_ENTRY_EXTRACT_BYTES
+        maxBytes: Long = MAX_SINGLE_ENTRY_EXTRACT_BYTES,
+        isCancelled: () -> Boolean = { false }
     ): Long {
         destinationFile.parentFile?.mkdirs()
-        ZipFile(archiveFile).use { zip ->
-            val entry: ZipEntry = zip.getEntry(entryPath)
-                ?: throw IllegalArgumentException("Entry not found: $entryPath")
-            val compressedRef = entry.compressedSize.coerceAtLeast(1L)
-            val buffer = ByteArray(STREAM_BUFFER_SIZE)
-            var total = 0L
+        val tempFile = File(destinationFile.parentFile, "${destinationFile.name}.part")
+        try {
+            ZipFile(archiveFile).use { zip ->
+                val entry: ZipEntry = zip.getEntry(entryPath)
+                    ?: throw IllegalArgumentException("Entry not found: $entryPath")
+                val compressedRef = entry.compressedSize.coerceAtLeast(1L)
+                val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                var total = 0L
 
-            zip.getInputStream(entry).use { input ->
-                FileOutputStream(destinationFile).use { out ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        total += read
-                        if (total > maxBytes) {
-                            destinationFile.delete()
-                            throw SecurityException("Entry $entryPath exceeds bounded extract limit.")
+                zip.getInputStream(entry).use { input ->
+                    FileOutputStream(tempFile).use { out ->
+                        while (true) {
+                            if (isCancelled() || Thread.currentThread().isInterrupted) {
+                                throw java.util.concurrent.CancellationException("Extraction cancelled.")
+                            }
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) {
+                                throw SecurityException("Entry $entryPath exceeds bounded extract limit.")
+                            }
+                            if (total > 1024L * 1024L && entry.compressedSize > 0 &&
+                                total / compressedRef > MAX_EXPANSION_RATIO
+                            ) {
+                                throw SecurityException("Potential ZIP bomb detected in $entryPath.")
+                            }
+                            out.write(buffer, 0, read)
                         }
-                        if (total > 1024L * 1024L && entry.compressedSize > 0 &&
-                            total / compressedRef > MAX_EXPANSION_RATIO
-                        ) {
-                            destinationFile.delete()
-                            throw SecurityException("Potential ZIP bomb detected in $entryPath.")
-                        }
-                        out.write(buffer, 0, read)
+                        out.fd.sync()
                     }
                 }
+                if (destinationFile.exists()) destinationFile.delete()
+                if (!tempFile.renameTo(destinationFile)) {
+                    tempFile.copyTo(destinationFile, overwrite = true)
+                    tempFile.delete()
+                }
+                return total
             }
-            return total
+        } catch (t: Throwable) {
+            tempFile.delete()
+            throw t
         }
     }
 

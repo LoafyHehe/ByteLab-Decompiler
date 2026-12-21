@@ -29,7 +29,10 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,7 +44,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,12 +65,15 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.MemorySnapshot
+import com.example.core.integration.ShizukuAccessManager
+import com.example.core.security.SecurityManager
 import com.example.data.ProjectEntity
 import com.example.ui.components.FrameworkBadge
 import com.example.ui.components.MemoryGaugeStrip
 import com.example.ui.components.MetricPill
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.formatBytes
+import com.example.ui.theme.AlertRose
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.theme.SignalAmber
@@ -73,13 +84,76 @@ fun WorkbenchScreen(
     activeProjectId: String?,
     memorySnapshot: MemorySnapshot,
     progress: AnalysisProgress,
+    securityReport: SecurityManager.SecurityReport,
+    shizukuStatus: ShizukuAccessManager.Status,
     onOpenDocumentClick: () -> Unit,
     onInspectSelfClick: () -> Unit,
     onSelectProject: (String) -> Unit,
     onDeleteProject: (String) -> Unit,
     onDismissProgress: () -> Unit,
+    onRefreshSecurity: () -> Unit,
+    onRequestShizuku: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showSecurityDialog by remember { mutableStateOf(false) }
+
+    if (showSecurityDialog) {
+        val secColor = when (securityReport.level) {
+            SecurityManager.SecurityLevel.NORMAL -> ProvenanceEmerald
+            SecurityManager.SecurityLevel.WARNING -> SignalAmber
+            SecurityManager.SecurityLevel.CRITICAL -> AlertRose
+        }
+        AlertDialog(
+            onDismissRequest = { showSecurityDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = secColor)
+                    Text("Security Posture: ${securityReport.level.label}")
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Build: ${if (securityReport.isDebugBuild) "Debug" else "Release"} • Native core: ${if (securityReport.nativeCoreLoaded) "Loaded (Rust)" else "Kotlin fallback"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (securityReport.certDigests.isNotEmpty()) {
+                        Text(
+                            text = "Signer SHA-256: ${securityReport.certDigests.first().take(20)}…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricCyan
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text("Evidence:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                    securityReport.reasons.forEach { reason ->
+                        Text(
+                            text = "• $reason",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = securityReport.disclaimer,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSecurityDialog = false }) {
+                    Text("Close")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onRefreshSecurity) {
+                    Text("Re-check")
+                }
+            }
+        )
+    }
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -200,6 +274,94 @@ fun WorkbenchScreen(
             )
         }
 
+        // Security Posture & Optional Shizuku Integration Strip
+        item(key = "security_shizuku_strip") {
+            val secColor = when (securityReport.level) {
+                SecurityManager.SecurityLevel.NORMAL -> ProvenanceEmerald
+                SecurityManager.SecurityLevel.WARNING -> SignalAmber
+                SecurityManager.SecurityLevel.CRITICAL -> AlertRose
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("security_status_chip")
+                        .clickable { showSecurityDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, secColor.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Shield, contentDescription = "Security status", tint = secColor, modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Integrity: ${securityReport.level.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = secColor,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (securityReport.nativeCoreLoaded) "Rust core active" else "Kotlin fallback",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("shizuku_status_chip")
+                        .clickable { onRequestShizuku() },
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Usb,
+                            contentDescription = "Shizuku access status",
+                            tint = if (shizukuStatus == ShizukuAccessManager.Status.GRANTED) ProvenanceEmerald else ElectricCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Shizuku",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = shizukuStatus.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Active Analysis Progress Banner
         item(key = "progress") {
             AnimatedVisibility(visible = progress !is AnalysisProgress.Idle) {
@@ -291,6 +453,28 @@ fun WorkbenchScreen(
                                     text = "Ready: ${progress.projectName} — switched to workspace.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = ProvenanceEmerald
+                                )
+                            }
+                        }
+                    }
+                    is AnalysisProgress.SentinelBlocked -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = AlertRose.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, AlertRose.copy(alpha = 0.6f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Shield, contentDescription = null, tint = AlertRose, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = progress.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AlertRose,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }

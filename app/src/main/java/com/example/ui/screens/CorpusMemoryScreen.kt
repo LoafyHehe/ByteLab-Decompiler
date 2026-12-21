@@ -139,9 +139,15 @@ fun CorpusMemoryScreen(
                         BenchmarkRow("Baseline heap", "%.2f MB".format(benchmarkResult.idleHeapMb))
                         BenchmarkRow("Archive inspection delta", "+%.2f MB".format(benchmarkResult.archiveInspectionDeltaMb))
                         BenchmarkRow("DEX indexing delta", "+%.2f MB".format(benchmarkResult.dexIndexingDeltaMb))
+                        BenchmarkRow("Native inspection delta", "+%.2f MB".format(benchmarkResult.nativeInspectionDeltaMb))
                         BenchmarkRow("Class decompile delta", "+%.2f MB".format(benchmarkResult.classDecompilationDeltaMb))
                         BenchmarkRow("Streaming export delta", "+%.2f MB".format(benchmarkResult.exportStreamDeltaMb))
+                        BenchmarkRow("Total process PSS", "%.2f MB".format(benchmarkResult.totalPssMb))
                         BenchmarkRow("Recovered post-op", "%.2f MB".format(benchmarkResult.postOperationRecoveredMb))
+                        BenchmarkRow(
+                            "Rust native core",
+                            if (com.example.core.nativecore.NativeBridge.isAvailable) "Loaded (libbytelab_core.so)" else "Not packaged — Kotlin fallback"
+                        )
                         Text(
                             text = benchmarkResult.notes,
                             style = MaterialTheme.typography.labelSmall,

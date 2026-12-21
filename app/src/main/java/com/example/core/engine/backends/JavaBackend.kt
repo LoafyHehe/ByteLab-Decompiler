@@ -16,7 +16,8 @@ import java.lang.reflect.Modifier
 
 /**
  * Lazy DEX-to-Java decompiler backend powered by JADX (jadx-core + jadx-dex-input).
- * Strictly single-DEX, skip-resources, bounded-thread mode to stay inside ~2 GB memory target.
+ * Enforces single active decompiler instance, multidex lookup, safe close, and explicit
+ * labeling whenever falling back to a structural dexlib2 stub.
  */
 class JavaBackend(
     private val archiveReader: StreamingArchiveReader,
@@ -43,7 +44,6 @@ class JavaBackend(
         val startMs = System.currentTimeMillis()
         val beforeKb = ResourceManager.measureUsedHeapKb()
 
-        // Verbatim embedded Java source (if genuinely packaged as plain text)
         if (node.provenance == SourceProvenance.ORIGINAL_SOURCE && node.rawArchivePath != null &&
             archiveReader.isZipArchive(workspaceArchive)
         ) {
@@ -63,58 +63,58 @@ class JavaBackend(
             )
         }
 
-        val dexName = classSummary?.dexEntryName ?: node.rawArchivePath ?: "classes.dex"
-        val dexFile = File(tempDexDir, dexName.replace('/', '_'))
-        if (!dexFile.exists() && archiveReader.isZipArchive(workspaceArchive)) {
-            runCatching {
-                archiveReader.extractEntryToFileBounded(workspaceArchive, dexName, dexFile)
-            }
-        }
-
         val targetBinaryName = classSummary?.binaryName
             ?: node.displayName.removeSuffix(".kt.meta").removeSuffix(".java")
+        val primaryDexName = classSummary?.dexEntryName ?: node.rawArchivePath ?: "classes.dex"
+        val candidateDexFiles = resolveDexCandidates(workspaceArchive, tempDexDir, primaryDexName)
 
         val notes = ArrayList<String>()
         var javaCode: String? = null
+        var usedRealJadx = false
+        var matchedDexName = primaryDexName
 
-        // Attempt real JADX lazy single-class decompilation
-        if (dexFile.exists()) {
-            val jadxAttempt = runCatching {
+        for (dexFile in candidateDexFiles) {
+            val attempt = runCatching {
                 val decompiler = getOrOpenDecompiler(dexFile)
-                val matchedClass = decompiler.classesWithInners.firstOrNull { cls ->
+                val matched = decompiler.classesWithInners.firstOrNull { cls ->
                     cls.fullName == targetBinaryName ||
                         cls.rawName == targetBinaryName ||
                         cls.fullName.endsWith(".$targetBinaryName")
                 }
-                if (matchedClass != null) {
-                    val code = matchedClass.code
-                    notes.add("Decompiled via JADX 1.5.6 (${dexName}, threads=${resourceManager.memoryState.value.maxConcurrency}, skipResources=true).")
-                    code
-                } else {
-                    notes.add("Class not matched in JADX index for $dexName; generated structural DEX summary.")
-                    null
-                }
+                if (matched != null) {
+                    matchedDexName = dexFile.name
+                    matched.code
+                } else null
             }
-            if (jadxAttempt.isSuccess) {
-                javaCode = jadxAttempt.getOrNull()
+            if (attempt.isSuccess) {
+                val code = attempt.getOrNull()
+                if (!code.isNullOrBlank()) {
+                    javaCode = code
+                    usedRealJadx = true
+                    notes.add("Decompiled via JADX 1.5.6 ($matchedDexName, single-instance, skipResources=true).")
+                    break
+                }
             } else {
-                notes.add("JADX unavailable for this class (${jadxAttempt.exceptionOrNull()?.javaClass?.simpleName}: ${jadxAttempt.exceptionOrNull()?.message?.take(80)}); used dexlib2 structural Java stub.")
+                val err = attempt.exceptionOrNull()
+                notes.add("JADX error on ${dexFile.name}: ${err?.javaClass?.simpleName}: ${err?.message?.take(90)}")
                 releaseDecompiler()
             }
         }
 
-        if (javaCode.isNullOrBlank()) {
-            javaCode = buildStructuralFallback(dexFile, classSummary, targetBinaryName)
+        if (!usedRealJadx) {
+            notes.add("STUB FALLBACK: JADX did not return body bytecode; displaying structural dexlib2 outline instead.")
+            val fallbackFile = candidateDexFiles.firstOrNull() ?: File(tempDexDir, primaryDexName)
+            javaCode = buildStructuralFallback(fallbackFile, classSummary, targetBinaryName)
         }
 
         notes.add("Original comments, local variable names, and exact formatting are stripped during compilation.")
         val header = buildString {
-            appendLine("// ByteLab JavaBackend — DECOMPILED REPRESENTATION (not original source)")
-            appendLine("// Target: $targetBinaryName ($dexName)")
+            appendLine("// ByteLab JavaBackend — ${if (usedRealJadx) "DECOMPILED VIA JADX (not original source)" else "STRUCTURAL FALLBACK STUB (JADX unavailable)"}")
+            appendLine("// Target: $targetBinaryName ($matchedDexName)")
             appendLine()
         }
 
-        val full = header + javaCode
+        val full = header + javaCode.orEmpty()
         val maxChars = 180_000
         val truncated = full.length > maxChars
 
@@ -123,8 +123,8 @@ class JavaBackend(
             title = "$targetBinaryName.java",
             virtualPath = node.virtualPath,
             content = if (truncated) full.take(maxChars) + "\n// ... truncated to stay within viewer memory budget ..." else full,
-            provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
-            confidence = if (notes.any { it.startsWith("Decompiled via JADX") }) 0.84f else 0.62f,
+            provenance = if (usedRealJadx) SourceProvenance.DECOMPILED_REPRESENTATION else SourceProvenance.GENERATED_APPROXIMATION,
+            confidence = if (usedRealJadx) 0.85f else 0.48f,
             isTruncated = truncated,
             truncationNote = if (truncated) "Output capped at 180 KB chars for low-memory safety." else null,
             metadataNotes = notes,
@@ -135,8 +135,30 @@ class JavaBackend(
                 add(BackendType.RAW_INFO)
             },
             durationMs = System.currentTimeMillis() - startMs,
-            peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
+            peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L),
+            isFallbackStub = !usedRealJadx
         )
+    }
+
+    private fun resolveDexCandidates(
+        workspaceArchive: File,
+        tempDexDir: File,
+        primaryDexName: String
+    ): List<File> {
+        tempDexDir.mkdirs()
+        val ordered = LinkedHashSet<File>()
+        val primaryFile = File(tempDexDir, primaryDexName.replace('/', '_'))
+        if (!primaryFile.exists() && archiveReader.isZipArchive(workspaceArchive)) {
+            runCatching { archiveReader.extractEntryToFileBounded(workspaceArchive, primaryDexName, primaryFile) }
+        }
+        if (primaryFile.exists()) ordered.add(primaryFile)
+
+        // Include other already-extracted multidex shards for resilient lookup
+        tempDexDir.listFiles { f -> f.isFile && f.name.endsWith(".dex") }
+            ?.sortedBy { it.name }
+            ?.forEach { ordered.add(it) }
+
+        return ordered.toList()
     }
 
     @Synchronized
@@ -156,10 +178,15 @@ class JavaBackend(
             isUseImports = true
         }
         val decompiler = JadxDecompiler(args)
-        decompiler.load()
-        cachedDexPath = path
-        activeDecompiler = decompiler
-        return decompiler
+        try {
+            decompiler.load()
+            cachedDexPath = path
+            activeDecompiler = decompiler
+            return decompiler
+        } catch (t: Throwable) {
+            runCatching { decompiler.close() }
+            throw t
+        }
     }
 
     @Synchronized
@@ -212,7 +239,7 @@ class JavaBackend(
                         }.joinToString(", ")
                         appendLine("    ${formatAccess(m.accessFlags)}${prettyType(m.returnType)} ${m.name}($params) {")
                         val instrCount = m.implementation?.instructions?.count() ?: 0
-                        appendLine("        // $instrCount Dalvik instructions (switch to Smali tab for full bytecode)")
+                        appendLine("        // Structural stub only ($instrCount Dalvik ops — inspect Smali tab)")
                         appendLine("    }")
                     }
                 }

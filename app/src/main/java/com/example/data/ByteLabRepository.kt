@@ -20,7 +20,10 @@ class ByteLabRepository(
         dao.getProject(projectId)
     }
 
-    suspend fun persistAnalysis(bundle: SourceReconstructionEngine.AnalysisBundle) = withContext(Dispatchers.IO) {
+    suspend fun persistAnalysis(
+        bundle: SourceReconstructionEngine.AnalysisBundle,
+        extraSymbols: List<SymbolEntity> = emptyList()
+    ) = withContext(Dispatchers.IO) {
         val fileNodes = bundle.nodes.filter { it.kind != NodeKind.FOLDER }
         val origCount = fileNodes.count { it.provenance == SourceProvenance.ORIGINAL_SOURCE }
         val decompCount = fileNodes.count { it.provenance == SourceProvenance.DECOMPILED_REPRESENTATION }
@@ -128,9 +131,16 @@ class ByteLabRepository(
                 )
             )
         }
+        if (extraSymbols.isNotEmpty()) {
+            symbols.addAll(extraSymbols.take(1500))
+        }
         symbols.chunked(250).forEach { chunk ->
             dao.insertSymbols(chunk)
         }
+    }
+
+    suspend fun countSymbols(projectId: String): Int = withContext(Dispatchers.IO) {
+        dao.countSymbolsForProject(projectId)
     }
 
     suspend fun getChildren(projectId: String, parentPath: String): List<ReconstructedNode> =
@@ -187,7 +197,8 @@ class ByteLabRepository(
     suspend fun searchSymbols(
         projectId: String,
         rawQuery: String,
-        kindFilter: String?
+        kindFilter: String?,
+        packagePrefix: String? = null
     ): Pair<List<SymbolEntity>, Long> = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
         val sanitized = sanitizeFtsQuery(rawQuery)
@@ -196,8 +207,14 @@ class ByteLabRepository(
             else dao.getSymbolsByKind(projectId, kindFilter, 80)
         } else {
             runCatching {
-                if (kindFilter.isNullOrBlank()) dao.searchSymbolsFts(projectId, sanitized, 120)
-                else dao.searchSymbolsFtsByKind(projectId, kindFilter, sanitized, 120)
+                when {
+                    !packagePrefix.isNullOrBlank() ->
+                        dao.searchSymbolsFtsInPackage(projectId, packagePrefix, sanitized, 120)
+                    kindFilter.isNullOrBlank() ->
+                        dao.searchSymbolsFts(projectId, sanitized, 120)
+                    else ->
+                        dao.searchSymbolsFtsByKind(projectId, kindFilter, sanitized, 120)
+                }
             }.getOrDefault(emptyList())
         }
         rows to (System.currentTimeMillis() - t0)

@@ -161,6 +161,69 @@ class DexBinaryParser {
         }.getOrNull()
     }
 
+    /**
+     * Extracts bounded method and field symbol hints from non-framework classes for FTS4 indexing.
+     */
+    fun extractMemberSymbols(
+        dexFile: File,
+        dexEntryName: String,
+        maxTotal: Int = 500,
+        maxPerClass: Int = 6
+    ): List<MemberSymbolHint> {
+        if (!dexFile.exists() || dexFile.length() > MAX_DEX_FILE_BYTES) return emptyList()
+        val out = ArrayList<MemberSymbolHint>(minOf(maxTotal, 256))
+        runCatching {
+            val bytes = BufferedInputStream(dexFile.inputStream(), 16 * 1024).use { it.readBytes() }
+            val dexBacked = DexBackedDexFile(Opcodes.getDefault(), bytes)
+            for (classDef in dexBacked.classes) {
+                if (out.size >= maxTotal) break
+                val binaryName = descriptorToBinaryName(classDef.type)
+                val pkg = binaryName.substringBeforeLast('.', "(default)")
+                if (isFrameworkPackage(pkg)) continue
+                val simpleClass = binaryName.substringAfterLast('.')
+                var added = 0
+                for (m in classDef.methods) {
+                    if (added >= maxPerClass || out.size >= maxTotal) break
+                    if (m.name == "<init>" || m.name == "<clinit>" || m.name.startsWith("access$")) continue
+                    out.add(
+                        MemberSymbolHint(
+                            name = m.name,
+                            ownerBinaryName = binaryName,
+                            ownerSimpleName = simpleClass,
+                            dexEntryName = dexEntryName,
+                            kind = "METHOD"
+                        )
+                    )
+                    added++
+                }
+                var fAdded = 0
+                for (f in classDef.fields) {
+                    if (fAdded >= maxPerClass / 2 || out.size >= maxTotal) break
+                    if (f.name.startsWith("$")) continue
+                    out.add(
+                        MemberSymbolHint(
+                            name = f.name,
+                            ownerBinaryName = binaryName,
+                            ownerSimpleName = simpleClass,
+                            dexEntryName = dexEntryName,
+                            kind = "FIELD"
+                        )
+                    )
+                    fAdded++
+                }
+            }
+        }
+        return out
+    }
+
+    data class MemberSymbolHint(
+        val name: String,
+        val ownerBinaryName: String,
+        val ownerSimpleName: String,
+        val dexEntryName: String,
+        val kind: String // METHOD or FIELD
+    )
+
     private fun summarizeClass(classDef: ClassDef, dexEntryName: String): DexClassSummary {
         val descriptor = classDef.type
         val binaryName = descriptorToBinaryName(descriptor)

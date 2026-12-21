@@ -88,4 +88,24 @@ interface ByteLabDao {
 
     @Query("SELECT * FROM symbols WHERE projectId = :projectId AND symbolKind = :kind ORDER BY name ASC LIMIT :limit")
     suspend fun getSymbolsByKind(projectId: String, kind: String, limit: Int = 80): List<SymbolEntity>
+
+    @Query(
+        """
+        SELECT symbols.* FROM symbols
+        JOIN symbol_fts ON symbols.rowid = symbol_fts.rowid
+        WHERE symbols.projectId = :projectId
+          AND symbols.qualifiedName LIKE :packagePrefix || '%'
+          AND symbol_fts MATCH :ftsQuery
+        LIMIT :limit
+        """
+    )
+    suspend fun searchSymbolsFtsInPackage(
+        projectId: String,
+        packagePrefix: String,
+        ftsQuery: String,
+        limit: Int = 120
+    ): List<SymbolEntity>
+
+    @Query("SELECT COUNT(*) FROM symbols WHERE projectId = :projectId")
+    suspend fun countSymbolsForProject(projectId: String): Int
 }

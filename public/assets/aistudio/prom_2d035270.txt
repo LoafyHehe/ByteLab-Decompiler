@@ -1,0 +1,490 @@
+# ByteLab — Repository Audit, Missing Features & Engineering Corrections
+
+You have already built the ByteLab Android project. Your next task is to perform a thorough engineering audit and correct the existing implementation.
+
+**IMPORTANT: Do not start the project over. Do not replace the existing application with a simplified implementation. Preserve working code and improve the existing architecture.**
+
+The current repository contains real Compose screens, a JADX integration, eight specialized backends, Room FTS4, streaming archive utilities, memory management, and a reference corpus. Build on these existing components.
+
+## 1. First, audit the entire repository
+
+Before changing anything:
+
+- Read the existing source code and configuration files.
+- Trace how the UI, ViewModel, repository, database, engine, and backends communicate.
+- Identify incomplete implementations, incorrect assumptions, missing functionality, and disconnected components.
+- Check for swallowed exceptions, unsafe temporary-file handling, incorrect provenance, resource leaks, and concurrency problems.
+- Check every backend's actual capabilities rather than trusting class names or documentation.
+- Preserve functionality that already works.
+
+Do not merely create additional classes to satisfy a checklist. Connect every new component to the existing application.
+
+## 2. Implement the missing security architecture
+
+The previous implementation does not contain the independent application-integrity and reverse-engineering protection system requested in the original specification.
+
+Implement the following modules:
+
+- `SecurityManager.kt`
+- `IntegrityChecker.kt`
+- `SignatureVerifier.kt`
+- `TamperDetector.kt`
+- `RuntimeProtection.kt`
+- `DebugDetector.kt`
+- `SentinelGuard.kt`
+
+Also implement corresponding native security and integrity modules in the Rust core.
+
+### Required functionality
+
+**IntegrityChecker**
+- Verify the application's signing certificate against an expected release certificate digest.
+- Validate important packaged resources and native library integrity.
+- Detect unexpected modifications to protected application components.
+- Produce detailed integrity results.
+
+**SignatureVerifier**
+- Inspect the installed application's signing information.
+- Support the appropriate Android signing certificate APIs.
+- Distinguish debug builds from trusted release builds.
+- Avoid embedding private signing keys or secrets in the application.
+
+**TamperDetector**
+- Detect suspicious modifications to protected resources and application files.
+- Detect unexpected package or signing changes.
+- Produce evidence-based warnings rather than making unsupported claims.
+
+**RuntimeProtection**
+- Coordinate runtime integrity checks.
+- Protect sensitive internal state where practical.
+- Avoid unnecessary background work and excessive battery consumption.
+
+**DebugDetector**
+- Detect relevant debugging and instrumentation indicators.
+- Treat individual indicators as evidence, not definitive proof of tampering.
+- Avoid false positives on legitimate developer devices.
+
+**SecurityManager**
+- Coordinate all security modules.
+- Expose a consistent security state:
+  - NORMAL
+  - WARNING
+  - CRITICAL
+- Provide detailed diagnostic reasons for each state.
+
+Security must never unnecessarily prevent users from inspecting legitimate APK files.
+
+Do not claim that ByteLab can make reverse engineering impossible. Client-side protection is bypassable. Use realistic defense-in-depth techniques such as R8 optimization, obfuscation, integrity checks, certificate verification, and careful secret management.
+
+## 3. Restore ByteLab self-decompilation protection
+
+Implement the original self-decompilation sentinel independently of the new integrity system.
+
+Use the sentinel marker specified in the original project prompt:
+
+`BYTELAB_SENTINEL_V1::7c9e2b4a8f10d63e5a9b1c4f8e2d7a05b3c6e9f1a4d8b2c7`
+
+Requirements:
+
+- Detect the marker when inspecting an APK.
+- Implement detection in both Kotlin and Rust.
+- Ensure detection works when inspecting multidex APKs.
+- Show the exact warning:
+
+"Sorry, ByteLab cannot decompile itself."
+
+- Make the warning non-dismissible.
+- Reset navigation to the Local main storage screen.
+- Prevent the self-inspection feature from bypassing the restriction.
+
+Keep this protection separate from general application-integrity verification.
+
+## 4. Improve the eight reconstruction backends
+
+Keep all existing backend classes and improve their actual capabilities.
+
+### Java — JADX
+
+- Preserve genuine JADX integration.
+- Improve multidex class lookup and lazy class decompilation.
+- Avoid retaining multiple large decompiler instances.
+- Ensure temporary DEX files remain available until all dependent operations finish.
+- Close decompiler resources reliably.
+- Clearly distinguish real JADX output from structural fallback output.
+- Never silently present generated stubs as genuine decompiled code.
+
+### Kotlin
+
+- Improve actual Kotlin metadata decoding.
+- Inspect `kotlin.Metadata` annotation data rather than relying only on simple metadata flags and string samples.
+- Use available metadata to recover declarations, properties, functions, type information, nullability, extension-function hints, suspend signatures, and companion-object structure where supported.
+- Combine Kotlin metadata with DEX and JADX analysis.
+- Recover method bodies from the best available decompiled representation where possible.
+- Preserve explicit provenance labels.
+- Never simply rename Java output to Kotlin.
+
+### Smali
+
+- Preserve real Dalvik disassembly.
+- Improve annotation, field, method, register, and instruction inspection.
+- Support multidex input.
+- Keep large output lazy and bounded.
+
+### Native C++ / ELF
+
+Replace the current mostly printable-string-based inspection with structured ELF parsing.
+
+Where supported, inspect:
+
+- ELF32 and ELF64 headers.
+- Endianness.
+- Program headers.
+- Section headers.
+- Section-name tables.
+- Dynamic section.
+- DT_NEEDED entries.
+- Dynamic symbol tables.
+- Exported and imported symbols.
+- JNI entrypoints.
+- Debug information sections.
+- Architecture and ABI.
+
+Validate every offset, count, and structure boundary before reading.
+
+Do not fabricate C++ source bodies from machine code.
+
+### Flutter / Dart
+
+Improve Flutter artifact inspection.
+
+- Detect Flutter engine and application libraries.
+- Inspect `flutter_assets`.
+- Recover packaged assets and manifests.
+- Inspect available ELF metadata.
+- Improve Dart AOT snapshot identification.
+- Distinguish metadata recovery from actual source recovery.
+
+Do not claim to reconstruct original Dart source from compiled AOT machine code when it is unavailable.
+
+### Unity
+
+Improve both Mono and IL2CPP handling.
+
+For Mono:
+- Inspect PE/CLI assemblies.
+- Parse managed assembly metadata.
+- Where compatible, use a genuine managed assembly decompiler to reconstruct available C# representations.
+- Identify assembly names, types, methods, and metadata.
+
+For IL2CPP:
+- Improve `global-metadata.dat` validation and structured metadata parsing.
+- Inspect native IL2CPP libraries.
+- Associate recoverable metadata with available native symbols.
+- Never pretend that unavailable original C# method bodies were recovered.
+
+### React Native / Hermes
+
+Improve Metro bundle and Hermes handling.
+
+- Detect Hermes bytecode reliably.
+- Validate HBC headers and version information.
+- Parse supported Hermes structures.
+- Extract available strings and function metadata.
+- Inspect Metro bundles.
+- Distinguish readable packaged JavaScript from minified or transformed bundles.
+- Never label a bundled or generated representation as exact original TypeScript/JSX source.
+
+### Godot
+
+Improve actual PCK handling.
+
+- Validate GDPC headers.
+- Parse supported PCK format versions.
+- Validate resource table offsets and lengths.
+- Recover the actual resource index where supported.
+- Recover embedded plaintext `.gd`, `.tscn`, `.tres`, and `project.godot` files.
+- Identify compiled script bytecode separately.
+- Never label compiled GDScript bytecode as original source.
+
+All parsers must validate bounds and handle malformed files safely.
+
+## 5. Improve reference corpus generation and validation
+
+The existing reference corpus contains eight source fixtures, but the current workflow mainly inventories source files and generates expected folder metadata.
+
+Expand it into a real validation system.
+
+### Required fixtures
+
+Maintain representative projects for:
+
+1. Kotlin Android
+2. Java Android
+3. Jetpack Compose
+4. Flutter
+5. React Native
+6. Unity
+7. Godot
+8. Native C++
+
+### Build and validation requirements
+
+- Compile Kotlin and Java Android fixtures using an actual Android Gradle project.
+- Compile the Jetpack Compose fixture.
+- Generate a real React Native bundle using its available toolchain.
+- Compile Flutter fixtures when the Flutter toolchain is available.
+- Compile Godot fixtures when the appropriate engine and export templates are available.
+- Compile native C++ fixtures with CMake and Android NDK.
+- Treat Unity compilation as optional when a licensed Unity installation is unavailable.
+
+Never claim an unavailable toolchain compiled a fixture.
+
+### Compare original and reconstructed projects
+
+For every compiled fixture:
+
+1. Preserve its original source tree.
+2. Build the fixture.
+3. Inspect the resulting artifact using ByteLab's actual engine.
+4. Reconstruct its project tree.
+5. Compare the reconstructed structure with the original.
+6. Record missing files, incorrect classifications, detected symbols, and provenance errors.
+7. Generate a machine-readable validation report.
+
+Measure:
+- Framework detection accuracy.
+- Language detection accuracy.
+- Package and class identification.
+- Resource and asset recovery.
+- Folder hierarchy accuracy.
+- Backend output validity.
+- Provenance classification accuracy.
+
+The reference corpus must help validate and improve deterministic reconstruction. Do not pretend that a small collection of examples is an ML training system.
+
+Keep full sample projects and large artifacts outside the installed APK. Bundle only compact fingerprints, expected metadata, and useful reference information.
+
+Version the corpus and document compatibility with engine versions.
+
+## 6. Improve memory management
+
+ByteLab must remain usable on devices with approximately 2 GB of available RAM.
+
+Do not assume that the application can consume 2 GB.
+
+Improve the existing `ResourceManager` and `CacheManager`.
+
+Requirements:
+
+- Dynamically adapt concurrency.
+- Avoid concurrent expensive decompilation jobs on constrained devices.
+- Use bounded LRU caches.
+- Release unused JADX instances and archive handles.
+- Keep extraction and export streaming.
+- Avoid retaining large duplicate byte arrays.
+- Use compact indexing structures.
+- Avoid loading all DEX classes into memory unnecessarily.
+- Load project-tree children lazily.
+- Keep Compose lists lazy.
+- Scale previews before displaying large images.
+- Respond to Android memory pressure callbacks.
+- Clean up temporary files after completed or cancelled operations.
+- Ensure cancellation cannot leave partially written or corrupted files.
+
+Measure actual process memory, including peak PSS where available, instead of treating JVM heap measurements as total memory usage.
+
+Add benchmark reports for:
+- Idle application.
+- APK archive inspection.
+- Multidex indexing.
+- Single-class decompilation.
+- Native library inspection.
+- Project export.
+- Memory recovery after an operation.
+
+Report measured results honestly. Never display hardcoded benchmark numbers as if they were measured.
+
+## 7. Strengthen the database and search
+
+Preserve Room and SQLite FTS4.
+
+Improve:
+- Search indexing.
+- Symbol classification.
+- Package filtering.
+- Method and field indexing.
+- Resource and asset indexing.
+- Native symbol indexing.
+- Incremental updates.
+- Chunked database inserts.
+- Search query sanitization.
+- Database consistency.
+
+Add tests for FTS4 creation, insertion, deletion, and real search results.
+
+Avoid storing unnecessary duplicate content in the database.
+
+## 8. Review the UI and functionality
+
+Preserve the existing ByteLab visual identity and Jetpack Compose architecture.
+
+Check every screen:
+
+- Workbench
+- Explorer
+- Code Inspector
+- Search
+- Corpus / Memory
+
+Ensure:
+- Every visible action performs its advertised function.
+- Loading and error states work.
+- Backend switching actually invokes the selected backend.
+- Provenance is visible.
+- Large projects remain navigable.
+- Search results open the correct files.
+- Export produces a usable project archive.
+- Memory diagnostics show real measurements.
+- No fake success messages or mock data remain.
+
+Keep the application name exactly `ByteLab`.
+
+The repository name does not need to change.
+
+Review the current `applicationId` and namespace. If the application has not been released, align them with the intended ByteLab package identity and update source packages, manifest references, tests, and configuration consistently. Do not change the visible application name.
+
+## 9. Restore and verify the native Rust core
+
+The current repository does not contain the requested Rust native crate.
+
+Implement the required Rust core rather than leaving it as an optional workflow check.
+
+Create a proper native Rust project with modules for:
+- Archive parsing.
+- Binary XML inspection.
+- Resource table inspection.
+- DEX scanning.
+- Integrity verification.
+- Sentinel detection.
+- Diagnostics.
+
+Connect it through a working JNI interface.
+
+Use bounded memory, safe parsing, clear error handling, and appropriate Android ABI builds.
+
+The Kotlin implementation must remain usable where a native operation is unavailable, but the Rust implementation must not be an empty placeholder.
+
+## 10. Review Android integration
+
+The original project specification included Shizuku integration.
+
+Review and implement the Shizuku access layer using compatible current dependencies and proper permission handling.
+
+Keep SAF and PackageManager fallbacks so ByteLab remains useful without Shizuku.
+
+Do not request unnecessary permissions.
+
+Do not make root access mandatory.
+
+## 11. Improve testing
+
+The existing test suite is not sufficient to verify all claimed functionality.
+
+Add meaningful tests for:
+
+- Every backend.
+- Malformed archive handling.
+- ZIP bombs and traversal protection.
+- DEX parsing.
+- Multidex indexing.
+- Kotlin metadata parsing.
+- ELF parsing.
+- Unity metadata parsing.
+- Hermes header parsing.
+- Godot PCK parsing.
+- AXML decoding.
+- FTS4 database operations.
+- Project-tree reconstruction.
+- Export integrity.
+- Sentinel detection.
+- Signature verification.
+- Integrity checking.
+- Cache eviction.
+- Memory pressure.
+- Temporary-file cleanup.
+- Cancellation handling.
+
+Use real fixtures and known expected results.
+
+Do not write tests that merely verify a class exists or that a function returns a non-null value.
+
+## 12. Improve GitHub Actions
+
+Preserve the existing workflow but make it genuinely validate the project.
+
+The workflow must:
+
+1. Check out the repository.
+2. Set up the required JDK.
+3. Set up Android SDK and NDK.
+4. Set up Rust and cargo-ndk.
+5. Prepare available fixture toolchains.
+6. Generate reference metadata.
+7. Build supported fixtures.
+8. Run corpus validation.
+9. Run unit and Robolectric tests.
+10. Compile the Android application.
+11. Produce the APK.
+12. Upload the APK and test reports.
+
+Ensure `gradlew` is executable on the GitHub runner or explicitly invoke it through Bash.
+
+Do not silently skip required build stages.
+
+Optional licensed toolchains must report their skipped status clearly.
+
+Keep signing keys and secrets out of the repository.
+
+Ensure the core Android APK build does not depend on optional Unity or other licensed tooling.
+
+## 13. Final verification and reporting
+
+After implementing the corrections:
+
+- Run all available tests.
+- Run a complete Gradle build.
+- Fix compilation errors rather than merely reporting them.
+- Inspect generated APK contents.
+- Verify the application label.
+- Verify the package identity.
+- Verify that the Rust libraries are packaged for supported ABIs.
+- Verify that all required assets are present.
+- Verify that the security modules are actually connected.
+- Verify that every backend is registered and callable.
+- Verify that the reference corpus is packaged correctly.
+- Verify that the application can open and inspect an APK through the document picker.
+
+Produce a final report containing:
+
+1. Files created.
+2. Files modified.
+3. Features genuinely implemented.
+4. Tests executed and their results.
+5. Build results.
+6. Reference fixtures actually compiled.
+7. Reference fixtures skipped and why.
+8. Remaining limitations.
+9. Actual measured memory results.
+10. Location of the generated APK.
+
+**Final instructions:**
+
+Do not delete working implementations just to simplify the architecture.
+
+Do not create empty classes, fake backends, placeholder outputs, simulated test results, or hardcoded success reports.
+
+Do not claim that a feature works unless it has been implemented and tested.
+
+Keep the code modular, realistic, maintainable, and efficient. Avoid unnecessary abstractions and excessive helper functions.
+
+The objective is to finish ByteLab properly, not just make the repository look complete.

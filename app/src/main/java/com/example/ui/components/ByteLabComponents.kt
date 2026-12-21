@@ -183,16 +183,28 @@ fun MemoryGaugeStrip(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Sys avail: ${snapshot.systemAvailableMb} MB / ${snapshot.systemTotalMb} MB",
+                    text = "PSS: ${"%.1f".format(snapshot.totalPssMb)} MB (nat ${"%.1f".format(snapshot.nativePssMb)} / dal ${"%.1f".format(snapshot.dalvikPssMb)})",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "LRU: ${snapshot.cacheUsedKb}/${snapshot.cacheLimitKb} KB",
+                    text = "LRU: ${snapshot.cacheUsedKb}/${snapshot.cacheLimitKb} KB (${snapshot.cacheHits}H/${snapshot.cacheMisses}M)",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
                 )
             }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Sys avail: ${snapshot.systemAvailableMb} MB / ${snapshot.systemTotalMb} MB",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                maxLines = 1
+            )
         }
     }
 }

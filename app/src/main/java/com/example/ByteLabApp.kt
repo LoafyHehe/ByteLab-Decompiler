@@ -6,12 +6,14 @@ import com.example.core.engine.ReferenceCorpusManager
 import com.example.core.engine.ResourceManager
 import com.example.core.engine.SourceReconstructionEngine
 import com.example.core.engine.WorkspacePaths
+import com.example.core.integration.ShizukuAccessManager
+import com.example.core.security.SecurityManager
 import com.example.data.ByteLabDatabase
 import com.example.data.ByteLabRepository
 
 /**
- * Application subclass wiring ByteLab's adaptive memory manager to Android's
- * onTrimMemory and onLowMemory callbacks.
+ * Application subclass wiring ByteLab's adaptive memory manager, security posture checks,
+ * and optional Shizuku integration layer.
  */
 class ByteLabApp : Application() {
 
@@ -24,6 +26,10 @@ class ByteLabApp : Application() {
     lateinit var engine: SourceReconstructionEngine
         private set
     lateinit var repository: ByteLabRepository
+        private set
+    lateinit var securityManager: SecurityManager
+        private set
+    lateinit var shizukuManager: ShizukuAccessManager
         private set
 
     override fun onCreate() {
@@ -39,6 +45,10 @@ class ByteLabApp : Application() {
         )
         val db = ByteLabDatabase.getInstance(this)
         repository = ByteLabRepository(db.byteLabDao())
+        securityManager = SecurityManager(context = this)
+        securityManager.refresh(force = true)
+        shizukuManager = ShizukuAccessManager(context = this)
+        shizukuManager.register()
     }
 
     override fun onTrimMemory(level: Int) {

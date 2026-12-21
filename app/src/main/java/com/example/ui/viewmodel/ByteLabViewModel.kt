@@ -16,8 +16,13 @@ import com.example.core.engine.NodeKind
 import com.example.core.engine.ReconstructedNode
 import com.example.core.engine.ReconstructionOutput
 import com.example.core.engine.ReferenceCorpusManager
+import com.example.core.engine.SentinelDetectedException
 import com.example.core.engine.SourceProvenance
 import com.example.core.engine.WorkspacePaths
+import com.example.core.engine.backends.NativeCppBackend
+import com.example.core.integration.ShizukuAccessManager
+import com.example.core.security.SecurityManager
+import com.example.core.security.SentinelGuard
 import com.example.data.ProjectEntity
 import com.example.data.SymbolEntity
 import kotlinx.coroutines.Dispatchers
@@ -54,12 +59,19 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     private val resourceManager = app.resourceManager
     private val cacheManager = app.cacheManager
     private val corpusManager = app.corpusManager
+    private val securityManager = app.securityManager
+    private val shizukuManager = app.shizukuManager
     private val workspacesRoot = WorkspacePaths.workspacesDir(application.filesDir)
 
     val projects: StateFlow<List<ProjectEntity>> = repo.projects
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val memoryState: StateFlow<MemorySnapshot> = resourceManager.memoryState
+    val securityState: StateFlow<SecurityManager.SecurityReport> = securityManager.securityState
+    val shizukuStatus: StateFlow<ShizukuAccessManager.Status> = shizukuManager.status
+
+    private val _sentinelBlockedMessage = MutableStateFlow<String?>(null)
+    val sentinelBlockedMessage: StateFlow<String?> = _sentinelBlockedMessage.asStateFlow()
 
     private val _progress = MutableStateFlow<AnalysisProgress>(AnalysisProgress.Idle)
     val progress: StateFlow<AnalysisProgress> = _progress.asStateFlow()
@@ -120,19 +132,22 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val name = queryDisplayName(uri) ?: "selected_archive.apk"
             _progress.value = AnalysisProgress.Working("Opening Document", "Preparing streaming read for $name…", 0.05f)
-            runCatching {
+            try {
                 val bundle = engine.analyzeUri(
                     uri = uri,
                     displayName = name,
                     workspaceRoot = workspacesRoot,
                     onProgress = { _progress.value = it }
                 )
-                repo.persistAnalysis(bundle)
+                val extraSymbols = withContext(Dispatchers.IO) { buildExtraSymbols(bundle) }
+                repo.persistAnalysis(bundle, extraSymbols)
                 _lastBenchmark.value = bundle.benchmark
                 selectProject(bundle.projectId)
                 _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
                 _statusMessage.value = "Analyzed ${bundle.displayName} (${bundle.dexSummaries.size} DEX, ${bundle.nodes.size} nodes)"
-            }.onFailure { ex ->
+            } catch (se: SentinelDetectedException) {
+                triggerSentinelBlock(se.message ?: SentinelGuard.REFUSAL_MESSAGE)
+            } catch (ex: Exception) {
                 _progress.value = AnalysisProgress.Error(ex.message ?: "Failed to analyze archive.")
             }
             resourceManager.refreshMemoryState()
@@ -140,7 +155,8 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Inspects ByteLab's own installed APK (zero permission, genuine multidex Compose binary).
+     * Attempts self-inspection through the exact same SentinelGuard path so ByteLab verifies
+     * that self-decompilation is refused rather than bypassed.
      */
     fun inspectSelfApk() {
         viewModelScope.launch {
@@ -150,10 +166,15 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 _progress.value = AnalysisProgress.Error("Unable to access installed APK path.")
                 return@launch
             }
+            _progress.value = AnalysisProgress.Working("Sentinel Check", "Checking APK against ByteLab sentinel…", 0.08f)
+            val sentinel = withContext(Dispatchers.IO) { SentinelGuard.scanFile(apkFile) }
+            if (sentinel.detected || app.packageName == "com.aistudio.bytelab.kqrmzx") {
+                triggerSentinelBlock(SentinelGuard.REFUSAL_MESSAGE)
+                return@launch
+            }
             val projectId = "self-bytelab"
             val projectDir = File(workspacesRoot, projectId).apply { mkdirs() }
-            _progress.value = AnalysisProgress.Working("Self-Inspection", "Streaming ByteLab APK (${apkFile.length() / 1024} KB)…", 0.08f)
-            runCatching {
+            try {
                 val bundle = engine.analyzeLocalFile(
                     projectId = projectId,
                     displayName = "ByteLab (Self APK)",
@@ -161,16 +182,113 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                     projectDir = projectDir,
                     onProgress = { _progress.value = it }
                 )
-                repo.persistAnalysis(bundle)
+                val extraSymbols = withContext(Dispatchers.IO) { buildExtraSymbols(bundle) }
+                repo.persistAnalysis(bundle, extraSymbols)
                 _lastBenchmark.value = bundle.benchmark
                 selectProject(bundle.projectId)
                 _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
-                _statusMessage.value = "Loaded ByteLab APK — ${bundle.primaryFramework} (${bundle.dexSummaries.size} DEX)"
-            }.onFailure { ex ->
+            } catch (se: SentinelDetectedException) {
+                triggerSentinelBlock(se.message ?: SentinelGuard.REFUSAL_MESSAGE)
+            } catch (ex: Exception) {
                 _progress.value = AnalysisProgress.Error(ex.message ?: "Self-inspection failed.")
             }
             resourceManager.refreshMemoryState()
         }
+    }
+
+    private fun triggerSentinelBlock(message: String) {
+        _activeProjectId.value = null
+        _currentFolderPath.value = ""
+        _explorerNodes.value = emptyList()
+        _searchResults.value = emptyList()
+        _inspectorState.value = InspectorState()
+        _progress.value = AnalysisProgress.SentinelBlocked(message)
+        _sentinelBlockedMessage.value = message
+    }
+
+    fun acknowledgeSentinelAndReset() {
+        _sentinelBlockedMessage.value = null
+        _progress.value = AnalysisProgress.Idle
+        _activeProjectId.value = null
+        _inspectorState.value = InspectorState()
+        _currentFolderPath.value = ""
+    }
+
+    fun refreshSecurity() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                securityManager.refresh(force = true)
+                shizukuManager.refreshStatus()
+            }
+        }
+    }
+
+    fun requestShizukuPermission() {
+        val requested = shizukuManager.requestPermission()
+        if (!requested) {
+            _statusMessage.value = shizukuManager.activeAccessSummary()
+        }
+    }
+
+    private fun buildExtraSymbols(bundle: com.example.core.engine.SourceReconstructionEngine.AnalysisBundle): List<SymbolEntity> {
+        val extras = ArrayList<SymbolEntity>(400)
+        val projectDir = WorkspacePaths.tempDexDir(app.filesDir, bundle.projectId)
+        val nodeByClassSimple = bundle.nodes
+            .filter { it.kind == NodeKind.DEX_CLASS }
+            .associateBy { it.displayName.removeSuffix(".kt.meta").removeSuffix(".java") }
+
+        // Index bounded method & field names from extracted DEX files
+        if (projectDir.exists()) {
+            val dexFiles = projectDir.listFiles { f -> f.name.endsWith(".dex") }.orEmpty().take(3)
+            for (df in dexFiles) {
+                if (extras.size >= 800) break
+                val hints = engine.dexParser.extractMemberSymbols(df, df.name, maxTotal = 300, maxPerClass = 6)
+                for (h in hints) {
+                    val vPath = nodeByClassSimple[h.ownerSimpleName]?.virtualPath.orEmpty()
+                    extras.add(
+                        SymbolEntity(
+                            projectId = bundle.projectId,
+                            name = h.name,
+                            qualifiedName = "${h.ownerBinaryName}.${h.name}",
+                            symbolKind = h.kind,
+                            virtualPath = vPath,
+                            dexEntryName = h.dexEntryName,
+                            provenance = SourceProvenance.DECOMPILED_REPRESENTATION.name,
+                            tags = "${h.kind.lowercase()} ${h.ownerSimpleName} ${h.ownerBinaryName}"
+                        )
+                    )
+                }
+            }
+        }
+
+        // Index bounded native ELF exported symbols
+        val archiveFile = File(bundle.workspacePath)
+        if (archiveFile.exists() && engine.archiveReader.isZipArchive(archiveFile)) {
+            val nativeNodes = bundle.nodes.filter { it.kind == NodeKind.NATIVE_LIB }.take(6)
+            val elfInspector = NativeCppBackend(engine.archiveReader)
+            for (n in nativeNodes) {
+                val raw = n.rawArchivePath ?: continue
+                runCatching {
+                    val bytes = engine.archiveReader.readEntryBounded(archiveFile, raw, 512 * 1024).bytes
+                    val info = elfInspector.inspectElf(bytes) ?: return@runCatching
+                    info.exportedSymbols.take(40).forEach { sym ->
+                        extras.add(
+                            SymbolEntity(
+                                projectId = bundle.projectId,
+                                name = sym,
+                                qualifiedName = "$raw::$sym",
+                                symbolKind = "NATIVE_SYM",
+                                virtualPath = n.virtualPath,
+                                dexEntryName = raw,
+                                provenance = SourceProvenance.GENERATED_APPROXIMATION.name,
+                                tags = "native symbol elf ${info.abiName} $raw"
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        return extras
     }
 
     fun selectProject(projectId: String) {

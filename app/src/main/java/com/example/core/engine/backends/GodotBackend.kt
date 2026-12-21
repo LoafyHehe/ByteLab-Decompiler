@@ -91,8 +91,8 @@ class GodotBackend(
         )
     }
 
-    private fun parsePckHeader(path: String, bytes: ByteArray, sizeBytes: Long): String {
-        if (bytes.size < 20) return "# Malformed or empty Godot PCK: $path"
+    internal fun parsePckHeader(path: String, bytes: ByteArray, sizeBytes: Long): String {
+        if (bytes.size < 20) return "# Malformed or empty Godot PCK: $path (${bytes.size} bytes)"
         val magic = String(bytes, 0, 4, Charsets.US_ASCII)
         if (magic != "GDPC") {
             return "# Expected GDPC magic header, found '$magic' in $path"
@@ -103,25 +103,103 @@ class GodotBackend(
         val verMinor = buf.getInt(12)
         val verPatch = buf.getInt(16)
 
-        val resPaths = Regex("""res://[A-Za-z0-9_./-]+""")
-            .findAll(String(bytes, Charsets.ISO_8859_1))
-            .map { it.value }
-            .distinct()
-            .take(80)
-            .toList()
+        var pos = 20
+        var flags = 0
+        var fileBase = 0L
+        if (packFormat >= 2 && pos + 12 <= bytes.size) {
+            flags = buf.getInt(pos)
+            fileBase = buf.getLong(pos + 4)
+            pos += 12
+        }
+        // Reserved 16 * 4 = 64 bytes
+        val reservedBytes = 64
+        if (pos + reservedBytes + 4 > bytes.size) {
+            return buildString {
+                appendLine("# ByteLab GodotBackend — GDPC Resource Pack Metadata (Truncated Header)")
+                appendLine("# Path          : $path ($sizeBytes bytes)")
+                appendLine("# Pack Format   : v$packFormat")
+                appendLine("# Godot Version : $verMajor.$verMinor.$verPatch")
+                appendLine("# Note          : Slice ended before file directory table.")
+            }
+        }
+        pos += reservedBytes
+        val rawFileCount = buf.getInt(pos)
+        pos += 4
+
+        val fileCountValid = rawFileCount in 0..MAX_PCK_DIRECTORY_ENTRIES
+        val plainResources = ArrayList<String>()
+        val compiledResources = ArrayList<String>()
+        val otherResources = ArrayList<String>()
+        var parsedEntries = 0
+
+        if (fileCountValid) {
+            for (i in 0 until rawFileCount) {
+                if (pos + 4 > bytes.size) break
+                val pathLen = buf.getInt(pos)
+                pos += 4
+                if (pathLen <= 0 || pathLen > MAX_PATH_LEN || pos + pathLen + 32 > bytes.size) break
+                val entryPath = String(bytes, pos, pathLen, Charsets.UTF_8).trimEnd('\u0000')
+                pos += pathLen
+                val entryOffset = buf.getLong(pos)
+                val entrySize = buf.getLong(pos + 8)
+                val md5Hex = bytes.copyOfRange(pos + 16, pos + 32).joinToString("") { "%02x".format(it) }.take(12)
+                pos += 32
+                parsedEntries++
+
+                val line = "$entryPath (off=$entryOffset, size=$entrySize, md5=$md5Hex…)"
+                when {
+                    entryPath.endsWith(".gdc") || entryPath.endsWith(".scn") -> compiledResources.add(line)
+                    entryPath.endsWith(".gd") || entryPath.endsWith(".tscn") ||
+                        entryPath.endsWith(".tres") || entryPath.endsWith("project.godot") -> plainResources.add(line)
+                    else -> otherResources.add(line)
+                }
+            }
+        }
+
+        // Fallback hint scan only if structured directory had zero entries
+        val fallbackHints = if (parsedEntries == 0) {
+            Regex("""res://[A-Za-z0-9_./-]+""")
+                .findAll(String(bytes, Charsets.ISO_8859_1))
+                .map { it.value }
+                .distinct()
+                .take(40)
+                .toList()
+        } else emptyList()
 
         return buildString {
             appendLine("# ByteLab GodotBackend — GDPC Resource Pack Metadata")
             appendLine("# Path          : $path ($sizeBytes bytes)")
             appendLine("# Pack Format   : v$packFormat")
             appendLine("# Godot Version : $verMajor.$verMinor.$verPatch")
-            appendLine()
-            appendLine("# Embedded Resource Paths Sample (${resPaths.size}):")
-            if (resPaths.isEmpty()) {
-                appendLine("# (No res:// paths visible inside first 512 KB slice)")
-            } else {
-                resPaths.forEach { appendLine("  $it") }
+            if (packFormat >= 2) {
+                appendLine("# Flags         : 0x${Integer.toHexString(flags)} | File Base: $fileBase")
+            }
+            appendLine("# Declared Files: $rawFileCount ${if (fileCountValid) "(parsed $parsedEntries)" else "(rejected out-of-bounds count)"}")
+            if (plainResources.isNotEmpty()) {
+                appendLine()
+                appendLine("# Readable Source / Scene Assets (${plainResources.size}):")
+                plainResources.take(40).forEach { appendLine("  [SRC] $it") }
+            }
+            if (compiledResources.isNotEmpty()) {
+                appendLine()
+                appendLine("# Compiled Bytecode / Binary Scenes (${compiledResources.size}):")
+                compiledResources.take(40).forEach { appendLine("  [BIN] $it") }
+            }
+            if (otherResources.isNotEmpty()) {
+                appendLine()
+                appendLine("# Other Packaged Resources (${otherResources.size}):")
+                otherResources.take(40).forEach { appendLine("  [RES] $it") }
+            }
+            if (fallbackHints.isNotEmpty()) {
+                appendLine()
+                appendLine("# Embedded Resource Path Hints (${fallbackHints.size}):")
+                fallbackHints.forEach { appendLine("  $it") }
             }
         }
+    }
+
+    companion object {
+        private const val MAX_PCK_DIRECTORY_ENTRIES = 50_000
+        private const val MAX_PATH_LEN = 1024
     }
 }

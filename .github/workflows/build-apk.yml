@@ -63,43 +63,37 @@ jobs:
 
       - name: 3. Compile supported reference fixtures (honest status reporting)
         run: |
-          REPORT="reference-corpus/test-results/compile-report.json"
           python3 - <<'PY'
-          import json, shutil, subprocess, os
+          import json, shutil, os
           status = {}
 
-          # Check Gradle/Android samples
           for name in ["kotlin-native", "java-native", "jetpack-compose"]:
               p = f"reference-corpus/{name}"
               if os.path.exists(f"{p}/build.gradle.kts"):
-                  status[name] = {"compiled": False, "status": "SOURCE_FIXTURE_ONLY", "reason": "Full Android SDK wrapper omitted from lightweight sample"}
+                  status[name] = {"compiled": False, "status": "SOURCE_FIXTURE_ONLY", "reason": "Full Gradle wrapper omitted from lightweight sample"}
               else:
                   status[name] = {"compiled": False, "status": "SOURCE_FIXTURE_ONLY", "reason": "Source fixture verified"}
 
-          # Flutter
           if shutil.which("flutter"):
-              status["flutter"] = {"compiled": False, "status": "TOOLCHAIN_PRESENT_NOT_BUILT", "reason": "Configure flutter create wrapper for release AOT artifact"}
+              status["flutter"] = {"compiled": False, "status": "TOOLCHAIN_PRESENT_NOT_BUILT", "reason": "Flutter SDK detected; release AOT wrapper not configured"}
           else:
               status["flutter"] = {"compiled": False, "status": "NOT_COMPILED_NO_TOOLCHAIN", "reason": "Flutter SDK not installed on standard runner"}
 
-          # React Native (Node check)
           if shutil.which("node"):
-              status["react-native"] = {"compiled": False, "status": "FIXTURE_VALIDATED_JS", "reason": "Node.js present; native Android RN build requires Metro + Android SDK"}
+              status["react-native"] = {"compiled": False, "status": "FIXTURE_VALIDATED_JS", "reason": "Node.js present; native Android RN APK build requires Metro + Android SDK"}
           else:
               status["react-native"] = {"compiled": False, "status": "NOT_COMPILED_NO_TOOLCHAIN", "reason": "Node.js unavailable"}
 
-          # Unity (never assume license on GitHub-hosted runner)
+          # Unity requires a licensed editor; core ByteLab APK build never depends on Unity.
           status["unity"] = {"compiled": False, "status": "NOT_COMPILED_REQUIRES_UNITY_LICENSE", "reason": "Unity editor and license are unavailable on standard GitHub-hosted runners"}
 
-          # Godot
           if shutil.which("godot"):
-              status["godot"] = {"compiled": False, "status": "TOOLCHAIN_PRESENT_NOT_EXPORTED", "reason": "Export templates required for Android APK"}
+              status["godot"] = {"compiled": False, "status": "TOOLCHAIN_PRESENT_NOT_EXPORTED", "reason": "Godot CLI detected; Android export templates required"}
           else:
               status["godot"] = {"compiled": False, "status": "NOT_COMPILED_NO_TOOLCHAIN", "reason": "Godot CLI not installed on standard runner"}
 
-          # Native C++ (CMake syntax check if available)
           if shutil.which("cmake"):
-              status["native-cpp"] = {"compiled": False, "status": "CMAKE_AVAILABLE_NDK_OPTIONAL", "reason": "Source + JNI header verified; NDK cross-compile skipped unless ANDROID_NDK_HOME is set"}
+              status["native-cpp"] = {"compiled": False, "status": "CMAKE_AVAILABLE_NDK_OPTIONAL", "reason": "Source + JNI header verified; NDK cross-compile handled separately when NDK is configured"}
           else:
               status["native-cpp"] = {"compiled": False, "status": "NOT_COMPILED_NO_TOOLCHAIN", "reason": "CMake/NDK unavailable"}
 
@@ -108,11 +102,12 @@ jobs:
           print(json.dumps(status, indent=2))
           PY
 
-      - name: 4-6. Verify compact reference corpus asset JSON
+      - name: 4-6. Verify compact reference corpus asset JSON and sentinel marker
         run: |
           python3 -c "import json; d=json.load(open('app/src/main/assets/reference-corpus/corpus-index.json')); assert 'fingerprints' in d and len(d['templates']) == 8; print('Compact corpus verified:', d['corpusVersion'])"
+          grep -q "BYTELAB_SENTINEL_V1::7c9e2b4a8f10d63e5a9b1c4f8e2d7a05b3c6e9f1a4d8b2c7" app/src/main/assets/bytelab_sentinel.marker
 
-      - name: 11a. Upload reference corpus reports and sample fixtures separately
+      - name: 7. Upload reference corpus reports and expected metadata
         uses: actions/upload-artifact@v4
         with:
           name: bytelab-reference-corpus-reports
@@ -123,9 +118,48 @@ jobs:
             reference-corpus/corpus-index.json
           retention-days: 14
 
+  build-rust-core:
+    name: 8. Build & Test Rust Native Core (libbytelab_core.so)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK r26d
+        run: sdkmanager "ndk;26.3.11579264"
+
+      - name: Install Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Run Rust core unit tests (host)
+        working-directory: native-rust
+        run: cargo test --locked || cargo test
+
+      - name: Build libbytelab_core.so via cargo-ndk
+        working-directory: native-rust
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release
+
+      - name: Upload compiled native libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: bytelab-rust-jnilibs
+          path: app/src/main/jniLibs/
+          retention-days: 14
+
   build-bytelab:
-    name: 8-10. Build ByteLab APK & Run Tests
-    needs: reference-corpus
+    name: 9-10. Build ByteLab APK & Run Tests
+    needs: [ reference-corpus ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -137,19 +171,36 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: 8. Check optional Rust native crate (skipped cleanly if absent)
-        run: |
-          if [ -f "native-rust/Cargo.toml" ]; then
-            echo "Rust crate found — compile with cargo-ndk here."
-          else
-            echo "No native-rust crate present; proceeding with JVM/JADX/Smali/ELF engine."
-          fi
+      - name: Download optional Rust native libraries (if built)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: bytelab-rust-jnilibs
+          path: app/src/main/jniLibs
+
+      - name: Ensure gradlew is executable
+        run: chmod +x ./gradlew || true
 
       - name: 9a. Run unit & Robolectric verification tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: bash ./gradlew :app:testDebugUnitTest --stacktrace
 
-      - name: 9b. Compile ByteLab Debug APK (core build must succeed)
-        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: 9b. Compile ByteLab Debug APK (independent of Unity)
+        run: bash ./gradlew :app:assembleDebug --stacktrace
+
+      - name: 9c. Inspect built APK contents
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+          apks = glob.glob("app/build/outputs/apk/debug/*.apk")
+          assert apks, "No debug APK produced"
+          with zipfile.ZipFile(apks[0]) as z:
+              names = z.namelist()
+              print("APK:", apks[0], "entries:", len(names))
+              for key in ["classes.dex", "AndroidManifest.xml", "assets/bytelab_sentinel.marker", "assets/reference-corpus/corpus-index.json"]:
+                  print(f"  {key}: {'OK' if key in names else 'MISSING'}")
+              sos = [n for n in names if n.endswith("libbytelab_core.so")]
+              print("  libbytelab_core.so:", sos if sos else "Not packaged (Kotlin fallback active)")
+          PY
 
       - name: 10. Upload ByteLab APK artifact
         uses: actions/upload-artifact@v4

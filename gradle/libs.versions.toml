@@ -45,6 +45,8 @@ smali = "3.0.10"
 desugarJdkLibsNio = "2.1.5"
 slf4jAndroid = "1.7.36"
 kotlinxSerializationJson = "1.8.1"
+kotlinMetadataJvm = "2.1.20"
+shizuku = "13.1.5"
 
 
 [libraries]
@@ -106,6 +108,9 @@ smali-baksmali = { group = "com.android.tools.smali", name = "smali-baksmali", v
 desugar-jdk-libs-nio = { group = "com.android.tools", name = "desugar_jdk_libs_nio", version.ref = "desugarJdkLibsNio" }
 slf4j-android = { group = "org.slf4j", name = "slf4j-android", version.ref = "slf4jAndroid" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
+kotlin-metadata-jvm = { group = "org.jetbrains.kotlin", name = "kotlin-metadata-jvm", version.ref = "kotlinMetadataJvm" }
+shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 
 
 [plugins]

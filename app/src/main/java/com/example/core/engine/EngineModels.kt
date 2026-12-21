@@ -79,7 +79,12 @@ data class MemorySnapshot(
     val maxConcurrency: Int,
     val cacheUsedKb: Int,
     val cacheLimitKb: Int,
-    val lastTrimLevel: Int = 0
+    val lastTrimLevel: Int = 0,
+    val totalPssMb: Long = 0L,
+    val nativePssMb: Long = 0L,
+    val dalvikPssMb: Long = 0L,
+    val cacheHits: Long = 0L,
+    val cacheMisses: Long = 0L
 )
 
 @Serializable
@@ -180,20 +185,27 @@ data class ReconstructionOutput(
     val metadataNotes: List<String> = emptyList(),
     val availableBackends: List<BackendType> = emptyList(),
     val durationMs: Long = 0L,
-    val peakDeltaKb: Long = 0L
+    val peakDeltaKb: Long = 0L,
+    val isFallbackStub: Boolean = false
 )
 
 @Serializable
 data class ElfInspection(
     val architecture: String,
+    val abiName: String,
     val elfClass: String,
     val endianness: String,
     val fileType: String,
+    val programHeaderCount: Int,
+    val sectionHeaderCount: Int,
+    val soname: String?,
     val neededLibraries: List<String>,
     val jniEntrypoints: List<String>,
     val exportedSymbols: List<String>,
+    val importedSymbols: List<String>,
     val hasDebugSymbols: Boolean,
-    val sections: List<String>
+    val sections: List<String>,
+    val isStructuredParse: Boolean
 )
 
 @Serializable
@@ -203,7 +215,9 @@ data class BenchmarkResult(
     val archiveInspectionDeltaMb: Double,
     val dexIndexingDeltaMb: Double,
     val classDecompilationDeltaMb: Double,
+    val nativeInspectionDeltaMb: Double = 0.0,
     val exportStreamDeltaMb: Double,
+    val totalPssMb: Double = 0.0,
     val postOperationRecoveredMb: Double,
     val durationMs: Long,
     val notes: String
@@ -229,5 +243,6 @@ sealed interface AnalysisProgress {
     data object Idle : AnalysisProgress
     data class Working(val stage: String, val detail: String, val fraction: Float) : AnalysisProgress
     data class Error(val message: String) : AnalysisProgress
+    data class SentinelBlocked(val message: String) : AnalysisProgress
     data class Completed(val projectId: String, val projectName: String) : AnalysisProgress
 }

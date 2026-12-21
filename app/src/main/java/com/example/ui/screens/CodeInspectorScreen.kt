@@ -188,6 +188,22 @@ fun CodeInspectorScreen(
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
                         )
                     }
+                    if (output.isFallbackStub) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = com.example.ui.theme.AlertRose.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, com.example.ui.theme.AlertRose.copy(alpha = 0.6f))
+                        ) {
+                            Text(
+                                text = "STRUCTURAL FALLBACK — FULL DECOMPILATION UNAVAILABLE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = com.example.ui.theme.AlertRose,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     output.truncationNote?.let { note ->
                         Text(
                             text = note,

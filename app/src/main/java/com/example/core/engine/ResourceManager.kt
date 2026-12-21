@@ -3,6 +3,7 @@ package com.example.core.engine
 import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.os.Debug
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,6 +74,17 @@ class ResourceManager(
             else -> MemoryTier.NORMAL
         }
 
+        var totalPssMb = 0L
+        var nativePssMb = 0L
+        var dalvikPssMb = 0L
+        runCatching {
+            val dbg = Debug.MemoryInfo()
+            Debug.getMemoryInfo(dbg)
+            totalPssMb = (dbg.totalPss / 1024L).toLong()
+            nativePssMb = (dbg.nativePss / 1024L).toLong()
+            dalvikPssMb = (dbg.dalvikPss / 1024L).toLong()
+        }
+
         return MemorySnapshot(
             jvmUsedMb = jvmUsedMb,
             jvmMaxMb = jvmMaxMb,
@@ -84,7 +96,12 @@ class ResourceManager(
             maxConcurrency = tier.maxConcurrency,
             cacheUsedKb = cacheManager.totalUsedKb(),
             cacheLimitKb = cacheManager.totalLimitKb(),
-            lastTrimLevel = lastTrimLevel
+            lastTrimLevel = lastTrimLevel,
+            totalPssMb = totalPssMb,
+            nativePssMb = nativePssMb,
+            dalvikPssMb = dalvikPssMb,
+            cacheHits = cacheManager.hitsCount(),
+            cacheMisses = cacheManager.missesCount()
         )
     }
 
@@ -154,6 +171,14 @@ class ResourceManager(
         fun measureUsedHeapKb(): Long {
             val rt = Runtime.getRuntime()
             return ((rt.totalMemory() - rt.freeMemory()) / 1024L).coerceAtLeast(0L)
+        }
+
+        fun measureTotalPssMb(): Double {
+            return runCatching {
+                val dbg = Debug.MemoryInfo()
+                Debug.getMemoryInfo(dbg)
+                dbg.totalPss / 1024.0
+            }.getOrDefault(0.0)
         }
 
         val componentTargets = listOf(

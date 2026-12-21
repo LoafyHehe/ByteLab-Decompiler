@@ -2,12 +2,22 @@ package com.example.core.engine
 
 import android.content.Context
 import android.net.Uri
+import com.example.core.security.SentinelGuard
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
+
+class SentinelDetectedException(
+    message: String = SentinelGuard.REFUSAL_MESSAGE,
+    val detail: String = ""
+) : SecurityException(message)
 
 /**
  * Primary orchestrator for ByteLab's multi-backend, ultra-low-memory source reconstruction pipeline.
@@ -79,19 +89,31 @@ class SourceReconstructionEngine(
         val projectDir = File(workspaceRoot, projectId).apply { mkdirs() }
         val safeName = displayName.replace(Regex("""[^A-Za-z0-9._-]"""), "_").ifBlank { "archive.apk" }
         val targetFile = File(projectDir, safeName)
+        val jobContext = currentCoroutineContext()
 
-        onProgress(AnalysisProgress.Working("Streaming Archive", "Copying $safeName via 8 KB buffer…", 0.10f))
-        val (sizeBytes, sha) = archiveReader.copyUriToWorkspaceStreaming(ctx, uri, targetFile)
+        try {
+            onProgress(AnalysisProgress.Working("Streaming Archive", "Copying $safeName via 8 KB buffer…", 0.10f))
+            val (sizeBytes, sha) = archiveReader.copyUriToWorkspaceStreaming(
+                context = ctx,
+                uri = uri,
+                destinationFile = targetFile,
+                isCancelled = { !jobContext.isActive }
+            )
 
-        analyzeLocalFile(
-            projectId = projectId,
-            displayName = displayName,
-            localFile = targetFile,
-            projectDir = projectDir,
-            precomputedSha = sha,
-            precomputedSize = sizeBytes,
-            onProgress = onProgress
-        )
+            analyzeLocalFile(
+                projectId = projectId,
+                displayName = displayName,
+                localFile = targetFile,
+                projectDir = projectDir,
+                precomputedSha = sha,
+                precomputedSize = sizeBytes,
+                deleteDirOnFailure = true,
+                onProgress = onProgress
+            )
+        } catch (t: Throwable) {
+            projectDir.deleteRecursively()
+            throw t
+        }
     }
 
     /**
@@ -105,92 +127,133 @@ class SourceReconstructionEngine(
         projectDir: File,
         precomputedSha: String? = null,
         precomputedSize: Long? = null,
+        deleteDirOnFailure: Boolean = false,
         onProgress: (AnalysisProgress.Working) -> Unit = {}
     ): AnalysisBundle = withContext(Dispatchers.IO) {
-        resourceManager.withExpensiveOperationPermit {
-            val startMs = System.currentTimeMillis()
-            val idleHeapKb = ResourceManager.measureUsedHeapKb()
-            val tempDexDir = File(projectDir, "dex_cache").apply { mkdirs() }
+        val jobContext = currentCoroutineContext()
+        try {
+            resourceManager.withExpensiveOperationPermit {
+                val startMs = System.currentTimeMillis()
+                val idleHeapKb = ResourceManager.measureUsedHeapKb()
+                val tempDexDir = File(projectDir, "dex_cache").apply { mkdirs() }
 
-            val fileSize = precomputedSize ?: localFile.length()
-            onProgress(AnalysisProgress.Working("Hashing Archive", "Streaming SHA-256…", 0.18f))
-            val sha = precomputedSha ?: archiveReader.hashFileStreaming(localFile)
-
-            val entries = if (archiveReader.isZipArchive(localFile)) {
-                onProgress(AnalysisProgress.Working("Inspecting ZIP", "Reading central directory lazily…", 0.28f))
-                archiveReader.listEntriesLazily(localFile)
-            } else {
-                listOf(
-                    ArchiveEntryMeta(
-                        path = localFile.name,
-                        compressedSize = fileSize,
-                        uncompressedSize = fileSize,
-                        crc32 = 0L,
-                        method = 0,
-                        isDirectory = false
+                // Enforce independent self-decompilation sentinel check BEFORE any indexing
+                onProgress(AnalysisProgress.Working("Sentinel Check", "Verifying target is not ByteLab…", 0.14f))
+                val sentinel = SentinelGuard.scanFile(localFile)
+                if (sentinel.detected) {
+                    tempDexDir.deleteRecursively()
+                    if (deleteDirOnFailure) projectDir.deleteRecursively()
+                    val scanner = if (sentinel.usedNativeScanner) "native" else "kotlin"
+                    throw SentinelDetectedException(
+                        message = SentinelGuard.REFUSAL_MESSAGE,
+                        detail = "Matched via $scanner (${sentinel.matchedLocation})"
                     )
-                )
-            }
-            val afterArchiveKb = ResourceManager.measureUsedHeapKb()
+                }
 
-            val signals = metadataAnalyzer.summarizeArchive(entries)
-            var manifestInfo: AxmlDecoder.ManifestInfo? = null
-            if (signals.hasManifest && archiveReader.isZipArchive(localFile)) {
-                val mfRead = archiveReader.readEntryBounded(localFile, "AndroidManifest.xml", 128 * 1024)
-                val xml = AxmlDecoder.decode(mfRead.bytes)
-                manifestInfo = AxmlDecoder.extractManifestSummary(xml)
-            }
+                jobContext.ensureActive()
+                val fileSize = precomputedSize ?: localFile.length()
+                onProgress(AnalysisProgress.Working("Hashing Archive", "Streaming SHA-256…", 0.18f))
+                val sha = precomputedSha ?: archiveReader.hashFileStreaming(localFile, isCancelled = { !jobContext.isActive })
 
-            // Stream and index each DEX file sequentially to stay inside ~2 GB memory envelope
-            val dexSummaries = ArrayList<DexIndexSummary>()
-            val allClasses = ArrayList<DexClassSummary>()
-            val stringSamples = ArrayList<String>()
-
-            if (localFile.name.endsWith(".dex") && !archiveReader.isZipArchive(localFile)) {
-                onProgress(AnalysisProgress.Working("Indexing DEX", "Reading ${localFile.name}…", 0.50f))
-                val summary = dexParser.indexDexFile(
-                    dexFile = localFile,
-                    dexEntryName = localFile.name,
-                    onClassBatch = { batch ->
-                        if (allClasses.size < MAX_RETURNED_CLASSES) {
-                            allClasses.addAll(batch.take(MAX_RETURNED_CLASSES - allClasses.size))
-                        }
-                    },
-                    onStringSample = { stringSamples.addAll(it.take(150)) }
-                )
-                dexSummaries.add(summary)
-            } else if (signals.dexEntries.isNotEmpty()) {
-                val dexList = signals.dexEntries.take(MAX_DEX_FILES_INDEXED)
-                dexList.forEachIndexed { idx, dexEntry ->
-                    val frac = 0.35f + (idx.toFloat() / dexList.size.coerceAtLeast(1)) * 0.35f
-                    onProgress(
-                        AnalysisProgress.Working(
-                            "Indexing Multidex",
-                            "Scanning ${dexEntry.path} (${idx + 1}/${dexList.size})…",
-                            frac
+                jobContext.ensureActive()
+                val entries = if (archiveReader.isZipArchive(localFile)) {
+                    onProgress(AnalysisProgress.Working("Inspecting ZIP", "Reading central directory lazily…", 0.28f))
+                    archiveReader.listEntriesLazily(localFile)
+                } else {
+                    listOf(
+                        ArchiveEntryMeta(
+                            path = localFile.name,
+                            compressedSize = fileSize,
+                            uncompressedSize = fileSize,
+                            crc32 = 0L,
+                            method = 0,
+                            isDirectory = false
                         )
                     )
-                    val outDex = File(tempDexDir, dexEntry.path.replace('/', '_'))
+                }
+                val afterArchiveKb = ResourceManager.measureUsedHeapKb()
+
+                val signals = metadataAnalyzer.summarizeArchive(entries)
+                var manifestInfo: AxmlDecoder.ManifestInfo? = null
+                val diagnostics = ArrayList<String>()
+                if (signals.hasManifest && archiveReader.isZipArchive(localFile)) {
                     runCatching {
-                        archiveReader.extractEntryToFileBounded(localFile, dexEntry.path, outDex)
-                        val summary = dexParser.indexDexFile(
-                            dexFile = outDex,
-                            dexEntryName = dexEntry.path,
-                            maxClasses = MAX_CLASSES_PER_DEX_BUDGET,
-                            onClassBatch = { batch ->
-                                if (allClasses.size < MAX_RETURNED_CLASSES) {
-                                    allClasses.addAll(batch.take(MAX_RETURNED_CLASSES - allClasses.size))
-                                }
-                            },
-                            onStringSample = {
-                                if (stringSamples.size < 400) stringSamples.addAll(it.take(100))
-                            }
-                        )
-                        dexSummaries.add(summary)
+                        val mfRead = archiveReader.readEntryBounded(localFile, "AndroidManifest.xml", 128 * 1024)
+                        val xml = AxmlDecoder.decode(mfRead.bytes)
+                        manifestInfo = AxmlDecoder.extractManifestSummary(xml)
+                    }.onFailure { err ->
+                        diagnostics.add("Manifest decode warning: ${err.message ?: err::class.simpleName}")
                     }
                 }
-            }
-            val afterIndexKb = ResourceManager.measureUsedHeapKb()
+
+                // Stream and index each DEX file sequentially to stay inside ~2 GB memory envelope
+                val dexSummaries = ArrayList<DexIndexSummary>()
+                val allClasses = ArrayList<DexClassSummary>()
+                val stringSamples = ArrayList<String>()
+
+                if (localFile.name.endsWith(".dex") && !archiveReader.isZipArchive(localFile)) {
+                    onProgress(AnalysisProgress.Working("Indexing DEX", "Reading ${localFile.name}…", 0.50f))
+                    val summary = dexParser.indexDexFile(
+                        dexFile = localFile,
+                        dexEntryName = localFile.name,
+                        onClassBatch = { batch ->
+                            if (allClasses.size < MAX_RETURNED_CLASSES) {
+                                allClasses.addAll(batch.take(MAX_RETURNED_CLASSES - allClasses.size))
+                            }
+                        },
+                        onStringSample = { stringSamples.addAll(it.take(150)) }
+                    )
+                    dexSummaries.add(summary)
+                } else if (signals.dexEntries.isNotEmpty()) {
+                    val dexList = signals.dexEntries.take(MAX_DEX_FILES_INDEXED)
+                    dexList.forEachIndexed { idx, dexEntry ->
+                        jobContext.ensureActive()
+                        val frac = 0.35f + (idx.toFloat() / dexList.size.coerceAtLeast(1)) * 0.35f
+                        onProgress(
+                            AnalysisProgress.Working(
+                                "Indexing Multidex",
+                                "Scanning ${dexEntry.path} (${idx + 1}/${dexList.size})…",
+                                frac
+                            )
+                        )
+                        val outDex = File(tempDexDir, dexEntry.path.replace('/', '_'))
+                        try {
+                            archiveReader.extractEntryToFileBounded(
+                                archiveFile = localFile,
+                                entryPath = dexEntry.path,
+                                destinationFile = outDex,
+                                isCancelled = { !jobContext.isActive }
+                            )
+                            val summary = dexParser.indexDexFile(
+                                dexFile = outDex,
+                                dexEntryName = dexEntry.path,
+                                maxClasses = MAX_CLASSES_PER_DEX_BUDGET,
+                                onClassBatch = { batch ->
+                                    if (allClasses.size < MAX_RETURNED_CLASSES) {
+                                        allClasses.addAll(batch.take(MAX_RETURNED_CLASSES - allClasses.size))
+                                    }
+                                },
+                                onStringSample = {
+                                    if (stringSamples.size < 400) stringSamples.addAll(it.take(100))
+                                }
+                            )
+                            dexSummaries.add(summary)
+                        } catch (ce: CancellationException) {
+                            outDex.delete()
+                            throw ce
+                        } catch (err: Exception) {
+                            outDex.delete()
+                            diagnostics.add("DEX index warning (${dexEntry.path}): ${err.message ?: err::class.simpleName}")
+                        }
+                    }
+                }
+                val afterIndexKb = ResourceManager.measureUsedHeapKb()
+                val afterNativeStartKb = afterIndexKb
+                val totalPssMb = ResourceManager.measureTotalPssMb()
+                val afterNativeKb = ResourceManager.measureUsedHeapKb()
+                if (diagnostics.isNotEmpty()) {
+                    stringSamples.addAll(diagnostics.take(5))
+                }
 
             onProgress(AnalysisProgress.Working("Detecting Stack", "Running language & framework fingerprints…", 0.78f))
             val langResult = languageDetector.detect(signals, dexSummaries, stringSamples)
@@ -243,9 +306,14 @@ class SourceReconstructionEngine(
                 dexIndexingDeltaMb = ((afterIndexKb - afterArchiveKb).coerceAtLeast(0L)) / 1024.0,
                 classDecompilationDeltaMb = 0.0,
                 exportStreamDeltaMb = 0.0,
+                nativeInspectionDeltaMb = ((afterNativeKb - afterNativeStartKb).coerceAtLeast(0L)) / 1024.0,
                 postOperationRecoveredMb = ((afterIndexKb - afterKb).coerceAtLeast(0L)) / 1024.0,
+                totalPssMb = totalPssMb,
                 durationMs = endMs - startMs,
-                notes = "Measured on ${dexSummaries.size} DEX file(s), ${entries.size} archive entries."
+                notes = buildString {
+                    append("Measured on ${dexSummaries.size} DEX file(s), ${entries.size} archive entries.")
+                    if (diagnostics.isNotEmpty()) append(" Warnings: ${diagnostics.size}.")
+                }
             )
 
             onProgress(AnalysisProgress.Working("Persisting Index", "Saving project & SQLite FTS4 symbols…", 0.96f))
@@ -271,6 +339,18 @@ class SourceReconstructionEngine(
                 manifestSummary = manifestInfo,
                 benchmark = benchmark
             )
+            }
+        } catch (ce: CancellationException) {
+            File(projectDir, "dex_cache").deleteRecursively()
+            if (deleteDirOnFailure) projectDir.deleteRecursively()
+            throw ce
+        } catch (se: SentinelDetectedException) {
+            File(projectDir, "dex_cache").deleteRecursively()
+            if (deleteDirOnFailure) projectDir.deleteRecursively()
+            throw se
+        } catch (t: Throwable) {
+            if (deleteDirOnFailure) projectDir.deleteRecursively()
+            throw t
         }
     }
 

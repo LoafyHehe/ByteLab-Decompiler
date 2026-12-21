@@ -70,7 +70,7 @@ data class SymbolEntity(
     val projectId: String,
     val name: String,
     val qualifiedName: String,
-    val symbolKind: String, // CLASS, PACKAGE, RESOURCE, ASSET, NATIVE_LIB, MANIFEST
+    val symbolKind: String, // CLASS, PACKAGE, METHOD, FIELD, NATIVE_SYM, RESOURCE, ASSET, NATIVE_LIB, MANIFEST
     val virtualPath: String,
     val dexEntryName: String,
     val provenance: String,
@@ -116,7 +116,7 @@ data class DexClassEntity(
         SymbolFtsEntity::class,
         DexClassEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class ByteLabDatabase : RoomDatabase() {

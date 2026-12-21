@@ -50,12 +50,18 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.window.DialogProperties
 import com.example.core.engine.AnalysisProgress
 import com.example.ui.screens.CodeInspectorScreen
 import com.example.ui.screens.CorpusMemoryScreen
 import com.example.ui.screens.ExplorerScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.WorkbenchScreen
+import com.example.ui.theme.AlertRose
 import com.example.ui.theme.ByteLabTheme
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.viewmodel.ByteLabViewModel
@@ -110,6 +116,9 @@ private fun ByteLabRoot(viewModel: ByteLabViewModel) {
         projects.firstOrNull { it.projectId == activeProjectId }
     }
     val memorySnapshot by viewModel.memoryState.collectAsStateWithLifecycle()
+    val securityReport by viewModel.securityState.collectAsStateWithLifecycle()
+    val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
+    val sentinelBlockedMessage by viewModel.sentinelBlockedMessage.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     val currentFolderPath by viewModel.currentFolderPath.collectAsStateWithLifecycle()
     val explorerFilter by viewModel.explorerFilter.collectAsStateWithLifecycle()
@@ -155,13 +164,55 @@ private fun ByteLabRoot(viewModel: ByteLabViewModel) {
         }
     }
 
-    // Automatically jump into Explorer once a newly imported archive finishes
+    // Automatically jump into Explorer once a newly imported archive finishes,
+    // or reset back to Workbench when self-decompilation sentinel triggers.
     LaunchedEffect(progress) {
-        if (progress is AnalysisProgress.Completed) {
-            navController.navigate(RouteExplorer) {
-                launchSingleTop = true
+        when (progress) {
+            is AnalysisProgress.Completed -> {
+                navController.navigate(RouteExplorer) {
+                    launchSingleTop = true
+                }
             }
+            is AnalysisProgress.SentinelBlocked -> {
+                navController.popBackStack(RouteWorkbench, inclusive = false)
+            }
+            else -> Unit
         }
+    }
+
+    // Non-dismissible self-decompilation sentinel refusal dialog
+    if (sentinelBlockedMessage != null) {
+        AlertDialog(
+            onDismissRequest = { /* Intentionally non-dismissible */ },
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false
+            ),
+            icon = {
+                Icon(Icons.Rounded.Shield, contentDescription = null, tint = AlertRose)
+            },
+            title = {
+                Text("Self-Inspection Blocked")
+            },
+            text = {
+                Text(
+                    text = sentinelBlockedMessage ?: "Sorry, ByteLab cannot decompile itself.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.acknowledgeSentinelAndReset()
+                        navController.popBackStack(RouteWorkbench, inclusive = false)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AlertRose),
+                    modifier = Modifier.testTag("sentinel_return_button")
+                ) {
+                    Text("Return to Local")
+                }
+            }
+        )
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -252,6 +303,8 @@ private fun ByteLabRoot(viewModel: ByteLabViewModel) {
                                 activeProjectId = activeProjectId,
                                 memorySnapshot = memorySnapshot,
                                 progress = progress,
+                                securityReport = securityReport,
+                                shizukuStatus = shizukuStatus,
                                 onOpenDocumentClick = {
                                     openDocLauncher.launch(arrayOf("*/*"))
                                 },
@@ -261,7 +314,9 @@ private fun ByteLabRoot(viewModel: ByteLabViewModel) {
                                     navController.navigate(RouteExplorer) { launchSingleTop = true }
                                 },
                                 onDeleteProject = { viewModel.deleteProject(it) },
-                                onDismissProgress = { viewModel.dismissProgress() }
+                                onDismissProgress = { viewModel.dismissProgress() },
+                                onRefreshSecurity = { viewModel.refreshSecurity() },
+                                onRequestShizuku = { viewModel.requestShizukuPermission() }
                             )
                         }
 

@@ -102,7 +102,7 @@ class ReactNativeBackend(
         )
     }
 
-    private fun isHermesBytecode(bytes: ByteArray): Boolean {
+    internal fun isHermesBytecode(bytes: ByteArray): Boolean {
         if (bytes.size < 8) return false
         return bytes[0] == 0xC6.toByte() &&
             bytes[1] == 0x1F.toByte() &&
@@ -114,29 +114,78 @@ class ReactNativeBackend(
             bytes[7] == 0x1F.toByte()
     }
 
-    private fun parseHermesHeader(path: String, bytes: ByteArray, sizeBytes: Long): String {
+    internal fun parseHermesHeader(path: String, bytes: ByteArray, sizeBytes: Long): String {
+        if (bytes.size < 12) return "// Truncated Hermes HBC payload ($path): ${bytes.size} bytes"
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val version = if (bytes.size >= 12) buf.getInt(8) else 0
-        val fileLen = if (bytes.size >= 36) buf.getInt(32) else 0
-        val funcCount = if (bytes.size >= 44) buf.getInt(40) else 0
-        val stringCount = if (bytes.size >= 52) buf.getInt(48) else 0
+        val version = buf.getInt(8)
+        val sourceHash = if (bytes.size >= 32) {
+            bytes.copyOfRange(12, 32).joinToString("") { "%02x".format(it) }
+        } else "truncated"
+        val fileLen = if (bytes.size >= 36) buf.getInt(32).toLong() and 0xFFFFFFFFL else 0L
+        val globalCodeIndex = if (bytes.size >= 40) buf.getInt(36).toLong() and 0xFFFFFFFFL else 0L
+        val funcCount = if (bytes.size >= 44) buf.getInt(40).toLong() and 0xFFFFFFFFL else 0L
+        val stringKindCount = if (bytes.size >= 48) buf.getInt(44).toLong() and 0xFFFFFFFFL else 0L
+        val identifierCount = if (bytes.size >= 52) buf.getInt(48).toLong() and 0xFFFFFFFFL else 0L
+        val stringCount = if (bytes.size >= 56) buf.getInt(52).toLong() and 0xFFFFFFFFL else 0L
+        val overflowStringCount = if (bytes.size >= 60) buf.getInt(56).toLong() and 0xFFFFFFFFL else 0L
+        val stringStorageSize = if (bytes.size >= 64) buf.getInt(60).toLong() and 0xFFFFFFFFL else 0L
+        val regExpCount = if (bytes.size >= 76) buf.getInt(72).toLong() and 0xFFFFFFFFL else 0L
+
+        val stringSamples = extractReadableStrings(bytes, minLen = 5, limit = 30)
 
         return buildString {
             appendLine("// ByteLab ReactNativeBackend — HERMES BYTECODE (HBC)")
-            appendLine("// Path           : $path ($sizeBytes bytes)")
-            appendLine("// HBC Version    : $version")
-            appendLine("// Declared Length: $fileLen bytes")
-            appendLine("// Function Count : $funcCount")
-            appendLine("// String Count   : $stringCount")
-            appendLine("// Provenance     : Compiled bytecode — original JSX/TS source unavailable.")
+            appendLine("// Path                  : $path ($sizeBytes bytes)")
+            appendLine("// HBC Version           : $version")
+            appendLine("// Source SHA-1 Hash     : $sourceHash")
+            appendLine("// Declared File Length  : $fileLen bytes")
+            appendLine("// Global Code Index     : $globalCodeIndex")
+            appendLine("// Function Count        : $funcCount")
+            appendLine("// String Kind Count     : $stringKindCount")
+            appendLine("// Identifier Count      : $identifierCount")
+            appendLine("// String Count          : $stringCount")
+            appendLine("// Overflow String Count : $overflowStringCount")
+            appendLine("// String Storage Size   : $stringStorageSize bytes")
+            appendLine("// RegExp Count          : $regExpCount")
+            appendLine("// Provenance            : Compiled bytecode — original JSX/TS source unavailable.")
+            if (stringSamples.isNotEmpty()) {
+                appendLine()
+                appendLine("// Readable String Sample (${stringSamples.size}):")
+                stringSamples.forEach { appendLine("//   $it") }
+            }
         }
     }
 
-    private fun detectMinified(text: String): Boolean {
+    private fun extractReadableStrings(bytes: ByteArray, minLen: Int, limit: Int): List<String> {
+        val out = LinkedHashSet<String>()
+        val sb = StringBuilder(64)
+        for (i in minOf(80, bytes.size) until bytes.size) {
+            val c = bytes[i].toInt() and 0xFF
+            if (c in 32..126) {
+                if (sb.length < 100) sb.append(c.toChar())
+            } else {
+                if (sb.length >= minLen) {
+                    val s = sb.toString()
+                    if (s.any(Char::isLetter)) {
+                        out.add(s)
+                        if (out.size >= limit) return out.toList()
+                    }
+                }
+                sb.clear()
+            }
+        }
+        return out.toList()
+    }
+
+    internal fun detectMinified(text: String): Boolean {
         val sample = text.take(16_000)
         val lines = sample.lines()
         if (lines.isEmpty()) return false
         val avgLen = sample.length.toDouble() / lines.size.toDouble()
-        return avgLen > 180.0 || sample.contains("__d(function(") || sample.contains("__metroStart")
+        return avgLen > 180.0 ||
+            sample.contains("__d(") ||
+            sample.contains("__r(") ||
+            sample.contains("sourceMappingURL=") ||
+            sample.contains("__metroStart")
     }
 }
