@@ -36,6 +36,9 @@ class StartupSmokeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("memory_gauge_strip").assertIsDisplayed()
         composeRule.onNodeWithText("ByteLab").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_tab_local").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_tab_inspect").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_tab_tools").assertIsDisplayed()
     }
 
     @Test

@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,13 +25,11 @@ import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -46,11 +46,12 @@ import com.example.core.engine.CorpusValidationReport
 import com.example.core.engine.MemorySnapshot
 import com.example.core.engine.ReferenceCorpusManager
 import com.example.core.engine.ResourceManager
+import com.example.core.nativecore.NativeBridge
 import com.example.data.ProjectEntity
+import com.example.ui.components.CxTopBar
 import com.example.ui.components.FrameworkBadge
 import com.example.ui.components.MemoryGaugeStrip
 import com.example.ui.components.SectionHeader
-import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.theme.SignalAmber
 
@@ -61,80 +62,83 @@ fun CorpusMemoryScreen(
     corpusIndex: ReferenceCorpusManager.ReferenceCorpusIndex,
     validationReport: CorpusValidationReport?,
     benchmarkResult: BenchmarkResult?,
+    onBack: () -> Unit,
     onValidateClick: () -> Unit,
     onRunBenchmarkClick: () -> Unit,
     onClearCachesClick: () -> Unit,
     onSimulateTrimClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
+    BackHandler { onBack() }
+
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        // Adaptive Memory Envelope Section
-        item(key = "mem_hdr") {
-            SectionHeader(title = stringResource(R.string.memory_budget_title), icon = Icons.Rounded.Memory)
-        }
+        CxTopBar(title = "Memory & Corpus", onBack = onBack)
 
-        item(key = "mem_gauge") {
-            MemoryGaugeStrip(memorySnapshot)
-        }
-
-        item(key = "mem_actions") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = onRunBenchmarkClick,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("run_benchmark_button"),
-                    shape = RoundedCornerShape(10.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 28.dp)
+        ) {
+            item(key = "mem_section") {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Benchmark", maxLines = 1)
+                    SectionHeader(title = stringResource(R.string.memory_budget_title), icon = Icons.Rounded.Memory)
+                    MemoryGaugeStrip(memorySnapshot)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onRunBenchmarkClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("run_benchmark_button"),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Benchmark", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onSimulateTrimClick,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("simulate_trim_button"),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(stringResource(R.string.action_trim_memory), maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onClearCachesClick,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("clear_caches_button"),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.CleaningServices, contentDescription = "Clear cache", modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
-                OutlinedButton(
-                    onClick = onSimulateTrimClick,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("simulate_trim_button"),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(stringResource(R.string.action_trim_memory), maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onClearCachesClick,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("clear_caches_button"),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
-                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             }
-        }
 
-        // Measured Benchmark Results (live telemetry — never fabricated)
-        if (benchmarkResult != null) {
-            item(key = "bench_card") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.4f))
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (benchmarkResult != null) {
+                item(key = "bench_card") {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Text(
                             text = "Measured Memory Snapshot (${benchmarkResult.durationMs} ms)",
                             style = MaterialTheme.typography.titleSmall,
-                            color = ElectricCyan
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
                         )
                         BenchmarkRow("Baseline heap", "%.2f MB".format(benchmarkResult.idleHeapMb))
                         BenchmarkRow("Archive inspection delta", "+%.2f MB".format(benchmarkResult.archiveInspectionDeltaMb))
@@ -146,75 +150,65 @@ fun CorpusMemoryScreen(
                         BenchmarkRow("Recovered post-op", "%.2f MB".format(benchmarkResult.postOperationRecoveredMb))
                         BenchmarkRow(
                             "Rust native core",
-                            if (com.example.core.nativecore.NativeBridge.isAvailable) "Loaded (libbytelab_core.so)" else "Not packaged — Kotlin fallback"
+                            if (NativeBridge.isAvailable) "Loaded (libbytelab_core.so)" else "Not packaged — Kotlin fallback"
                         )
-                        val executedOps = com.example.core.nativecore.NativeBridge.executedNativeOperations()
+                        val executedOps = NativeBridge.executedNativeOperations()
                         BenchmarkRow(
                             "Native ops run",
                             if (executedOps.isEmpty()) "0 (Kotlin fallback used)" else executedOps.sorted().joinToString(", ")
                         )
                         Text(
                             text = benchmarkResult.notes,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp)
                         )
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 }
             }
-        }
 
-        // Engineering Target Table
-        item(key = "targets") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            item(key = "targets") {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     Text(
                         text = "Engineering Targets (Not Guarantees)",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
                     ResourceManager.componentTargets.forEach { (comp, target) ->
                         BenchmarkRow(comp, target)
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             }
-        }
 
-        // Corpus Validation Section
-        item(key = "val_hdr") {
-            Spacer(modifier = Modifier.height(4.dp))
-            SectionHeader(
-                title = "Reconstruction Validator",
-                icon = Icons.Rounded.Rule,
-                trailing = {
-                    OutlinedButton(
-                        onClick = onValidateClick,
-                        enabled = activeProject != null,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("validate_corpus_button"),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Validate", maxLines = 1)
-                    }
-                }
-            )
-        }
-
-        if (validationReport != null) {
-            item(key = "val_report") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, ProvenanceEmerald.copy(alpha = 0.45f))
+            item(key = "val_hdr") {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SectionHeader(
+                        title = "Reconstruction Validator",
+                        icon = Icons.Rounded.Rule,
+                        trailing = {
+                            OutlinedButton(
+                                onClick = onValidateClick,
+                                enabled = activeProject != null,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("validate_corpus_button"),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Validate", maxLines = 1)
+                            }
+                        }
+                    )
+                    if (validationReport != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -239,102 +233,103 @@ fun CorpusMemoryScreen(
                         AccuracyBar("Folder structure", validationReport.folderStructureAccuracy)
                         Text(
                             text = "Matched: ${validationReport.matchedSignals.size} • Missing: ${validationReport.missingSignals.size} • Corpus v${validationReport.corpusVersion}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             }
-        }
 
-        // Reference Corpus Browser
-        item(key = "corpus_hdr") {
-            Spacer(modifier = Modifier.height(4.dp))
-            SectionHeader(
-                title = "${stringResource(R.string.corpus_title)} v${corpusIndex.corpusVersion}",
-                icon = Icons.Rounded.Storage,
-                trailing = {
-                    Text(
-                        text = "${corpusIndex.templates.size} fixtures",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            item(key = "corpus_hdr") {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    SectionHeader(
+                        title = "${stringResource(R.string.corpus_title)} v${corpusIndex.corpusVersion}",
+                        icon = Icons.Rounded.Storage,
+                        trailing = {
+                            Text(
+                                text = "${corpusIndex.templates.size} fixtures",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     )
                 }
-            )
-        }
-
-        items(corpusIndex.templates, key = { it.id }) { template ->
-            val statusColor = when {
-                template.compileStatus.contains("Compiled", ignoreCase = true) &&
-                    !template.compileStatus.contains("Not", ignoreCase = true) -> ProvenanceEmerald
-                else -> SignalAmber
             }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+
+            items(corpusIndex.templates, key = { it.id }) { template ->
+                val statusColor = if (
+                    template.compileStatus.contains("Compiled", ignoreCase = true) &&
+                    !template.compileStatus.contains("Not", ignoreCase = true)
+                ) ProvenanceEmerald else SignalAmber
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = template.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FrameworkBadge(template.language)
+                        }
                         Text(
-                            text = template.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            text = "CI Status: ${template.compileStatus}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusColor,
+                            fontWeight = FontWeight.Medium
                         )
-                        FrameworkBadge(template.language)
+                        Text(
+                            text = template.provenanceExpectation,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Dirs: ${template.expectedDirectories.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        text = "CI Status: ${template.compileStatus}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = statusColor
-                    )
-                    Text(
-                        text = template.provenanceExpectation,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Dirs: ${template.expectedDirectories.joinToString(", ")}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ElectricCyan.copy(alpha = 0.85f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
-        }
 
-        // Backend Capabilities Summary
-        item(key = "backends_hdr") {
-            Spacer(modifier = Modifier.height(4.dp))
-            SectionHeader(title = stringResource(R.string.backends_title), icon = Icons.Rounded.Science)
-        }
+            item(key = "backends_hdr") {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    SectionHeader(title = stringResource(R.string.backends_title), icon = Icons.Rounded.Science)
+                }
+            }
 
-        items(corpusIndex.backendCapabilities, key = { it.backendId }) { cap ->
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+            items(corpusIndex.backendCapabilities, key = { it.backendId }) { cap ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text(cap.displayName, style = MaterialTheme.typography.titleSmall, color = ElectricCyan)
-                        Text(cap.recoveryFidelity, style = MaterialTheme.typography.labelSmall, color = SignalAmber)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(cap.displayName, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(cap.recoveryFidelity, style = MaterialTheme.typography.labelSmall, color = SignalAmber, fontWeight = FontWeight.Medium)
+                        }
+                        Text(cap.primaryRole, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text(cap.limitations, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(cap.primaryRole, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-                    Text(cap.limitations, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
@@ -347,8 +342,8 @@ private fun BenchmarkRow(label: String, value: String) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -356,8 +351,8 @@ private fun BenchmarkRow(label: String, value: String) {
 private fun AccuracyBar(label: String, score: Float) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("${(score * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${(score * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         }
         LinearProgressIndicator(
             progress = { score.coerceIn(0f, 1f) },

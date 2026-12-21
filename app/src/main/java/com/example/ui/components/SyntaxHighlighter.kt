@@ -4,16 +4,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.KotlinViolet
-import com.example.ui.theme.ProvenanceEmerald
+import com.example.ui.theme.CxIndigo
+import com.example.ui.theme.CxTextMuted
+import com.example.ui.theme.CxTextPrimary
+import com.example.ui.theme.CxTileCrimson
+import com.example.ui.theme.CxTilePurple
+import com.example.ui.theme.CxTileTeal
+import com.example.ui.theme.ElectricCyanDark
+import com.example.ui.theme.KotlinVioletDark
+import com.example.ui.theme.ProvenanceEmeraldDark
 import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SignalAmberDark
 import com.example.ui.theme.TextMutedDark
 import com.example.ui.theme.TextPrimaryDark
 
 /**
  * Ultra-lightweight line-level syntax highlighter designed for lazy Compose lists.
- * Never allocates span trees for an entire 100 KB file at once.
+ * Supports both CX Light and Dark Workbench color palettes for crisp readability.
  */
 object SyntaxHighlighter {
 
@@ -30,10 +37,17 @@ object SyntaxHighlighter {
         ".registers", ".locals", ".param", ".line", ".annotation", ".prologue", ".local"
     )
 
-    fun highlightLine(line: String, isSmali: Boolean = false): AnnotatedString {
+    fun highlightLine(line: String, isSmali: Boolean = false, darkTheme: Boolean = false): AnnotatedString {
+        val commentColor = if (darkTheme) TextMutedDark else CxTextMuted
+        val stringColor = if (darkTheme) ProvenanceEmeraldDark else CxTileTeal
+        val annotationColor = if (darkTheme) SignalAmberDark else SignalAmber
+        val keywordColor = if (darkTheme) KotlinVioletDark else CxTilePurple
+        val typeColor = if (darkTheme) ElectricCyanDark else CxIndigo
+        val numberColor = if (darkTheme) Color(0xFFFDA4AF) else CxTileCrimson
+
         val trimmed = line.trimStart()
         if (trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith("<!--") || trimmed.startsWith("/*") || trimmed.startsWith("*")) {
-            return AnnotatedString(line, spanStyle = SpanStyle(color = TextMutedDark))
+            return AnnotatedString(line, spanStyle = SpanStyle(color = commentColor))
         }
         return buildAnnotatedString {
             append(line)
@@ -42,53 +56,47 @@ object SyntaxHighlighter {
             while (i < len) {
                 val c = line[i]
                 when {
-                    // String literal
                     c == '"' -> {
                         val end = findClosingQuote(line, i)
-                        addStyle(SpanStyle(color = ProvenanceEmerald), i, end)
+                        addStyle(SpanStyle(color = stringColor), i, end)
                         i = end
                     }
-                    // Annotation
                     c == '@' -> {
                         val end = readIdentEnd(line, i + 1)
-                        addStyle(SpanStyle(color = SignalAmber), i, end)
+                        addStyle(SpanStyle(color = annotationColor), i, end)
                         i = end
                     }
-                    // Smali directive
                     isSmali && c == '.' -> {
                         val end = readIdentEnd(line, i + 1)
                         val tok = line.substring(i, end)
                         if (tok in smaliDirectives) {
-                            addStyle(SpanStyle(color = KotlinViolet), i, end)
+                            addStyle(SpanStyle(color = keywordColor), i, end)
                         }
                         i = end
                     }
-                    // XML tag
                     c == '<' && i + 1 < len && (line[i + 1].isLetter() || line[i + 1] == '/' || line[i + 1] == '?') -> {
                         val end = line.indexOf('>', i).let { if (it == -1) len else it + 1 }
                         val nameEnd = readTagEnd(line, i + 1)
-                        addStyle(SpanStyle(color = ElectricCyan), i, minOf(nameEnd, end))
+                        addStyle(SpanStyle(color = typeColor), i, minOf(nameEnd, end))
                         i = nameEnd
                     }
-                    // Identifier / keyword / register
                     c.isLetter() || c == '_' -> {
                         val end = readIdentEnd(line, i)
                         val tok = line.substring(i, end)
                         when {
-                            tok in keywords -> addStyle(SpanStyle(color = KotlinViolet), i, end)
+                            tok in keywords -> addStyle(SpanStyle(color = keywordColor), i, end)
                             isSmali && (tok.matches(Regex("[vp]\\d+"))) ->
-                                addStyle(SpanStyle(color = SignalAmber), i, end)
+                                addStyle(SpanStyle(color = annotationColor), i, end)
                             tok == "true" || tok == "false" || tok == "null" ->
-                                addStyle(SpanStyle(color = SignalAmber), i, end)
+                                addStyle(SpanStyle(color = annotationColor), i, end)
                             tok.first().isUpperCase() && tok.length > 1 ->
-                                addStyle(SpanStyle(color = ElectricCyan), i, end)
+                                addStyle(SpanStyle(color = typeColor), i, end)
                         }
                         i = end
                     }
-                    // Number / hex
                     c.isDigit() -> {
                         val end = readNumberEnd(line, i)
-                        addStyle(SpanStyle(color = Color(0xFFFDA4AF)), i, end)
+                        addStyle(SpanStyle(color = numberColor), i, end)
                         i = end
                     }
                     else -> i++
@@ -128,5 +136,6 @@ object SyntaxHighlighter {
         return i
     }
 
-    fun defaultLineColor(): Color = TextPrimaryDark
+    fun defaultLineColor(darkTheme: Boolean = false): Color =
+        if (darkTheme) TextPrimaryDark else CxTextPrimary
 }

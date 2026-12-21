@@ -2,9 +2,11 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,50 +18,77 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowRight
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.engine.NodeKind
 import com.example.core.engine.ReconstructedNode
 import com.example.data.ProjectEntity
-import com.example.ui.components.FrameworkBadge
-import com.example.ui.components.ProvenanceBadge
+import com.example.ui.components.CxFolderIcon
+import com.example.ui.components.CxTopBar
 import com.example.ui.components.formatBytes
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.KotlinViolet
-import com.example.ui.theme.ProvenanceEmerald
-import com.example.ui.theme.SignalAmber
+import com.example.ui.components.provenanceAccent
+import com.example.ui.theme.CxTileCobalt
+import com.example.ui.theme.CxTileCrimson
+import com.example.ui.theme.CxTilePurple
+import com.example.ui.theme.CxTileTeal
 import com.example.ui.viewmodel.ExplorerFilter
 
+/**
+ * CX File Explorer-inspired folder browser:
+ * flat light-gray top bar with filter dropdown, breadcrumb row + confidence pill,
+ * and edge-to-edge white list (or 3-column grid) with warm golden-yellow folder icons.
+ */
 @Composable
 fun ExplorerScreen(
     activeProject: ProjectEntity?,
@@ -69,282 +98,493 @@ fun ExplorerScreen(
     isLoading: Boolean,
     isExporting: Boolean,
     exportProgressText: String,
+    fileSizeUnit: String,
     onFilterSelected: (ExplorerFilter) -> Unit,
     onFolderClick: (String) -> Unit,
     onNavigateUp: () -> Boolean,
+    onBackHome: () -> Unit,
     onFileClick: (ReconstructedNode) -> Unit,
     onExportZipClick: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenCorpusMemory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(enabled = currentFolderPath.isNotEmpty() && activeFilter == ExplorerFilter.ALL) {
-        onNavigateUp()
+    BackHandler {
+        if (currentFolderPath.isNotEmpty() && activeFilter == ExplorerFilter.ALL) {
+            onNavigateUp()
+        } else {
+            onBackHome()
+        }
+    }
+
+    var isGridView by remember { mutableStateOf(false) }
+    var filterMenuOpen by remember { mutableStateOf(false) }
+    var overflowOpen by remember { mutableStateOf(false) }
+
+    val topTitle = when {
+        activeProject == null -> "Explorer"
+        activeFilter != ExplorerFilter.ALL -> activeFilter.label
+        currentFolderPath.isEmpty() -> activeProject.displayName
+        else -> currentFolderPath.substringAfterLast('/')
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        Spacer(modifier = Modifier.height(10.dp))
-
-        if (activeProject == null) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 24.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+        CxTopBar(
+            title = topTitle,
+            onBack = {
+                if (currentFolderPath.isNotEmpty() && activeFilter == ExplorerFilter.ALL) {
+                    onNavigateUp()
+                } else {
+                    onBackHome()
+                }
+            },
+            titleContent = {
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .clickable(enabled = activeProject != null) { filterMenuOpen = true }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = topTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (activeProject != null) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDropDown,
+                                contentDescription = "Filter view",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = filterMenuOpen,
+                        onDismissRequest = { filterMenuOpen = false }
+                    ) {
+                        ExplorerFilter.entries.forEach { filter ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = filter.label,
+                                        fontWeight = if (filter == activeFilter) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (filter == activeFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    filterMenuOpen = false
+                                    onFilterSelected(filter)
+                                },
+                                modifier = Modifier.testTag("explorer_filter_${filter.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            },
+            actions = {
+                IconButton(onClick = onOpenSearch, modifier = Modifier.testTag("explorer_search_button")) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search symbols",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = { isGridView = !isGridView },
+                    modifier = Modifier.testTag("explorer_view_toggle")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Folder,
-                        contentDescription = null,
-                        tint = ElectricCyan.copy(alpha = 0.7f),
-                        modifier = Modifier.size(40.dp)
+                        imageVector = if (isGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                        contentDescription = "Toggle list or grid view",
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                }
+                Box {
+                    IconButton(onClick = { overflowOpen = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "More options",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = overflowOpen,
+                        onDismissRequest = { overflowOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Export Project ZIP") },
+                            leadingIcon = { Icon(Icons.Rounded.Archive, contentDescription = null) },
+                            enabled = activeProject != null && !isExporting,
+                            onClick = { overflowOpen = false; onExportZipClick() },
+                            modifier = Modifier.testTag("export_zip_button")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Memory & Corpus") },
+                            leadingIcon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
+                            onClick = { overflowOpen = false; onOpenCorpusMemory() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Settings") },
+                            leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                            onClick = { overflowOpen = false; onOpenSettings() }
+                        )
+                    }
+                }
+            }
+        )
+
+        if (activeProject == null) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CxFolderIcon(iconSize = 56.dp)
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = stringResource(R.string.empty_explorer_tip),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
             return
         }
 
-        // Workspace header + streaming ZIP export button
+        // CX Breadcrumb strip + right-aligned outlined pill badge (mirrors CX's "● 0.9%" chip!)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = activeProject.displayName,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Home,
+                    contentDescription = "Home",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable { onBackHome() }
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FrameworkBadge(activeProject.primaryFramework)
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Memory,
+                    contentDescription = "Root",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable { onFilterSelected(ExplorerFilter.ALL) }
+                )
+                if (activeFilter != ExplorerFilter.ALL) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Text(
-                        text = "${activeProject.classCount} cls • ${activeProject.nativeLibCount} .so",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = activeFilter.label,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else if (currentFolderPath.isNotEmpty()) {
+                    val parts = currentFolderPath.split('/').filter { it.isNotEmpty() }
+                    var acc = ""
+                    parts.forEach { part ->
+                        acc = if (acc.isEmpty()) part else "$acc/$part"
+                        val target = acc
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = part,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.clickable { onFolderClick(target) }
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = MaterialTheme.colorScheme.background,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurfaceVariant)
+                    )
+                    Text(
+                        text = "${(activeProject.overallConfidence * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
-            OutlinedButton(
-                onClick = onExportZipClick,
-                enabled = !isExporting,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("export_zip_button"),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Export", maxLines = 1)
-            }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
         if (isExporting) {
-            Spacer(modifier = Modifier.height(8.dp))
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             Text(
                 text = exportProgressText,
                 style = MaterialTheme.typography.labelSmall,
-                color = ElectricCyan,
-                modifier = Modifier.padding(top = 4.dp)
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Filter Chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ExplorerFilter.entries.forEach { filter ->
-                FilterChip(
-                    selected = activeFilter == filter,
-                    onClick = { onFilterSelected(filter) },
-                    label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = ElectricCyan
-                    ),
-                    modifier = Modifier.testTag("explorer_filter_${filter.name.lowercase()}")
-                )
-            }
-        }
-
-        // Breadcrumb bar
-        if (activeFilter == ExplorerFilter.ALL) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (currentFolderPath.isNotEmpty()) {
-                    IconButton(
-                        onClick = { onNavigateUp() },
-                        modifier = Modifier.testTag("explorer_up_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Navigate up",
-                            tint = ElectricCyan,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = if (currentFolderPath.isEmpty()) "/ (reconstructed root)" else "/$currentFolderPath",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
         if (isLoading) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(40.dp),
+                contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(28.dp))
             }
-        } else {
-            LazyColumn(
+        } else if (nodes.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "No entries match this filter.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else if (isGridView) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 items(nodes, key = { it.virtualPath }) { node ->
-                    ExplorerNodeRow(
+                    ExplorerGridTile(
                         node = node,
+                        fileSizeUnit = fileSizeUnit,
                         onClick = {
                             if (node.kind == NodeKind.FOLDER) onFolderClick(node.virtualPath)
                             else onFileClick(node)
                         }
                     )
                 }
-                if (nodes.isEmpty()) {
-                    item(key = "empty_filter") {
-                        Text(
-                            text = "No entries match this filter.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(nodes, key = { it.virtualPath }) { node ->
+                    ExplorerNodeRow(
+                        node = node,
+                        fileSizeUnit = fileSizeUnit,
+                        onClick = {
+                            if (node.kind == NodeKind.FOLDER) onFolderClick(node.virtualPath)
+                            else onFileClick(node)
+                        }
+                    )
                 }
             }
         }
     }
 }
 
+private fun folderGlyphFor(name: String): ImageVector? {
+    val lower = name.lowercase()
+    return when {
+        lower.contains("res") || lower.contains("drawable") || lower.contains("picture") -> Icons.Rounded.Image
+        lower.contains("asset") -> Icons.Rounded.Archive
+        lower.contains("lib") || lower.contains("jni") || lower.contains("native") -> Icons.Rounded.Memory
+        lower.contains("kotlin") || lower.contains("java") || lower.contains("src") || lower == "app" -> Icons.Rounded.Code
+        lower.contains("android") || lower.contains("decompiled") -> Icons.Rounded.Android
+        lower.contains("doc") || lower.contains("meta") -> Icons.Rounded.Description
+        else -> null
+    }
+}
+
 @Composable
 private fun ExplorerNodeRow(
     node: ReconstructedNode,
+    fileSizeUnit: String,
     onClick: () -> Unit
 ) {
-    val icon = when (node.kind) {
-        NodeKind.FOLDER -> Icons.Rounded.Folder
-        NodeKind.DEX_CLASS -> Icons.Rounded.Code
-        NodeKind.MANIFEST, NodeKind.RESOURCE_XML -> Icons.Rounded.Description
-        NodeKind.NATIVE_LIB -> Icons.Rounded.Memory
-        NodeKind.GRADLE_META, NodeKind.UNITY_META -> Icons.Rounded.DataObject
-        NodeKind.RESOURCE_TABLE -> Icons.Rounded.Security
-        else -> Icons.AutoMirrored.Rounded.InsertDriveFile
-    }
-    val tint = when (node.kind) {
-        NodeKind.FOLDER -> SignalAmber
-        NodeKind.DEX_CLASS -> if (node.summary.contains("@Metadata")) KotlinViolet else ElectricCyan
-        NodeKind.NATIVE_LIB -> MaterialTheme.colorScheme.error
-        NodeKind.SCRIPT_SOURCE, NodeKind.ASSET -> ProvenanceEmerald
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
+    val (provColor, _) = provenanceAccent(node.provenance)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("node_row_${node.displayName}")
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = node.kind.label,
-                tint = tint,
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = node.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            if (node.kind == NodeKind.FOLDER) {
+                CxFolderIcon(
+                    glyph = folderGlyphFor(node.displayName),
+                    iconSize = 42.dp
                 )
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (node.kind != NodeKind.FOLDER) {
-                        ProvenanceBadge(node.provenance)
-                        Text(
-                            text = formatBytes(node.sizeBytes),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Text(
-                            text = "Directory",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+            } else {
+                val icon = when (node.kind) {
+                    NodeKind.DEX_CLASS -> Icons.Rounded.Code
+                    NodeKind.MANIFEST, NodeKind.RESOURCE_XML -> Icons.Rounded.Description
+                    NodeKind.NATIVE_LIB -> Icons.Rounded.Memory
+                    NodeKind.GRADLE_META, NodeKind.UNITY_META -> Icons.Rounded.DataObject
+                    NodeKind.RESOURCE_TABLE -> Icons.Rounded.Security
+                    else -> Icons.AutoMirrored.Rounded.InsertDriveFile
                 }
-                if (node.summary.isNotBlank() && node.kind != NodeKind.FOLDER) {
-                    Text(
-                        text = node.summary,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp)
+                val tint = when (node.kind) {
+                    NodeKind.DEX_CLASS -> if (node.summary.contains("@Metadata")) CxTilePurple else CxTileTeal
+                    NodeKind.NATIVE_LIB -> CxTileCrimson
+                    NodeKind.MANIFEST, NodeKind.RESOURCE_XML -> CxTileCobalt
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Box(
+                    modifier = Modifier.size(42.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = node.kind.label,
+                        tint = tint,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
             }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = node.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                val subtitle = if (node.kind == NodeKind.FOLDER) {
+                    "Directory"
+                } else {
+                    "${formatBytes(node.sizeBytes, fileSizeUnit)} • ${node.provenance.shortLabel}"
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (node.kind != NodeKind.FOLDER) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(provColor)
+                )
+            }
+        }
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant,
+            modifier = Modifier.padding(start = 68.dp)
+        )
+    }
+}
+
+@Composable
+private fun ExplorerGridTile(
+    node: ReconstructedNode,
+    fileSizeUnit: String,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .testTag("node_grid_${node.displayName}")
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (node.kind == NodeKind.FOLDER) {
+            CxFolderIcon(
+                glyph = folderGlyphFor(node.displayName),
+                iconSize = 48.dp
+            )
+        } else {
+            Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = when (node.kind) {
+                        NodeKind.DEX_CLASS -> Icons.Rounded.Code
+                        NodeKind.NATIVE_LIB -> Icons.Rounded.Memory
+                        NodeKind.MANIFEST, NodeKind.RESOURCE_XML -> Icons.Rounded.Description
+                        else -> Icons.AutoMirrored.Rounded.InsertDriveFile
+                    },
+                    contentDescription = node.kind.label,
+                    tint = if (node.kind == NodeKind.NATIVE_LIB) CxTileCrimson else CxTileCobalt,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = node.displayName,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        if (node.kind != NodeKind.FOLDER) {
+            Text(
+                text = formatBytes(node.sizeBytes, fileSizeUnit),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }

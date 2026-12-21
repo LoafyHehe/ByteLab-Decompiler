@@ -24,11 +24,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,13 +47,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.engine.BackendType
+import com.example.ui.components.CxTopBar
 import com.example.ui.components.ProvenanceBadge
 import com.example.ui.components.SyntaxHighlighter
 import com.example.ui.components.provenanceAccent
-import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.AlertRose
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.ObsidianCanvas
-import com.example.ui.theme.TextMutedDark
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.viewmodel.InspectorState
 
 @Composable
@@ -66,6 +66,7 @@ fun CodeInspectorScreen(
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val dark = LocalIsDarkTheme.current
     val output = state.output
     val lines = remember(output?.content) {
         output?.content?.lines()?.take(MAX_RENDERED_LINES).orEmpty()
@@ -75,30 +76,17 @@ fun CodeInspectorScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianCanvas)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        // Top Inspector Bar
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("inspector_back_button")) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.action_back),
-                        tint = ElectricCyan
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
+        CxTopBar(
+            title = output?.title ?: state.node?.displayName ?: "Inspector",
+            onBack = onBack,
+            titleContent = {
+                Column {
                     Text(
                         text = output?.title ?: state.node?.displayName ?: "Inspector",
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -111,6 +99,8 @@ fun CodeInspectorScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            },
+            actions = {
                 IconButton(
                     enabled = output != null,
                     onClick = {
@@ -124,14 +114,13 @@ fun CodeInspectorScreen(
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
                         contentDescription = stringResource(R.string.action_copy_code),
-                        tint = ElectricCyan,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
-        }
+        )
 
-        // Backend Switcher Strip
         val backends = output?.availableBackends.orEmpty()
         if (backends.size > 1) {
             Row(
@@ -148,24 +137,24 @@ fun CodeInspectorScreen(
                         label = { Text(backend.displayName, style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = ElectricCyan
+                            selectedLabelColor = MaterialTheme.colorScheme.primary
                         ),
                         modifier = Modifier.testTag("backend_chip_${backend.id}")
                     )
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
 
-        // Provenance & Notes Banner
         if (output != null) {
             val (fg, bg) = provenanceAccent(output.provenance)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = bg.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, fg.copy(alpha = 0.4f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = bg.copy(alpha = if (dark) 0.45f else 0.7f),
+                border = BorderStroke(1.dp, fg.copy(alpha = 0.35f))
             ) {
                 Column(modifier = Modifier.padding(10.dp)) {
                     Row(
@@ -192,13 +181,13 @@ fun CodeInspectorScreen(
                         Spacer(modifier = Modifier.height(6.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = com.example.ui.theme.AlertRose.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, com.example.ui.theme.AlertRose.copy(alpha = 0.6f))
+                            color = AlertRose.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, AlertRose.copy(alpha = 0.45f))
                         ) {
                             Text(
                                 text = "STRUCTURAL FALLBACK — FULL DECOMPILATION UNAVAILABLE",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = com.example.ui.theme.AlertRose,
+                                color = AlertRose,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
@@ -217,12 +206,11 @@ fun CodeInspectorScreen(
             }
         }
 
-        // Main Code Area (lazy lines, zero giant Text layout allocation!)
         when {
             state.isLoading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = ElectricCyan)
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = "Running ${state.activeBackend?.displayName ?: "backend"} lazily…",
@@ -246,20 +234,20 @@ fun CodeInspectorScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 6.dp)
+                        .background(MaterialTheme.colorScheme.surface)
                         .horizontalScroll(hScroll),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     itemsIndexed(lines, key = { idx, _ -> idx }) { idx, rawLine ->
-                        val styled = remember(rawLine, isSmali) {
-                            SyntaxHighlighter.highlightLine(rawLine, isSmali)
+                        val styled = remember(rawLine, isSmali, dark) {
+                            SyntaxHighlighter.highlightLine(rawLine, isSmali, darkTheme = dark)
                         }
                         Row(modifier = Modifier.padding(vertical = 1.dp)) {
                             Text(
                                 text = (idx + 1).toString().padStart(4, ' '),
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 11.sp,
-                                color = TextMutedDark,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.width(38.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -268,7 +256,7 @@ fun CodeInspectorScreen(
                                 fontFamily = JetBrainsMonoFamily,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp,
-                                color = SyntaxHighlighter.defaultLineColor(),
+                                color = SyntaxHighlighter.defaultLineColor(dark),
                                 softWrap = false
                             )
                         }

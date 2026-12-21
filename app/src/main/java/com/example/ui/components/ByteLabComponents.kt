@@ -1,12 +1,16 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -14,7 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,31 +31,350 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.core.engine.MemorySnapshot
 import com.example.core.engine.MemoryTier
 import com.example.core.engine.SourceProvenance
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.AlertRoseContainer
+import com.example.ui.theme.CxFolderYellow
+import com.example.ui.theme.CxIndigo
+import com.example.ui.theme.CxIndigoSoft
+import com.example.ui.theme.CxTileCobalt
+import com.example.ui.theme.CxTileCrimson
+import com.example.ui.theme.CxTilePurple
+import com.example.ui.theme.CxTileTeal
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ElectricCyanContainer
 import com.example.ui.theme.KotlinViolet
 import com.example.ui.theme.KotlinVioletContainer
+import com.example.ui.theme.LightAmberContainer
+import com.example.ui.theme.LightEmeraldContainer
+import com.example.ui.theme.LightRoseContainer
+import com.example.ui.theme.LightSkyContainer
+import com.example.ui.theme.LightVioletContainer
+import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.theme.ProvenanceEmeraldContainer
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalAmberContainer
 
 @Composable
-fun provenanceAccent(provenance: SourceProvenance): Pair<Color, Color> = when (provenance) {
-    SourceProvenance.ORIGINAL_SOURCE -> ProvenanceEmerald to ProvenanceEmeraldContainer
-    SourceProvenance.DECOMPILED_REPRESENTATION -> SignalAmber to SignalAmberContainer
-    SourceProvenance.RECONSTRUCTED_METADATA -> ElectricCyan to ElectricCyanContainer
-    SourceProvenance.GENERATED_APPROXIMATION -> AlertRose to AlertRoseContainer
+fun provenanceAccent(provenance: SourceProvenance): Pair<Color, Color> {
+    val dark = LocalIsDarkTheme.current
+    return when (provenance) {
+        SourceProvenance.ORIGINAL_SOURCE ->
+            ProvenanceEmerald to if (dark) ProvenanceEmeraldContainer else LightEmeraldContainer
+        SourceProvenance.DECOMPILED_REPRESENTATION ->
+            SignalAmber to if (dark) SignalAmberContainer else LightAmberContainer
+        SourceProvenance.RECONSTRUCTED_METADATA ->
+            ElectricCyan to if (dark) ElectricCyanContainer else LightSkyContainer
+        SourceProvenance.GENERATED_APPROXIMATION ->
+            AlertRose to if (dark) AlertRoseContainer else LightRoseContainer
+    }
+}
+
+/**
+ * CX-style translucent layered wave transition separating the cyan hero header from white content.
+ */
+@Composable
+fun CxHeaderWave(
+    surfaceColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.fillMaxWidth().height(34.dp)) {
+        val w = size.width
+        val h = size.height
+
+        // Subtle back translucent wave
+        val backPath = Path().apply {
+            moveTo(0f, h * 0.55f)
+            cubicTo(w * 0.25f, h * 0.05f, w * 0.60f, h * 0.95f, w, h * 0.22f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(backPath, color = surfaceColor.copy(alpha = 0.55f))
+
+        // Mid translucent wave
+        val midPath = Path().apply {
+            moveTo(0f, h * 0.80f)
+            cubicTo(w * 0.28f, h * 0.35f, w * 0.68f, h * 1.02f, w, h * 0.08f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(midPath, color = surfaceColor.copy(alpha = 0.72f))
+
+        // Solid foreground wave merging into the tab strip
+        val frontPath = Path().apply {
+            moveTo(0f, h * 0.86f)
+            cubicTo(w * 0.30f, h * 0.45f, w * 0.72f, h * 1.05f, w, h * 0.20f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(frontPath, color = surfaceColor)
+    }
+}
+
+/**
+ * CX-style thin circular progress donut used inside the cyan hero header.
+ */
+@Composable
+fun CxStorageRing(
+    fraction: Float,
+    centerHeadline: String,
+    centerTitle: String,
+    centerSubtitle: String,
+    modifier: Modifier = Modifier,
+    ringSize: Dp = 148.dp,
+    strokeWidth: Dp = 4.dp
+) {
+    val clamped = fraction.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier.size(ringSize),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = strokeWidth.toPx()
+            val inset = strokePx / 2f + 2f
+            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+            val topLeft = Offset(inset, inset)
+            // Soft outer ring track
+            drawArc(
+                color = Color.White.copy(alpha = 0.38f),
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx * 0.9f, cap = StrokeCap.Round)
+            )
+            // Crisp white progress arc starting at top (12 o'clock)
+            drawArc(
+                color = Color.White,
+                startAngle = -90f,
+                sweepAngle = clamped * 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        ) {
+            Text(
+                text = centerHeadline,
+                color = Color.White,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            Text(
+                text = centerTitle,
+                color = Color.White.copy(alpha = 0.95f),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = centerSubtitle,
+                color = Color.White.copy(alpha = 0.88f),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+/**
+ * Iconic CX File Explorer circular colored action tile for the 3-column home grid.
+ */
+@Composable
+fun CxCircleActionTile(
+    label: String,
+    icon: ImageVector,
+    circleColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(circleColor),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+/**
+ * Iconic CX warm golden-yellow flat rounded folder glyph with an optional tiny white center icon.
+ */
+@Composable
+fun CxFolderIcon(
+    modifier: Modifier = Modifier,
+    glyph: ImageVector? = null,
+    folderColor: Color = CxFolderYellow,
+    iconSize: Dp = 42.dp
+) {
+    Box(
+        modifier = modifier.size(iconSize),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val tabTop = h * 0.14f
+            val bodyTop = h * 0.25f
+            val bodyBottom = h * 0.88f
+            val radius = w * 0.08f
+
+            // Folder back tab
+            val tabPath = Path().apply {
+                moveTo(w * 0.06f, bodyTop + radius)
+                lineTo(w * 0.06f, tabTop + radius)
+                quadraticTo(w * 0.06f, tabTop, w * 0.06f + radius, tabTop)
+                lineTo(w * 0.36f, tabTop)
+                lineTo(w * 0.45f, bodyTop)
+                lineTo(w * 0.94f - radius, bodyTop)
+                quadraticTo(w * 0.94f, bodyTop, w * 0.94f, bodyTop + radius)
+                lineTo(w * 0.94f, bodyTop + h * 0.1f)
+                lineTo(w * 0.06f, bodyTop + h * 0.1f)
+                close()
+            }
+            drawPath(tabPath, color = folderColor.copy(alpha = 0.92f))
+
+            // Folder front body
+            drawRoundRect(
+                color = folderColor,
+                topLeft = Offset(w * 0.06f, bodyTop),
+                size = Size(w * 0.88f, bodyBottom - bodyTop),
+                cornerRadius = CornerRadius(radius, radius)
+            )
+        }
+        if (glyph != null) {
+            Icon(
+                imageVector = glyph,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier
+                    .padding(top = iconSize * 0.13f)
+                    .size(iconSize * 0.42f)
+            )
+        }
+    }
+}
+
+/**
+ * CX-style crisp flat top bar used on secondary screens (Explorer, Search, Settings, Corpus).
+ */
+@Composable
+fun CxTopBar(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    titleContent: (@Composable () -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Column(modifier = modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("cx_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.action_back),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Box(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                if (titleContent != null) {
+                    titleContent()
+                } else {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            actions()
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+    }
 }
 
 @Composable
@@ -59,11 +386,11 @@ fun ProvenanceBadge(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(6.dp),
-        color = bg.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, fg.copy(alpha = 0.45f))
+        color = bg,
+        border = BorderStroke(1.dp, fg.copy(alpha = 0.35f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -77,7 +404,7 @@ fun ProvenanceBadge(
                 text = provenance.shortLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = fg,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false
             )
@@ -90,31 +417,35 @@ fun FrameworkBadge(
     label: String,
     modifier: Modifier = Modifier
 ) {
+    val dark = LocalIsDarkTheme.current
     val color = when {
-        label.contains("Compose", ignoreCase = true) -> KotlinViolet
-        label.contains("Kotlin", ignoreCase = true) -> ElectricCyan
-        label.contains("Flutter", ignoreCase = true) -> Color(0xFF38BDF8)
+        label.contains("Compose", ignoreCase = true) -> if (dark) KotlinViolet else CxTilePurple
+        label.contains("Kotlin", ignoreCase = true) -> CxIndigo
+        label.contains("Flutter", ignoreCase = true) -> Color(0xFF0284C7)
         label.contains("Unity", ignoreCase = true) -> SignalAmber
-        label.contains("Godot", ignoreCase = true) -> ProvenanceEmerald
-        label.contains("React", ignoreCase = true) -> Color(0xFF60A5FA)
-        else -> MaterialTheme.colorScheme.secondary
+        label.contains("Godot", ignoreCase = true) -> CxTileTeal
+        label.contains("React", ignoreCase = true) -> CxTileCobalt
+        label.contains("Native", ignoreCase = true) -> CxTileCrimson
+        else -> MaterialTheme.colorScheme.primary
     }
     val container = when {
-        label.contains("Compose", ignoreCase = true) -> KotlinVioletContainer
-        label.contains("Kotlin", ignoreCase = true) -> ElectricCyanContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+        dark -> MaterialTheme.colorScheme.surfaceContainerHighest
+        label.contains("Compose", ignoreCase = true) -> LightVioletContainer
+        label.contains("Kotlin", ignoreCase = true) -> CxIndigoSoft
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(6.dp),
         color = container,
-        border = BorderStroke(1.dp, color.copy(alpha = 0.4f))
+        border = BorderStroke(1.dp, color.copy(alpha = 0.3f))
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = color,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -139,7 +470,7 @@ fun MemoryGaugeStrip(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -160,7 +491,7 @@ fun MemoryGaugeStrip(
                     )
                 }
                 Text(
-                    text = "${snapshot.jvmUsedMb} / ${snapshot.jvmMaxMb} MB heap • ${snapshot.maxConcurrency}x job",
+                    text = "${snapshot.jvmUsedMb} / ${snapshot.jvmMaxMb} MB heap • ${snapshot.maxConcurrency}x",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -177,33 +508,20 @@ fun MemoryGaugeStrip(
                 color = tierColor,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "PSS: ${snapshot.totalPssMb} MB (nat ${snapshot.nativePssMb} / dal ${snapshot.dalvikPssMb})",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "LRU: ${snapshot.cacheUsedKb}/${snapshot.cacheLimitKb} KB (${snapshot.cacheHits}H/${snapshot.cacheMisses}M)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Sys avail: ${snapshot.systemAvailableMb} MB / ${snapshot.systemTotalMb} MB",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                maxLines = 1
+                text = "PSS: ${snapshot.totalPssMb} MB (native ${snapshot.nativePssMb} / dalvik ${snapshot.dalvikPssMb})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "LRU: ${snapshot.cacheUsedKb}/${snapshot.cacheLimitKb} KB • System free: ${snapshot.systemAvailableMb}/${snapshot.systemTotalMb} MB",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -213,7 +531,7 @@ fun MemoryGaugeStrip(
 fun MetricPill(
     label: String,
     value: String,
-    accent: Color = ElectricCyan,
+    accent: Color = CxIndigo,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -263,17 +581,24 @@ fun SectionHeader(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
             )
         }
         trailing?.invoke()
     }
 }
 
-fun formatBytes(bytes: Long): String = when {
-    bytes <= 0L -> "—"
-    bytes < 1024L -> "$bytes B"
-    bytes < 1024L * 1024L -> "%.1f KB".format(bytes / 1024.0)
-    else -> "%.2f MB".format(bytes / (1024.0 * 1024.0))
+fun formatBytes(bytes: Long, preferredUnit: String = "AUTO"): String {
+    if (bytes <= 0L) return "—"
+    return when (preferredUnit.uppercase()) {
+        "KB" -> "%.1f KB".format(bytes / 1024.0)
+        "MB" -> "%.2f MB".format(bytes / (1024.0 * 1024.0))
+        else -> when {
+            bytes < 1024L -> "$bytes B"
+            bytes < 1024L * 1024L -> "%.1f KB".format(bytes / 1024.0)
+            else -> "%.2f MB".format(bytes / (1024.0 * 1024.0))
+        }
+    }
 }
