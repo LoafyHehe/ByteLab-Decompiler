@@ -1,0 +1,341 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.core.engine.AnalysisProgress
+import com.example.ui.screens.CodeInspectorScreen
+import com.example.ui.screens.CorpusMemoryScreen
+import com.example.ui.screens.ExplorerScreen
+import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.WorkbenchScreen
+import com.example.ui.theme.ByteLabTheme
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.viewmodel.ByteLabViewModel
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+
+@Serializable data object RouteWorkbench
+@Serializable data object RouteExplorer
+@Serializable data object RouteSearch
+@Serializable data object RouteCorpus
+@Serializable data object RouteInspector
+
+private data class TopNavItem(
+    val route: Any,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val topNavItems = listOf(
+    TopNavItem(RouteWorkbench, R.string.nav_workbench, Icons.Rounded.Terminal, Icons.Outlined.Terminal, "nav_workbench"),
+    TopNavItem(RouteExplorer, R.string.nav_explorer, Icons.Rounded.FolderOpen, Icons.Outlined.FolderOpen, "nav_explorer"),
+    TopNavItem(RouteSearch, R.string.nav_search, Icons.Rounded.Search, Icons.Outlined.Search, "nav_search"),
+    TopNavItem(RouteCorpus, R.string.nav_corpus, Icons.Rounded.Memory, Icons.Outlined.Memory, "nav_corpus")
+)
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: ByteLabViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            ByteLabTheme(darkTheme = true) {
+                ByteLabRoot(viewModel = viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ByteLabRoot(viewModel: ByteLabViewModel) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDest = backStackEntry?.destination
+    val isInspector = currentDest?.hasRoute(RouteInspector::class) == true
+
+    val projects by viewModel.projects.collectAsStateWithLifecycle()
+    val activeProjectId by viewModel.activeProjectId.collectAsStateWithLifecycle()
+    val activeProject = remember(projects, activeProjectId) {
+        projects.firstOrNull { it.projectId == activeProjectId }
+    }
+    val memorySnapshot by viewModel.memoryState.collectAsStateWithLifecycle()
+    val progress by viewModel.progress.collectAsStateWithLifecycle()
+    val currentFolderPath by viewModel.currentFolderPath.collectAsStateWithLifecycle()
+    val explorerFilter by viewModel.explorerFilter.collectAsStateWithLifecycle()
+    val explorerNodes by viewModel.explorerNodes.collectAsStateWithLifecycle()
+    val isExplorerLoading by viewModel.isExplorerLoading.collectAsStateWithLifecycle()
+    val inspectorState by viewModel.inspectorState.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchKind by viewModel.searchKind.collectAsStateWithLifecycle()
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val searchLatencyMs by viewModel.searchLatencyMs.collectAsStateWithLifecycle()
+    val corpusIndex by viewModel.corpusIndex.collectAsStateWithLifecycle()
+    val validationReport by viewModel.lastValidation.collectAsStateWithLifecycle()
+    val benchmarkResult by viewModel.lastBenchmark.collectAsStateWithLifecycle()
+    val isExporting by viewModel.isExporting.collectAsStateWithLifecycle()
+    val exportProgressText by viewModel.exportProgressText.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(statusMessage) {
+        statusMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    // Zero-permission SAF Document Picker for APKs, AABs, ZIPs, DEX, SO, PCK
+    val openDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.analyzeDocumentUri(uri)
+        }
+    }
+
+    // Zero-permission SAF CreateDocument for bounded streaming project ZIP export
+    val createZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportActiveProjectToUri(uri)
+        }
+    }
+
+    // Automatically jump into Explorer once a newly imported archive finishes
+    LaunchedEffect(progress) {
+        if (progress is AnalysisProgress.Completed) {
+            navController.navigate(RouteExplorer) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp && !isInspector
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useRail && !isInspector) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp
+                    ) {
+                        topNavItems.forEach { item ->
+                            val selected = currentDest?.hasRoute(item.route::class) == true
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    viewModel.refreshMemory()
+                                    navController.navigate(item.route) {
+                                        popUpTo(RouteWorkbench) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = stringResource(item.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(item.labelRes)) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = ElectricCyan,
+                                    selectedTextColor = ElectricCyan,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        topNavItems.forEach { item ->
+                            val selected = currentDest?.hasRoute(item.route::class) == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    viewModel.refreshMemory()
+                                    navController.navigate(item.route) {
+                                        popUpTo(RouteWorkbench) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = stringResource(item.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(item.labelRes)) },
+                                modifier = Modifier.testTag("${item.testTag}_rail")
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = RouteWorkbench
+                    ) {
+                        composable<RouteWorkbench> {
+                            WorkbenchScreen(
+                                projects = projects,
+                                activeProjectId = activeProjectId,
+                                memorySnapshot = memorySnapshot,
+                                progress = progress,
+                                onOpenDocumentClick = {
+                                    openDocLauncher.launch(arrayOf("*/*"))
+                                },
+                                onInspectSelfClick = { viewModel.inspectSelfApk() },
+                                onSelectProject = { pid ->
+                                    viewModel.selectProject(pid)
+                                    navController.navigate(RouteExplorer) { launchSingleTop = true }
+                                },
+                                onDeleteProject = { viewModel.deleteProject(it) },
+                                onDismissProgress = { viewModel.dismissProgress() }
+                            )
+                        }
+
+                        composable<RouteExplorer> {
+                            ExplorerScreen(
+                                activeProject = activeProject,
+                                currentFolderPath = currentFolderPath,
+                                activeFilter = explorerFilter,
+                                nodes = explorerNodes,
+                                isLoading = isExplorerLoading,
+                                isExporting = isExporting,
+                                exportProgressText = exportProgressText,
+                                onFilterSelected = { viewModel.setExplorerFilter(it) },
+                                onFolderClick = { viewModel.navigateToFolder(it) },
+                                onNavigateUp = { viewModel.navigateFolderUp() },
+                                onFileClick = { node ->
+                                    viewModel.openNodeInInspector(node)
+                                    navController.navigate(RouteInspector) { launchSingleTop = true }
+                                },
+                                onExportZipClick = {
+                                    val safe = activeProject?.displayName
+                                        ?.replace(Regex("[^A-Za-z0-9._-]"), "_") ?: "bytelab"
+                                    createZipLauncher.launch("${safe}_reconstructed.zip")
+                                }
+                            )
+                        }
+
+                        composable<RouteSearch> {
+                            SearchScreen(
+                                activeProject = activeProject,
+                                query = searchQuery,
+                                activeKind = searchKind,
+                                results = searchResults,
+                                latencyMs = searchLatencyMs,
+                                onQueryChanged = { viewModel.onSearchQueryChanged(it) },
+                                onKindChanged = { viewModel.onSearchKindChanged(it) },
+                                onSymbolClick = { sym ->
+                                    if (sym.virtualPath.isNotBlank()) {
+                                        viewModel.openSymbolByVirtualPath(sym.virtualPath, sym.name)
+                                        navController.navigate(RouteInspector) { launchSingleTop = true }
+                                    } else {
+                                        navController.navigate(RouteExplorer) { launchSingleTop = true }
+                                    }
+                                }
+                            )
+                        }
+
+                        composable<RouteCorpus> {
+                            CorpusMemoryScreen(
+                                activeProject = activeProject,
+                                memorySnapshot = memorySnapshot,
+                                corpusIndex = corpusIndex,
+                                validationReport = validationReport,
+                                benchmarkResult = benchmarkResult,
+                                onValidateClick = { viewModel.validateActiveProjectAgainstCorpus() },
+                                onRunBenchmarkClick = { viewModel.runMemoryBenchmark() },
+                                onClearCachesClick = { viewModel.clearCaches() },
+                                onSimulateTrimClick = { viewModel.simulateTrimMemory() }
+                            )
+                        }
+
+                        composable<RouteInspector> {
+                            CodeInspectorScreen(
+                                state = inspectorState,
+                                onSelectBackend = { viewModel.switchInspectorBackend(it) },
+                                onBack = { navController.popBackStack() },
+                                onCopiedMessage = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

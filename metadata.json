@@ -1,0 +1,6 @@
+{
+  "name": "ByteLab",
+  "description": "Ultra-low-memory Android source reconstruction workbench with multi-backend analysis, SQLite FTS4 symbol search, and a versioned reference corpus.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

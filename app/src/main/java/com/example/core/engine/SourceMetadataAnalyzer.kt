@@ -1,0 +1,186 @@
+package com.example.core.engine
+
+import com.android.tools.smali.dexlib2.iface.ClassDef
+import com.android.tools.smali.dexlib2.iface.value.ArrayEncodedValue
+import com.android.tools.smali.dexlib2.iface.value.IntEncodedValue
+import com.android.tools.smali.dexlib2.iface.value.StringEncodedValue
+
+/**
+ * Extracts structured Kotlin @Metadata, Jetpack Compose, coroutine, and framework
+ * markers directly from DEX class annotations and archive entries.
+ */
+class SourceMetadataAnalyzer {
+
+    data class KotlinClassMetadata(
+        val kind: Int,
+        val kindLabel: String,
+        val metadataVersion: String,
+        val data1Count: Int,
+        val data2Sample: List<String>,
+        val hasCoroutines: Boolean,
+        val isDataClassCandidate: Boolean,
+        val hasCompanionObject: Boolean,
+        val hasExtensionHint: Boolean,
+        val isComposeAnnotated: Boolean
+    )
+
+    fun extractKotlinMetadata(classDef: ClassDef): KotlinClassMetadata? {
+        val metaAnn = classDef.annotations.firstOrNull { it.type == "Lkotlin/Metadata;" } ?: return null
+        var kind = 1
+        var mv = listOf(1, 0, 0)
+        var d1Count = 0
+        val d2Sample = ArrayList<String>(48)
+
+        for (elem in metaAnn.elements) {
+            when (elem.name) {
+                "k" -> (elem.value as? IntEncodedValue)?.let { kind = it.value }
+                "mv" -> (elem.value as? ArrayEncodedValue)?.let { arr ->
+                    mv = arr.value.mapNotNull { (it as? IntEncodedValue)?.value }
+                }
+                "d1" -> (elem.value as? ArrayEncodedValue)?.let { arr ->
+                    d1Count = arr.value.size
+                }
+                "d2" -> (elem.value as? ArrayEncodedValue)?.let { arr ->
+                    arr.value.take(64).forEach { v ->
+                        val s = (v as? StringEncodedValue)?.value
+                        if (!s.isNullOrEmpty() && !s.startsWith("\u0000")) {
+                            d2Sample.add(s)
+                        }
+                    }
+                }
+            }
+        }
+
+        val kindLabel = when (kind) {
+            1 -> "Class / Object / Interface"
+            2 -> "File Facade (top-level functions/properties)"
+            3 -> "Synthetic Class (lambda / coroutine / suspend)"
+            4 -> "Multi-file Class Facade"
+            5 -> "Multi-file Class Part"
+            else -> "Unknown Kotlin Metadata (k=$kind)"
+        }
+
+        val methodNames = classDef.methods.map { it.name }.toSet()
+        val isDataClass = methodNames.contains("component1") &&
+            methodNames.any { it.startsWith("copy") } &&
+            methodNames.contains("equals") &&
+            methodNames.contains("hashCode")
+
+        val hasCompanion = classDef.fields.any { it.name == "Companion" } ||
+            d2Sample.any { it == "Companion" }
+
+        val hasCoroutines = classDef.methods.any { m ->
+            m.parameterTypes.any { it.toString().contains("kotlin/coroutines/Continuation") }
+        } || d2Sample.any { it.contains("Continuation") || it.contains("Coroutine") }
+
+        val hasExtension = kind == 2 || classDef.methods.any { m ->
+            m.parameters.isNotEmpty() && (m.accessFlags and 0x0008) != 0 &&
+                !m.name.startsWith("<") &&
+                (m.name.startsWith("to") || m.name.startsWith("as") || d2Sample.contains(m.name))
+        }
+
+        val isCompose = classDef.annotations.any {
+            it.type.contains("StabilityInferred") || it.type.contains("Composable")
+        } || classDef.methods.any { m ->
+            m.annotations.any { it.type == "Landroidx/compose/runtime/Composable;" }
+        }
+
+        return KotlinClassMetadata(
+            kind = kind,
+            kindLabel = kindLabel,
+            metadataVersion = mv.joinToString("."),
+            data1Count = d1Count,
+            data2Sample = d2Sample,
+            hasCoroutines = hasCoroutines,
+            isDataClassCandidate = isDataClass,
+            hasCompanionObject = hasCompanion,
+            hasExtensionHint = hasExtension,
+            isComposeAnnotated = isCompose
+        )
+    }
+
+    /**
+     * Collects structural summary indicators from an archive's entry table.
+     */
+    fun summarizeArchive(entries: List<ArchiveEntryMeta>): ArchiveSignals {
+        val dexEntries = entries.filter { !it.isDirectory && it.path.matches(Regex("""^classes\d*\.dex$""")) }
+        val nativeLibs = entries.filter { !it.isDirectory && it.path.endsWith(".so") }
+        val xmlRes = entries.filter { !it.isDirectory && it.path.startsWith("res/") && it.path.endsWith(".xml") }
+        val assets = entries.filter { !it.isDirectory && it.path.startsWith("assets/") }
+        val originalTextSources = entries.filter { !it.isDirectory && isLikelyOriginalSource(it.path) }
+        val hasManifest = entries.any { it.path == "AndroidManifest.xml" || it.path.endsWith("/AndroidManifest.xml") }
+        val hasArsc = entries.any { it.path == "resources.arsc" }
+        val hasFlutterAot = entries.any { it.path.contains("libflutter.so") || it.path.contains("libapp.so") || it.path.contains("flutter_assets/") }
+        val hasUnityIl2Cpp = entries.any { it.path.contains("libil2cpp.so") || it.path.contains("global-metadata.dat") }
+        val hasUnityMono = entries.any { it.path.contains("libmono") || it.path.contains("assets/bin/Data/Managed/") }
+        val hasReactNative = entries.any {
+            it.path.contains("index.android.bundle") ||
+                it.path.contains("libhermes.so") ||
+                it.path.contains("libreactnative") ||
+                it.path.contains("libjsc.so")
+        }
+        val hasGodot = entries.any {
+            it.path.contains("libgodot_android.so") ||
+                it.path.endsWith(".pck") ||
+                it.path.contains("project.godot")
+        }
+        val hasHermes = entries.any { it.path.contains("libhermes.so") }
+        val jsBundles = entries.filter { !it.isDirectory && (it.path.endsWith(".bundle") || it.path.endsWith(".js")) }
+        val pckFiles = entries.filter { !it.isDirectory && it.path.endsWith(".pck") }
+        val abis = nativeLibs.mapNotNull { path ->
+            val match = Regex("""lib/([^/]+)/""").find(path.path)
+            match?.groupValues?.get(1)
+        }.distinct().sorted()
+
+        return ArchiveSignals(
+            dexEntries = dexEntries,
+            nativeLibs = nativeLibs,
+            xmlResources = xmlRes,
+            assets = assets,
+            originalTextSources = originalTextSources,
+            hasManifest = hasManifest,
+            hasArsc = hasArsc,
+            hasFlutterAot = hasFlutterAot,
+            hasUnityIl2Cpp = hasUnityIl2Cpp,
+            hasUnityMono = hasUnityMono,
+            hasReactNative = hasReactNative,
+            hasGodot = hasGodot,
+            hasHermes = hasHermes,
+            jsBundles = jsBundles,
+            pckFiles = pckFiles,
+            abis = abis
+        )
+    }
+
+    data class ArchiveSignals(
+        val dexEntries: List<ArchiveEntryMeta>,
+        val nativeLibs: List<ArchiveEntryMeta>,
+        val xmlResources: List<ArchiveEntryMeta>,
+        val assets: List<ArchiveEntryMeta>,
+        val originalTextSources: List<ArchiveEntryMeta>,
+        val hasManifest: Boolean,
+        val hasArsc: Boolean,
+        val hasFlutterAot: Boolean,
+        val hasUnityIl2Cpp: Boolean,
+        val hasUnityMono: Boolean,
+        val hasReactNative: Boolean,
+        val hasGodot: Boolean,
+        val hasHermes: Boolean,
+        val jsBundles: List<ArchiveEntryMeta>,
+        val pckFiles: List<ArchiveEntryMeta>,
+        val abis: List<String>
+    )
+
+    companion object {
+        private val originalSourceExts = setOf(
+            ".kt", ".java", ".kts", ".dart", ".ts", ".tsx", ".cs", ".gd", ".cpp", ".hpp", ".h", ".c", ".glsl", ".gdshader", ".md", ".pro", ".properties"
+        )
+
+        fun isLikelyOriginalSource(path: String): Boolean {
+            val lower = path.lowercase()
+            return originalSourceExts.any { lower.endsWith(it) } &&
+                !lower.contains(".min.") &&
+                !lower.contains("bundle")
+        }
+    }
+}

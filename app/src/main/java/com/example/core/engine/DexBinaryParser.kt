@@ -1,0 +1,273 @@
+package com.example.core.engine
+
+import com.android.tools.smali.dexlib2.Opcodes
+import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
+import com.android.tools.smali.dexlib2.iface.ClassDef
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Low-memory DEX binary header reader & incremental class indexer.
+ * Avoids duplicating all DEX strings and definitions into redundant Kotlin lists.
+ */
+class DexBinaryParser {
+
+    /**
+     * Reads only the 112-byte DEX header directly from disk without allocating bytecode arrays.
+     */
+    fun readHeader(dexFile: File): DexHeaderInfo? {
+        if (!dexFile.exists() || dexFile.length() < 112L) return null
+        return runCatching {
+            val header = ByteArray(112)
+            RandomAccessFile(dexFile, "r").use { raf ->
+                raf.readFully(header)
+            }
+            val buf = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+            val magic = String(header, 0, 8, Charsets.US_ASCII)
+            if (!magic.startsWith("dex\n")) return null
+            val version = magic.substring(4, 7)
+            buf.position(32)
+            val fileSize = buf.int
+            val headerSize = buf.int
+            val endianTag = buf.int
+            buf.position(56)
+            val stringIdsSize = buf.int
+            buf.int // stringIdsOff
+            val typeIdsSize = buf.int
+            buf.int // typeIdsOff
+            val protoIdsSize = buf.int
+            buf.int // protoIdsOff
+            val fieldIdsSize = buf.int
+            buf.int // fieldIdsOff
+            val methodIdsSize = buf.int
+            buf.int // methodIdsOff
+            val classDefsSize = buf.int
+
+            DexHeaderInfo(
+                version = version,
+                fileSize = fileSize,
+                headerSize = headerSize,
+                isLittleEndian = endianTag == 0x12345678,
+                stringCount = stringIdsSize,
+                typeCount = typeIdsSize,
+                protoCount = protoIdsSize,
+                fieldCount = fieldIdsSize,
+                methodCount = methodIdsSize,
+                classCount = classDefsSize
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Indexes classes from a single DEX file using streaming slice buffering.
+     * Invokes [onClassBatch] periodically so callers can persist into SQLite FTS4 and drop RAM refs.
+     */
+    fun indexDexFile(
+        dexFile: File,
+        dexEntryName: String,
+        maxClasses: Int = MAX_CLASSES_PER_DEX,
+        batchSize: Int = 250,
+        onClassBatch: (List<DexClassSummary>) -> Unit,
+        onStringSample: (List<String>) -> Unit = {}
+    ): DexIndexSummary {
+        val header = readHeader(dexFile)
+            ?: return DexIndexSummary(
+                dexEntryName = dexEntryName,
+                version = "unknown",
+                fileSizeBytes = dexFile.length().toInt().coerceAtLeast(0),
+                stringCount = 0,
+                typeCount = 0,
+                protoCount = 0,
+                fieldCount = 0,
+                methodCount = 0,
+                classCount = 0,
+                kotlinAnnotatedCount = 0,
+                composeClassCount = 0
+            )
+
+        var kotlinCount = 0
+        var composeCount = 0
+        val batch = ArrayList<DexClassSummary>(batchSize)
+        val signalStrings = LinkedHashSet<String>()
+
+        runCatching {
+            val dexBytes = dexFile.readBytes()
+            val dexBacked = DexBackedDexFile(Opcodes.getDefault(), dexBytes)
+
+            var scanned = 0
+            for (classDef in dexBacked.classes) {
+                if (scanned >= maxClasses) break
+                val summary = summarizeClass(classDef, dexEntryName)
+                if (summary.hasKotlinMetadata) kotlinCount++
+                if (summary.isComposeGenerated) composeCount++
+                batch.add(summary)
+                if (batch.size >= batchSize) {
+                    onClassBatch(batch.toList())
+                    batch.clear()
+                }
+                if (signalStrings.size < 160 && isSignalDescriptor(summary.descriptor)) {
+                    signalStrings.add(summary.descriptor)
+                }
+                scanned++
+            }
+            // Collect framework/language marker strings without holding all strings in RAM
+            val stringSection = dexBacked.stringSection
+            val step = (stringSection.size / 600).coerceAtLeast(1)
+            var idx = 0
+            while (idx < stringSection.size && signalStrings.size < 220) {
+                val s = stringSection[idx]
+                if (isFrameworkMarkerString(s)) {
+                    signalStrings.add(s.take(120))
+                }
+                idx += step
+            }
+        }
+
+        if (batch.isNotEmpty()) {
+            onClassBatch(batch.toList())
+            batch.clear()
+        }
+        if (signalStrings.isNotEmpty()) {
+            onStringSample(signalStrings.toList())
+        }
+
+        return DexIndexSummary(
+            dexEntryName = dexEntryName,
+            version = header.version,
+            fileSizeBytes = header.fileSize,
+            stringCount = header.stringCount,
+            typeCount = header.typeCount,
+            protoCount = header.protoCount,
+            fieldCount = header.fieldCount,
+            methodCount = header.methodCount,
+            classCount = header.classCount,
+            kotlinAnnotatedCount = kotlinCount,
+            composeClassCount = composeCount
+        )
+    }
+
+    /**
+     * Loads a single [ClassDef] lazily by descriptor from an extracted DEX file.
+     */
+    fun findSingleClass(dexFile: File, targetDescriptor: String): ClassDef? {
+        if (!dexFile.exists() || dexFile.length() > MAX_DEX_FILE_BYTES) return null
+        return runCatching {
+            val bytes = BufferedInputStream(dexFile.inputStream(), 16 * 1024).use { it.readBytes() }
+            val dexBacked = DexBackedDexFile(Opcodes.getDefault(), bytes)
+            dexBacked.classes.firstOrNull { it.type == targetDescriptor }
+        }.getOrNull()
+    }
+
+    private fun summarizeClass(classDef: ClassDef, dexEntryName: String): DexClassSummary {
+        val descriptor = classDef.type
+        val binaryName = descriptorToBinaryName(descriptor)
+        val lastDot = binaryName.lastIndexOf('.')
+        val pkg = if (lastDot > 0) binaryName.substring(0, lastDot) else "(default)"
+        val simple = if (lastDot > 0) binaryName.substring(lastDot + 1) else binaryName
+
+        var hasKotlinMeta = false
+        var hasComposeMarker = false
+        for (ann in classDef.annotations) {
+            if (ann.type == "Lkotlin/Metadata;") hasKotlinMeta = true
+            if (ann.type.contains("StabilityInferred") ||
+                ann.type.contains("Composable") ||
+                ann.type.contains("FunctionKeyMeta")
+            ) {
+                hasComposeMarker = true
+            }
+        }
+        if (!hasComposeMarker) {
+            hasComposeMarker = simple.contains("ComposableSingletons") ||
+                classDef.methods.any { m ->
+                    m.annotations.any { it.type == "Landroidx/compose/runtime/Composable;" }
+                }
+        }
+
+        val isFramework = isFrameworkPackage(pkg)
+
+        return DexClassSummary(
+            descriptor = descriptor,
+            binaryName = binaryName,
+            packageName = pkg,
+            simpleName = simple,
+            dexEntryName = dexEntryName,
+            accessFlags = classDef.accessFlags,
+            superDescriptor = classDef.superclass,
+            interfaceCount = classDef.interfaces.size,
+            fieldCount = classDef.fields.count(),
+            methodCount = classDef.methods.count(),
+            hasKotlinMetadata = hasKotlinMeta,
+            isComposeGenerated = hasComposeMarker,
+            isFrameworkCode = isFramework
+        )
+    }
+
+    private fun isSignalDescriptor(desc: String): Boolean {
+        return desc.startsWith("Landroidx/compose/") ||
+            desc.startsWith("Lkotlin/") ||
+            desc.startsWith("Lio/flutter/") ||
+            desc.startsWith("Lcom/facebook/react/") ||
+            desc.startsWith("Lcom/unity3d/") ||
+            desc.startsWith("Lorg/godotengine/")
+    }
+
+    private fun isFrameworkMarkerString(s: String): Boolean {
+        return s.contains("kotlin.Metadata") ||
+            s.contains("androidx.compose") ||
+            s.contains("io.flutter") ||
+            s.contains("com.facebook.react") ||
+            s.contains("com.unity3d") ||
+            s.contains("godotengine") ||
+            s.contains("Hermes") ||
+            s.contains("il2cpp") ||
+            s.contains("libapp.so")
+    }
+
+    data class DexHeaderInfo(
+        val version: String,
+        val fileSize: Int,
+        val headerSize: Int,
+        val isLittleEndian: Boolean,
+        val stringCount: Int,
+        val typeCount: Int,
+        val protoCount: Int,
+        val fieldCount: Int,
+        val methodCount: Int,
+        val classCount: Int
+    )
+
+    companion object {
+        const val MAX_CLASSES_PER_DEX = 15_000
+        const val MAX_DEX_FILE_BYTES = 48L * 1024L * 1024L
+
+        fun descriptorToBinaryName(descriptor: String): String {
+            return descriptor.removePrefix("L").removeSuffix(";").replace('/', '.')
+        }
+
+        fun binaryNameToDescriptor(binaryName: String): String {
+            return "L${binaryName.replace('.', '/')};"
+        }
+
+        fun isFrameworkPackage(pkg: String): Boolean {
+            return pkg.startsWith("androidx.") ||
+                pkg.startsWith("android.") ||
+                pkg.startsWith("kotlin.") ||
+                pkg.startsWith("kotlinx.") ||
+                pkg.startsWith("java.") ||
+                pkg.startsWith("javax.") ||
+                pkg.startsWith("com.google.") ||
+                pkg.startsWith("org.intellij.") ||
+                pkg.startsWith("org.jetbrains.") ||
+                pkg.startsWith("org.slf4j.") ||
+                pkg.startsWith("io.flutter.") ||
+                pkg.startsWith("com.facebook.react.") ||
+                pkg.startsWith("com.unity3d.") ||
+                pkg.startsWith("org.godotengine.") ||
+                pkg.startsWith("jadx.") ||
+                pkg.startsWith("com.android.tools.smali.")
+        }
+    }
+}

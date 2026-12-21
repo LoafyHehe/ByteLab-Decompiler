@@ -1,0 +1,452 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import android.content.ComponentCallbacks2
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ByteLabApp
+import com.example.core.engine.AnalysisProgress
+import com.example.core.engine.BackendType
+import com.example.core.engine.BenchmarkResult
+import com.example.core.engine.CorpusValidationReport
+import com.example.core.engine.MemorySnapshot
+import com.example.core.engine.NodeKind
+import com.example.core.engine.ReconstructedNode
+import com.example.core.engine.ReconstructionOutput
+import com.example.core.engine.ReferenceCorpusManager
+import com.example.core.engine.SourceProvenance
+import com.example.core.engine.WorkspacePaths
+import com.example.data.ProjectEntity
+import com.example.data.SymbolEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+enum class ExplorerFilter(val label: String) {
+    ALL("All"),
+    ORIGINAL("Original"),
+    DECOMPILED("Decompiled"),
+    METADATA("Metadata"),
+    NATIVE("Native"),
+    ASSETS("Assets")
+}
+
+data class InspectorState(
+    val isLoading: Boolean = false,
+    val node: ReconstructedNode? = null,
+    val output: ReconstructionOutput? = null,
+    val activeBackend: BackendType? = null,
+    val error: String? = null
+)
+
+class ByteLabViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as ByteLabApp
+    private val engine = app.engine
+    private val repo = app.repository
+    private val resourceManager = app.resourceManager
+    private val cacheManager = app.cacheManager
+    private val corpusManager = app.corpusManager
+    private val workspacesRoot = WorkspacePaths.workspacesDir(application.filesDir)
+
+    val projects: StateFlow<List<ProjectEntity>> = repo.projects
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val memoryState: StateFlow<MemorySnapshot> = resourceManager.memoryState
+
+    private val _progress = MutableStateFlow<AnalysisProgress>(AnalysisProgress.Idle)
+    val progress: StateFlow<AnalysisProgress> = _progress.asStateFlow()
+
+    private val _activeProjectId = MutableStateFlow<String?>(null)
+    val activeProjectId: StateFlow<String?> = _activeProjectId.asStateFlow()
+
+    private val _currentFolderPath = MutableStateFlow("")
+    val currentFolderPath: StateFlow<String> = _currentFolderPath.asStateFlow()
+
+    private val _explorerFilter = MutableStateFlow(ExplorerFilter.ALL)
+    val explorerFilter: StateFlow<ExplorerFilter> = _explorerFilter.asStateFlow()
+
+    private val _explorerNodes = MutableStateFlow<List<ReconstructedNode>>(emptyList())
+    val explorerNodes: StateFlow<List<ReconstructedNode>> = _explorerNodes.asStateFlow()
+
+    private val _isExplorerLoading = MutableStateFlow(false)
+    val isExplorerLoading: StateFlow<Boolean> = _isExplorerLoading.asStateFlow()
+
+    private val _inspectorState = MutableStateFlow(InspectorState())
+    val inspectorState: StateFlow<InspectorState> = _inspectorState.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchKind = MutableStateFlow<String?>(null)
+    val searchKind: StateFlow<String?> = _searchKind.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<SymbolEntity>>(emptyList())
+    val searchResults: StateFlow<List<SymbolEntity>> = _searchResults.asStateFlow()
+
+    private val _searchLatencyMs = MutableStateFlow(0L)
+    val searchLatencyMs: StateFlow<Long> = _searchLatencyMs.asStateFlow()
+
+    private val _corpusIndex = MutableStateFlow(corpusManager.loadCorpusIfNeeded())
+    val corpusIndex: StateFlow<ReferenceCorpusManager.ReferenceCorpusIndex> = _corpusIndex.asStateFlow()
+
+    private val _lastValidation = MutableStateFlow<CorpusValidationReport?>(null)
+    val lastValidation: StateFlow<CorpusValidationReport?> = _lastValidation.asStateFlow()
+
+    private val _lastBenchmark = MutableStateFlow<BenchmarkResult?>(null)
+    val lastBenchmark: StateFlow<BenchmarkResult?> = _lastBenchmark.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val _isExporting = MutableStateFlow(false)
+    val isExporting: StateFlow<Boolean> = _isExporting.asStateFlow()
+
+    private val _exportProgressText = MutableStateFlow("")
+    val exportProgressText: StateFlow<String> = _exportProgressText.asStateFlow()
+
+    init {
+        resourceManager.refreshMemoryState()
+    }
+
+    fun analyzeDocumentUri(uri: Uri) {
+        viewModelScope.launch {
+            val name = queryDisplayName(uri) ?: "selected_archive.apk"
+            _progress.value = AnalysisProgress.Working("Opening Document", "Preparing streaming read for $name…", 0.05f)
+            runCatching {
+                val bundle = engine.analyzeUri(
+                    uri = uri,
+                    displayName = name,
+                    workspaceRoot = workspacesRoot,
+                    onProgress = { _progress.value = it }
+                )
+                repo.persistAnalysis(bundle)
+                _lastBenchmark.value = bundle.benchmark
+                selectProject(bundle.projectId)
+                _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
+                _statusMessage.value = "Analyzed ${bundle.displayName} (${bundle.dexSummaries.size} DEX, ${bundle.nodes.size} nodes)"
+            }.onFailure { ex ->
+                _progress.value = AnalysisProgress.Error(ex.message ?: "Failed to analyze archive.")
+            }
+            resourceManager.refreshMemoryState()
+        }
+    }
+
+    /**
+     * Inspects ByteLab's own installed APK (zero permission, genuine multidex Compose binary).
+     */
+    fun inspectSelfApk() {
+        viewModelScope.launch {
+            val sourceDir = app.applicationInfo.sourceDir
+            val apkFile = File(sourceDir)
+            if (!apkFile.exists() || !apkFile.canRead()) {
+                _progress.value = AnalysisProgress.Error("Unable to access installed APK path.")
+                return@launch
+            }
+            val projectId = "self-bytelab"
+            val projectDir = File(workspacesRoot, projectId).apply { mkdirs() }
+            _progress.value = AnalysisProgress.Working("Self-Inspection", "Streaming ByteLab APK (${apkFile.length() / 1024} KB)…", 0.08f)
+            runCatching {
+                val bundle = engine.analyzeLocalFile(
+                    projectId = projectId,
+                    displayName = "ByteLab (Self APK)",
+                    localFile = apkFile,
+                    projectDir = projectDir,
+                    onProgress = { _progress.value = it }
+                )
+                repo.persistAnalysis(bundle)
+                _lastBenchmark.value = bundle.benchmark
+                selectProject(bundle.projectId)
+                _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
+                _statusMessage.value = "Loaded ByteLab APK — ${bundle.primaryFramework} (${bundle.dexSummaries.size} DEX)"
+            }.onFailure { ex ->
+                _progress.value = AnalysisProgress.Error(ex.message ?: "Self-inspection failed.")
+            }
+            resourceManager.refreshMemoryState()
+        }
+    }
+
+    fun selectProject(projectId: String) {
+        _activeProjectId.value = projectId
+        _currentFolderPath.value = ""
+        _explorerFilter.value = ExplorerFilter.ALL
+        _lastValidation.value = null
+        loadExplorerNodes()
+        runSearch(_searchQuery.value, _searchKind.value)
+    }
+
+    fun dismissProgress() {
+        _progress.value = AnalysisProgress.Idle
+    }
+
+    fun clearStatusMessage() {
+        _statusMessage.value = null
+    }
+
+    fun setExplorerFilter(filter: ExplorerFilter) {
+        _explorerFilter.value = filter
+        if (filter == ExplorerFilter.ALL) {
+            _currentFolderPath.value = ""
+        }
+        loadExplorerNodes()
+    }
+
+    fun navigateToFolder(path: String) {
+        _explorerFilter.value = ExplorerFilter.ALL
+        _currentFolderPath.value = path
+        loadExplorerNodes()
+    }
+
+    fun navigateFolderUp(): Boolean {
+        val cur = _currentFolderPath.value
+        if (cur.isEmpty()) return false
+        _currentFolderPath.value = cur.substringBeforeLast('/', "")
+        loadExplorerNodes()
+        return true
+    }
+
+    private fun loadExplorerNodes() {
+        val pid = _activeProjectId.value ?: return
+        viewModelScope.launch {
+            _isExplorerLoading.value = true
+            val result = when (_explorerFilter.value) {
+                ExplorerFilter.ALL -> repo.getChildren(pid, _currentFolderPath.value)
+                ExplorerFilter.ORIGINAL -> repo.getNodesByProvenance(pid, SourceProvenance.ORIGINAL_SOURCE)
+                ExplorerFilter.DECOMPILED -> repo.getNodesByProvenance(pid, SourceProvenance.DECOMPILED_REPRESENTATION)
+                ExplorerFilter.METADATA -> repo.getNodesByProvenance(pid, SourceProvenance.RECONSTRUCTED_METADATA)
+                ExplorerFilter.NATIVE -> repo.getNodesByKinds(pid, listOf(NodeKind.NATIVE_LIB))
+                ExplorerFilter.ASSETS -> repo.getNodesByKinds(
+                    pid,
+                    listOf(NodeKind.ASSET, NodeKind.FLUTTER_AOT, NodeKind.GODOT_PCK, NodeKind.JS_BUNDLE)
+                )
+            }
+            _explorerNodes.value = result
+            _isExplorerLoading.value = false
+        }
+    }
+
+    fun openNodeInInspector(node: ReconstructedNode, backendOverride: BackendType? = null) {
+        val pid = node.projectId
+        val targetBackend = backendOverride ?: node.recommendedBackend
+        _inspectorState.value = InspectorState(
+            isLoading = true,
+            node = node,
+            activeBackend = targetBackend
+        )
+        viewModelScope.launch {
+            val project = repo.getProject(pid)
+            if (project == null) {
+                _inspectorState.value = InspectorState(error = "Project record not found.")
+                return@launch
+            }
+            val workspaceFile = File(project.workspacePath)
+            val tempDexDir = WorkspacePaths.tempDexDir(app.filesDir, pid)
+            val classSummary = repo.findDexClassForNode(pid, node)
+            runCatching {
+                val output = withContext(Dispatchers.IO) {
+                    engine.backendManager.reconstructNode(
+                        workspaceArchive = workspaceFile,
+                        tempDexDir = tempDexDir,
+                        node = node,
+                        classSummary = classSummary,
+                        requestedBackend = targetBackend,
+                        projectMetaJson = project.metadataJson
+                    )
+                }
+                _inspectorState.value = InspectorState(
+                    isLoading = false,
+                    node = node,
+                    output = output,
+                    activeBackend = output.backend
+                )
+            }.onFailure { ex ->
+                _inspectorState.value = InspectorState(
+                    isLoading = false,
+                    node = node,
+                    activeBackend = targetBackend,
+                    error = ex.message ?: "Failed to reconstruct node."
+                )
+            }
+            resourceManager.refreshMemoryState()
+        }
+    }
+
+    fun openSymbolByVirtualPath(virtualPath: String, fallbackName: String) {
+        val pid = _activeProjectId.value ?: return
+        viewModelScope.launch {
+            val node = repo.getNode(pid, virtualPath)
+            if (node != null) {
+                openNodeInInspector(node)
+            } else {
+                _statusMessage.value = "$fallbackName is a package/group entry. Browse it in Explorer."
+            }
+        }
+    }
+
+    fun switchInspectorBackend(backend: BackendType) {
+        val node = _inspectorState.value.node ?: return
+        openNodeInInspector(node, backend)
+    }
+
+    fun onSearchQueryChanged(query: String) {
+        _searchQuery.value = query
+        runSearch(query, _searchKind.value)
+    }
+
+    fun onSearchKindChanged(kind: String?) {
+        _searchKind.value = kind
+        runSearch(_searchQuery.value, kind)
+    }
+
+    private fun runSearch(query: String, kind: String?) {
+        val pid = _activeProjectId.value ?: run {
+            _searchResults.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            val (results, latency) = repo.searchSymbols(pid, query, kind)
+            _searchResults.value = results
+            _searchLatencyMs.value = latency
+        }
+    }
+
+    fun exportActiveProjectToUri(uri: Uri) {
+        val pid = _activeProjectId.value ?: return
+        viewModelScope.launch {
+            _isExporting.value = true
+            _exportProgressText.value = "Preparing streaming ZIP…"
+            runCatching {
+                val project = repo.getProject(pid) ?: throw IllegalStateException("No active project.")
+                val nodes = repo.getAllNodesBounded(pid, limit = 600)
+                val sourceFile = File(project.workspacePath)
+                val tempDexDir = WorkspacePaths.tempDexDir(app.filesDir, pid)
+
+                val summary = withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                        engine.exporter.exportProjectZip(
+                            sourceFile = sourceFile,
+                            projectName = project.displayName,
+                            nodes = nodes,
+                            metadataJson = project.metadataJson,
+                            outputStream = out,
+                            renderNodeContent = { node ->
+                                val cls = repo.findDexClassForNode(pid, node)
+                                engine.backendManager.reconstructNode(
+                                    workspaceArchive = sourceFile,
+                                    tempDexDir = tempDexDir,
+                                    node = node,
+                                    classSummary = cls,
+                                    requestedBackend = if (node.kind == NodeKind.DEX_CLASS) BackendType.SMALI else node.recommendedBackend,
+                                    projectMetaJson = project.metadataJson
+                                )
+                            },
+                            onProgress = { cur, total, name ->
+                                _exportProgressText.value = "Exporting $cur/$total: $name"
+                            }
+                        )
+                    } ?: throw IllegalStateException("Unable to open destination ZIP stream.")
+                }
+                _statusMessage.value = "Exported ${summary.exportedFiles} files (${summary.approxBytesWritten / 1024} KB)"
+            }.onFailure { ex ->
+                _statusMessage.value = "Export failed: ${ex.message}"
+            }
+            _isExporting.value = false
+            _exportProgressText.value = ""
+            resourceManager.refreshMemoryState()
+        }
+    }
+
+    fun validateActiveProjectAgainstCorpus() {
+        val pid = _activeProjectId.value ?: return
+        viewModelScope.launch {
+            val project = repo.getProject(pid) ?: return@launch
+            val nodes = repo.getAllNodesBounded(pid, limit = 1200)
+            val report = withContext(Dispatchers.Default) {
+                corpusManager.validateProject(
+                    projectId = pid,
+                    detectedFramework = project.primaryFramework,
+                    nodes = nodes,
+                    dexClassCount = project.classCount
+                )
+            }
+            _lastValidation.value = report
+            _statusMessage.value = "Validation complete: ${(report.overallScore * 100).toInt()}% match vs ${report.matchedTemplateId}"
+        }
+    }
+
+    fun runMemoryBenchmark() {
+        viewModelScope.launch {
+            val pid = _activeProjectId.value
+            val project = pid?.let { repo.getProject(it) }
+            val result = if (project != null) {
+                val nodes = repo.getAllNodesBounded(project.projectId, 200)
+                val sampleNode = nodes.firstOrNull { it.kind == NodeKind.DEX_CLASS }
+                    ?: nodes.firstOrNull { it.kind != NodeKind.FOLDER }
+                val sampleClass = sampleNode?.let { repo.findDexClassForNode(project.projectId, it) }
+                engine.runSelfMemoryBenchmark(
+                    workspaceFile = File(project.workspacePath),
+                    tempDexDir = WorkspacePaths.tempDexDir(app.filesDir, project.projectId),
+                    sampleNode = sampleNode,
+                    sampleClass = sampleClass,
+                    metadataJson = project.metadataJson
+                )
+            } else {
+                val selfApk = File(app.applicationInfo.sourceDir)
+                engine.runSelfMemoryBenchmark(
+                    workspaceFile = selfApk,
+                    tempDexDir = File(app.cacheDir, "bench_dex").apply { mkdirs() },
+                    sampleNode = null,
+                    sampleClass = null,
+                    metadataJson = "{}"
+                )
+            }
+            _lastBenchmark.value = result
+            _statusMessage.value = "Benchmark completed in ${result.durationMs} ms"
+            resourceManager.refreshMemoryState()
+        }
+    }
+
+    fun clearCaches() {
+        cacheManager.clearAll()
+        engine.backendManager.releaseIdleHandles()
+        resourceManager.clearPressureFlag()
+        _statusMessage.value = "All LRU caches, disk spill files, and idle JADX handles released."
+    }
+
+    fun simulateTrimMemory() {
+        @Suppress("DEPRECATION")
+        resourceManager.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+        _statusMessage.value = "Trimmed caches & closed idle handles (TRIM_MEMORY_RUNNING_LOW)."
+    }
+
+    fun deleteProject(projectId: String) {
+        viewModelScope.launch {
+            repo.deleteProjectAndFiles(projectId, workspacesRoot)
+            if (_activeProjectId.value == projectId) {
+                _activeProjectId.value = null
+                _explorerNodes.value = emptyList()
+                _searchResults.value = emptyList()
+            }
+            _statusMessage.value = "Workspace removed."
+        }
+    }
+
+    fun refreshMemory() {
+        resourceManager.refreshMemoryState()
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+    }
+}

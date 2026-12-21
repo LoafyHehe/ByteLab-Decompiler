@@ -1,0 +1,662 @@
+# ByteLab — Source Reconstruction, Reference Corpus & Extreme Memory Optimization
+
+## 1. Fundamental Change: Source Reconstruction Instead of Java-Only Decompilation
+
+ByteLab must no longer be designed around simply converting DEX bytecode into Java files.
+
+The primary goal is to reconstruct the most accurate possible developer-readable project representation from compiled Android applications.
+
+Create a dedicated source reconstruction architecture capable of handling multiple programming languages, frameworks, and game engines.
+
+The reconstruction engine must combine:
+
+- Binary analysis.
+- DEX and native library inspection.
+- Resource reconstruction.
+- Framework identification.
+- Language-specific decompilation.
+- Asset extraction.
+- Project hierarchy reconstruction.
+- Reference-based structural analysis.
+
+### Important Source Recovery Rules
+
+Compiled applications do not necessarily contain their original source code.
+
+ByteLab must distinguish between:
+
+1. Original source files recovered directly from packaged resources or embedded source.
+2. Decompiled source representations reconstructed from compiled bytecode.
+3. Reconstructed project metadata and folder structures.
+4. Generated replacement files that approximate unavailable original files.
+
+Never label reconstructed code as the exact original source unless its original source was genuinely recovered.
+
+Preserve original package names, class names, available metadata, resource names, and other information whenever possible.
+
+Do not invent missing source files or claim that comments, variable names, or original formatting have been recovered when they were stripped during compilation.
+
+---
+
+## 2. Multi-Backend Source Reconstruction Engine
+
+Replace the existing Java-only decompilation architecture with a modular system.
+
+Create:
+
+```text
+core/engine/
+├── SourceReconstructionEngine.kt
+├── BackendManager.kt
+├── LanguageDetector.kt
+├── FrameworkDetector.kt
+├── ProjectStructureReconstructor.kt
+├── SourceMetadataAnalyzer.kt
+├── ReferenceCorpusManager.kt
+├── SourceConfidenceAnalyzer.kt
+│
+└── backends/
+    ├── JavaBackend.kt
+    ├── KotlinBackend.kt
+    ├── SmaliBackend.kt
+    ├── NativeCppBackend.kt
+    ├── FlutterBackend.kt
+    ├── UnityBackend.kt
+    ├── ReactNativeBackend.kt
+    └── GodotBackend.kt
+```
+
+Each backend must have a specific responsibility.
+
+### 2.1 Java Backend
+
+Use JADX for actual DEX-to-Java decompilation.
+
+Requirements:
+
+- Lazy class decompilation.
+- Package reconstruction.
+- Class and method extraction.
+- Resource reference recovery.
+- Multidex support.
+- Background processing.
+
+Java output must be labeled as decompiled Java when original source is unavailable.
+
+### 2.2 Kotlin Backend
+
+Implement Kotlin-aware source reconstruction.
+
+Inspect:
+
+- Kotlin metadata annotations.
+- Kotlin-specific DEX patterns.
+- Companion objects.
+- Data class patterns.
+- Extension function indicators.
+- Coroutine-related structures.
+- Kotlin standard library references.
+- Jetpack Compose metadata and generated structures.
+
+Use Kotlin metadata where available to recover meaningful information about the original Kotlin declarations.
+
+Do not simply rename Java decompiler output to `.kt`.
+
+Where exact Kotlin source cannot be reconstructed, provide a clearly labeled Kotlin-oriented representation or retain the underlying Java/Smali representation.
+
+### 2.3 Smali Backend
+
+Provide a reliable Smali representation for DEX classes.
+
+Support:
+
+- Class definitions.
+- Method definitions.
+- Field definitions.
+- Registers.
+- Instructions.
+- Annotations.
+- Package hierarchy.
+
+This backend provides a lower-level representation when higher-level source reconstruction is incomplete.
+
+### 2.4 Native C++ Backend
+
+Inspect packaged native libraries.
+
+Identify:
+
+- ELF architecture.
+- Exported symbols.
+- Shared library dependencies.
+- Available symbol names.
+- JNI entrypoints.
+- Debug symbol information where present.
+
+Provide readable native binary metadata and symbol information.
+
+Where original native source is unavailable, do not pretend to reconstruct complete C++ source from machine code.
+
+### 2.5 Flutter Backend
+
+Inspect Flutter-related application contents.
+
+Identify:
+
+- Flutter engine components.
+- Dart AOT artifacts.
+- Asset bundles.
+- Available application metadata.
+- Native libraries.
+- Packaged resources.
+
+Reconstruct the available Flutter project hierarchy and expose relevant assets and metadata.
+
+Do not claim to recover original Dart source from AOT machine code unless genuine source information is available.
+
+### 2.6 Unity Backend
+
+Inspect:
+
+- Unity metadata.
+- IL2CPP indicators.
+- Mono-related assemblies.
+- Managed assemblies where present.
+- Unity asset bundles.
+- Native libraries.
+- Project configuration artifacts.
+
+Distinguish IL2CPP from Mono applications.
+
+Expose recoverable assemblies, metadata, assets, and reconstructed project structure.
+
+### 2.7 React Native Backend
+
+Inspect:
+
+- Hermes bytecode.
+- JavaScript bundles.
+- Metro-related assets.
+- Native modules.
+- React Native libraries.
+
+Where JavaScript bundles or recoverable source representations exist, expose them.
+
+Identify minified or transformed code and distinguish it from original development source.
+
+### 2.8 Godot Backend
+
+Inspect:
+
+- Godot project indicators.
+- Engine version metadata.
+- Packaged resources.
+- PCK files.
+- Native libraries.
+- Available script resources.
+
+Reconstruct the relevant project hierarchy using available evidence.
+
+---
+
+## 3. GitHub Actions Reference Application Generation System
+
+Expand:
+
+`.github/workflows/build-apk.yml`
+
+The workflow must do more than compile ByteLab.
+
+It must also generate and compile a collection of small reference applications used to validate and improve ByteLab's source reconstruction engine.
+
+Create a dedicated reference project directory:
+
+```text
+reference-corpus/
+├── kotlin-native/
+├── java-native/
+├── jetpack-compose/
+├── flutter/
+├── react-native/
+├── unity/
+├── godot/
+├── native-cpp/
+│
+├── expected-structures/
+├── expected-metadata/
+├── test-results/
+└── corpus-index.json
+```
+
+### 3.1 Reference Applications
+
+Generate small, original, self-contained sample projects.
+
+Each project must contain representative examples of the technology it is testing.
+
+**Kotlin Native Sample**
+
+Include:
+
+- Multiple packages.
+- Classes.
+- Data classes.
+- Interfaces.
+- Inheritance.
+- Extension functions.
+- Coroutines.
+- Resource references.
+
+**Java Native Sample**
+
+Include:
+
+- Multiple packages.
+- Classes.
+- Interfaces.
+- Inheritance.
+- Fields.
+- Methods.
+- Nested classes.
+
+**Jetpack Compose Sample**
+
+Include:
+
+- Multiple composables.
+- Navigation.
+- State management.
+- ViewModels.
+- Material 3 components.
+- Resources.
+- Theme definitions.
+
+**Flutter Sample**
+
+Include:
+
+- Dart source files.
+- Multiple widgets.
+- Navigation.
+- Assets.
+- Configuration files.
+- Representative Flutter resources.
+
+**React Native Sample**
+
+Include:
+
+- JavaScript or TypeScript.
+- Components.
+- Navigation.
+- Assets.
+- Native Android integration.
+- Bundled JavaScript.
+
+**Unity Sample**
+
+Include:
+
+- Representative C# scripts.
+- Scene metadata.
+- Prefabs.
+- Asset metadata.
+- Project configuration.
+
+**Godot Sample**
+
+Include:
+
+- GDScript.
+- Scene files.
+- Resource definitions.
+- Project configuration.
+
+**Native C++ Sample**
+
+Include:
+
+- C++ source files.
+- JNI integration.
+- Header files.
+- Native library dependencies.
+
+Keep these projects small to minimize build time and storage consumption.
+
+Use original sample code rather than copyrighted commercial application code.
+
+### 3.2 Build the Reference Applications
+
+The workflow should compile the reference applications using their appropriate build systems whenever the required toolchains are available.
+
+Examples:
+
+- Gradle for Kotlin and Java Android applications.
+- Gradle for Jetpack Compose.
+- Flutter tooling for Flutter applications.
+- Node.js and the appropriate Android build tooling for React Native.
+- Godot's supported export tooling for Godot fixtures.
+- CMake and the Android NDK for native C++.
+
+Unity builds require an appropriate Unity installation and licensing configuration. Do not assume a standard GitHub-hosted runner has these available.
+
+Where a framework cannot be compiled in the standard workflow, generate its source fixture and expected metadata, and report that it was not compiled.
+
+Do not mark an uncompiled fixture as a successful compiled test.
+
+### 3.3 Generate Expected Project Structures
+
+Before compiling each sample application, record its original project structure and relevant source metadata.
+
+After compilation, inspect the resulting artifacts using ByteLab's analysis components.
+
+Compare the reconstructed output against the original reference information.
+
+Measure:
+
+- Package hierarchy accuracy.
+- Class identification accuracy.
+- Resource identification accuracy.
+- Asset extraction accuracy.
+- Framework identification accuracy.
+- Reconstructed folder structure accuracy.
+- Recoverable source representation accuracy.
+
+Produce a machine-readable report.
+
+### 3.4 Reference Corpus Packaging
+
+The generated reference data must be accessible inside the final ByteLab application.
+
+However, do not package every full reference APK and development project into the production application.
+
+Instead, generate a compact reference corpus containing:
+
+- Expected project trees.
+- Package metadata.
+- Framework fingerprints.
+- Language fingerprints.
+- Resource mapping examples.
+- DEX analysis examples.
+- Expected archive structures.
+- Reconstruction test cases.
+- Backend capability information.
+
+Store the compact reference corpus under:
+
+`app/src/main/assets/reference-corpus/`
+
+Use compressed JSON or another suitable compact format.
+
+The reference corpus must be versioned and compatible with the engine version.
+
+Full sample applications and larger test fixtures should be uploaded as separate GitHub Actions artifacts.
+
+### 3.5 Reference-Based Reconstruction
+
+Implement deterministic reconstruction algorithms that use the reference corpus to improve classification and project structure inference.
+
+Use the corpus to:
+
+- Recognize common framework layouts.
+- Identify familiar package structures.
+- Recognize generated framework files.
+- Distinguish application code from framework code.
+- Improve resource classification.
+- Identify common language-specific metadata.
+- Avoid incorrectly assigning files to reconstructed directories.
+
+Do not treat the corpus as a magical AI training model.
+
+Its purpose is to provide known reference patterns, test cases, and expected structures.
+
+Any future machine-learning system must be independently implemented, validated, and packaged rather than implied by the presence of sample applications.
+
+### 3.6 Workflow Build Order
+
+Use this dependency order:
+
+1. Prepare the reference sample projects.
+2. Generate expected structure metadata.
+3. Compile supported sample applications.
+4. Inspect compiled reference artifacts.
+5. Run reconstruction validation tests.
+6. Generate the compact reference corpus.
+7. Package the reference corpus into ByteLab assets.
+8. Compile Rust native libraries.
+9. Compile the Android application.
+10. Upload the final APK.
+11. Upload reference test reports and sample artifacts separately.
+
+A failure in the core ByteLab build must fail the workflow.
+
+Optional framework fixture jobs must clearly report their status rather than silently claiming success.
+
+---
+
+## 4. Ultra-Low-Memory Architecture
+
+ByteLab must be designed for devices with extremely limited available memory.
+
+**Primary optimization target: approximately 2 GB of available RAM for the application and its operating environment.**
+
+This is not a requirement to consume 2 GB.
+
+The objective is to keep ByteLab's normal memory usage as low as reasonably possible while maintaining useful decompilation functionality.
+
+Do not assume the device has 4 GB or 8 GB of available memory.
+
+The engine must adapt dynamically to available memory.
+
+### 4.1 Memory Budget
+
+Establish initial operating targets:
+
+| Component | Target |
+|---|---:|
+| Idle application overhead | 50–100 MB |
+| Ordinary archive inspection | 20–80 MB additional |
+| DEX indexing | 30–100 MB additional |
+| Individual class decompilation | 50–150 MB additional |
+| Full project export | Bounded streaming memory |
+| UI and viewer caches | Strictly limited |
+
+These are engineering targets, not guaranteed measurements.
+
+Avoid simultaneous large allocations across Kotlin and Rust.
+
+When available memory decreases, automatically reduce concurrency and cache sizes.
+
+### 4.2 Lazy Loading Everywhere
+
+Do not eagerly load an entire APK into memory.
+
+Implement lazy loading for:
+
+- ZIP entries.
+- DEX classes.
+- DEX strings.
+- XML resources.
+- Project directories.
+- Code viewer contents.
+- Asset previews.
+- Search results.
+- Decompiled classes.
+
+Only load the information required for the current operation.
+
+For example, opening an APK should not immediately decompile every class or decode every resource.
+
+### 4.3 Streaming Architecture
+
+Use streaming for:
+
+- Archive extraction.
+- File hashing.
+- APK export.
+- Project ZIP creation.
+- Asset copying.
+- Large file inspection.
+
+Use bounded buffers.
+
+Avoid unnecessary temporary byte arrays.
+
+Do not convert large native buffers into Kotlin byte arrays unless absolutely necessary.
+
+Prefer file descriptors and direct native processing.
+
+### 4.4 Adaptive Concurrency
+
+Implement an adaptive resource manager.
+
+File:
+
+`core/engine/ResourceManager.kt`
+
+Responsibilities:
+
+- Monitor available memory.
+- Limit concurrent decompilation operations.
+- Control indexing concurrency.
+- Adjust cache limits.
+- Coordinate memory-sensitive operations.
+- React to Android memory pressure callbacks.
+
+Use conservative initial concurrency.
+
+On low-memory devices, prefer one expensive operation at a time.
+
+Increase concurrency only when the device has sufficient available resources.
+
+### 4.5 Cache Management
+
+Create a bounded cache system.
+
+Cache:
+
+- Decompiled class results.
+- DEX indexes.
+- Archive metadata.
+- Resource mappings.
+- Frequently accessed project nodes.
+
+Requirements:
+
+- Explicit maximum cache sizes.
+- Least-recently-used eviction where appropriate.
+- Ability to clear caches.
+- Automatic cache reduction under memory pressure.
+- No unlimited in-memory collections.
+
+Large cache contents should be stored on disk where practical.
+
+### 4.6 DEX Indexing Optimization
+
+Do not load every DEX string and class definition into multiple redundant data structures.
+
+Use compact representations.
+
+Implement:
+
+- Efficient class indexing.
+- Incremental string indexing.
+- Package-based lookup.
+- SQLite FTS4 for searchable symbols.
+- Database-backed metadata where appropriate.
+
+Use indexes rather than repeatedly scanning complete DEX files.
+
+### 4.7 Compose UI Optimization
+
+Keep the UI lightweight.
+
+Requirements:
+
+- Use lazy lists and lazy grids.
+- Avoid loading every project tree node simultaneously.
+- Use stable item keys.
+- Avoid unnecessary recompositions.
+- Keep large code strings out of unnecessary UI state copies.
+- Limit image preview dimensions.
+- Avoid decoding full-resolution images when thumbnails are sufficient.
+
+### 4.8 Large APK Handling
+
+Support large APK and bundle files without loading them entirely into RAM.
+
+Use:
+
+- Memory mapping when appropriate.
+- Streaming reads.
+- Bounded decompression.
+- File-backed indexes.
+- Incremental extraction.
+- Explicit resource cleanup.
+
+Handle malformed archives and decompression limits safely.
+
+Protect against ZIP bombs and unreasonable expansion sizes.
+
+Do not trust archive metadata without validating actual decompressed output.
+
+### 4.9 Android Memory Pressure
+
+Handle:
+
+- `onTrimMemory`.
+- Relevant application memory callbacks.
+- Low-memory conditions.
+- Background process restrictions.
+
+When memory pressure occurs:
+
+1. Reduce cache sizes.
+2. Release unused decoded assets.
+3. Close idle archive handles.
+4. Cancel or pause safely cancellable background work.
+5. Reduce expensive parallel operations.
+
+Do not terminate active user operations unnecessarily.
+
+### 4.10 Performance Testing
+
+Expand the automated test suite.
+
+Measure:
+
+- Idle memory consumption.
+- Peak memory during archive inspection.
+- Peak memory during DEX indexing.
+- Peak memory during class decompilation.
+- Memory during project export.
+- Memory recovery after operations finish.
+
+Use representative APK sizes and multidex applications.
+
+Include low-memory stress tests.
+
+Report actual measured values rather than assuming the target was achieved.
+
+Prioritize stable operation over raw processing speed.
+
+---
+
+## 5. Updated Definition of Completion
+
+ByteLab is not considered complete merely because it can produce Java output from DEX files.
+
+The finished application must provide:
+
+1. Multi-language and multi-framework identification.
+2. Actual source recovery wherever source is genuinely available.
+3. Language-appropriate decompilation and reconstruction.
+4. Reconstructed developer-oriented project hierarchies.
+5. A built-in reference corpus generated through CI.
+6. Reference-based reconstruction validation.
+7. Memory-adaptive processing.
+8. Streaming archive and export operations.
+9. Reliable low-memory behavior.
+10. Clear distinctions between original source, decompiled output, and inferred reconstruction.
+
+The primary objective is to produce the most accurate and resource-efficient developer-readable reconstruction possible from the contents of an Android application.

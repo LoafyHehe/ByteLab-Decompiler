@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.ByteLab" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">#0A0F1A</item>
+    </style>
+</resources>

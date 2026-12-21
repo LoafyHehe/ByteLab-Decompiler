@@ -1,0 +1,35 @@
+<resources>
+    <string name="app_name">ByteLab</string>
+    <string name="nav_workbench">Workbench</string>
+    <string name="nav_explorer">Explorer</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_corpus">Corpus</string>
+
+    <string name="action_open_archive">Open APK / Archive</string>
+    <string name="action_inspect_self">Inspect ByteLab APK</string>
+    <string name="action_export_zip">Export Project ZIP</string>
+    <string name="action_clear_caches">Clear Caches</string>
+    <string name="action_trim_memory">Test Trim</string>
+    <string name="action_run_benchmark">Run Memory Benchmark</string>
+    <string name="action_validate_corpus">Validate Active Project</string>
+    <string name="action_copy_code">Copy Code</string>
+    <string name="action_back">Back</string>
+    <string name="action_delete_project">Remove Project</string>
+
+    <string name="hero_subtitle">Multi-backend source reconstruction engine</string>
+    <string name="recent_projects_title">Recent Workspaces</string>
+    <string name="empty_projects_title">No archive loaded yet</string>
+    <string name="empty_projects_tip">Open any APK, AAB, DEX, ZIP, SO, or PCK using the system document picker — or inspect ByteLab\'s own APK to explore real multidex Compose output immediately.</string>
+    <string name="empty_search_tip">Search classes, packages, methods, JNI symbols, strings, or resources indexed in SQLite FTS4.</string>
+    <string name="empty_explorer_tip">Open an archive from Workbench to inspect its reconstructed developer project tree.</string>
+
+    <string name="provenance_original">ORIGINAL SOURCE</string>
+    <string name="provenance_decompiled">DECOMPILED</string>
+    <string name="provenance_metadata">METADATA / INFERRED</string>
+    <string name="provenance_binary">BINARY / GENERATED</string>
+    <string name="search_placeholder">Search symbols, packages, JNI…</string>
+    <string name="code_copied">Copied to clipboard</string>
+    <string name="memory_budget_title">Adaptive Memory Budget (~2 GB target)</string>
+    <string name="corpus_title">Reference Corpus</string>
+    <string name="backends_title">Reconstruction Backends</string>
+</resources>

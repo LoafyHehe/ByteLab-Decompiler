@@ -1,0 +1,201 @@
+{
+  "corpusVersion": "1.0.0",
+  "engineCompatibility": "bytelab-engine-1.x",
+  "generatedBy": "ByteLab Reference Corpus Generator",
+  "fingerprints": [
+    {
+      "id": "fp-jetpack-compose",
+      "framework": "Jetpack Compose",
+      "pathMarkers": ["AndroidManifest.xml", "res/", "classes.dex"],
+      "classMarkers": ["androidx/compose/runtime/Composable", "ComposableSingletons", "StabilityInferred"]
+    },
+    {
+      "id": "fp-kotlin-android",
+      "framework": "Kotlin Android",
+      "pathMarkers": ["kotlin/", "META-INF/"],
+      "classMarkers": ["kotlin/Metadata", "kotlin/coroutines/Continuation", "Companion"]
+    },
+    {
+      "id": "fp-java-android",
+      "framework": "Java Android",
+      "pathMarkers": ["AndroidManifest.xml", "classes.dex"],
+      "classMarkers": ["android/app/Activity", "java/lang/Object"]
+    },
+    {
+      "id": "fp-flutter",
+      "framework": "Flutter",
+      "pathMarkers": ["libflutter.so", "libapp.so", "flutter_assets/", "AssetManifest.json"],
+      "classMarkers": ["io/flutter/embedding/android/FlutterActivity", "io/flutter/plugin"]
+    },
+    {
+      "id": "fp-react-native",
+      "framework": "React Native",
+      "pathMarkers": ["index.android.bundle", "libhermes.so", "libreactnativejni.so", "libjsc.so"],
+      "classMarkers": ["com/facebook/react/ReactActivity", "com/facebook/hermes"]
+    },
+    {
+      "id": "fp-unity-il2cpp",
+      "framework": "Unity (IL2CPP)",
+      "pathMarkers": ["libil2cpp.so", "global-metadata.dat", "assets/bin/Data/"],
+      "classMarkers": ["com/unity3d/player/UnityPlayerActivity", "il2cpp_"]
+    },
+    {
+      "id": "fp-unity-mono",
+      "framework": "Unity (Mono)",
+      "pathMarkers": ["libmonobdwgc-2.0.so", "libmono.so", "Data/Managed/"],
+      "classMarkers": ["UnityEngine", "Assembly-CSharp.dll"]
+    },
+    {
+      "id": "fp-godot",
+      "framework": "Godot Engine",
+      "pathMarkers": ["libgodot_android.so", ".pck", "project.godot"],
+      "classMarkers": ["org/godotengine/godot/Godot", "GDPC"]
+    },
+    {
+      "id": "fp-native-cpp",
+      "framework": "Native C++ (NDK)",
+      "pathMarkers": ["lib/arm64-v8a/", "lib/armeabi-v7a/", "lib/x86_64/", ".so"],
+      "classMarkers": ["JNI_OnLoad", "Java_"]
+    }
+  ],
+  "templates": [
+    {
+      "id": "kotlin-native",
+      "displayName": "Kotlin Native Sample",
+      "frameworkHint": "Kotlin Android",
+      "compileStatus": "Source Fixture Ready (CI Gradle target)",
+      "language": "Kotlin",
+      "expectedDirectories": ["app/src/main/kotlin_reconstructed", "app/src/main/res", "app/src/main/AndroidManifest.xml"],
+      "sampleHighlights": ["Data classes", "Interfaces & inheritance", "Extension functions", "Coroutines", "Resource references"],
+      "provenanceExpectation": "Metadata-oriented Kotlin declarations from @kotlin.Metadata + Java/Smali bytecode for bodies."
+    },
+    {
+      "id": "java-native",
+      "displayName": "Java Native Sample",
+      "frameworkHint": "Java Android",
+      "compileStatus": "Source Fixture Ready (CI Gradle target)",
+      "language": "Java",
+      "expectedDirectories": ["app/src/main/java_decompiled", "app/src/main/res", "app/src/main/AndroidManifest.xml"],
+      "sampleHighlights": ["Multiple packages", "Interfaces & inheritance", "Nested classes", "Fields & methods"],
+      "provenanceExpectation": "Decompiled Java via JADX with Smali fallback; comments/locals stripped at compile time."
+    },
+    {
+      "id": "jetpack-compose",
+      "displayName": "Jetpack Compose Sample",
+      "frameworkHint": "Jetpack Compose",
+      "compileStatus": "Source Fixture Ready (CI Gradle target)",
+      "language": "Kotlin + Compose",
+      "expectedDirectories": ["app/src/main/kotlin_reconstructed", "app/src/main/res", "app/src/main/AndroidManifest.xml"],
+      "sampleHighlights": ["Multiple @Composable screens", "Navigation", "ViewModel StateFlow", "Material 3", "Theme tokens"],
+      "provenanceExpectation": "Compose compiler markers, @StabilityInferred metadata, Kotlin signatures, and JADX/Smali bodies."
+    },
+    {
+      "id": "flutter",
+      "displayName": "Flutter Sample",
+      "frameworkHint": "Flutter",
+      "compileStatus": "Source Fixture Ready (CI Flutter optional)",
+      "language": "Dart (AOT)",
+      "expectedDirectories": ["flutter_reconstructed", "app/src/main/jniLibs", "app/src/main/AndroidManifest.xml"],
+      "sampleHighlights": ["Multiple widgets", "Navigation routes", "Assets & pubspec.yaml", "Dart AOT snapshot markers"],
+      "provenanceExpectation": "Original Dart source unavailable in AOT libapp.so; assets, manifests, and ELF symbols exposed."
+    },
+    {
+      "id": "react-native",
+      "displayName": "React Native Sample",
+      "frameworkHint": "React Native",
+      "compileStatus": "Source Fixture Ready (CI Node optional)",
+      "language": "JS / TS / Hermes",
+      "expectedDirectories": ["app/src/main/assets", "app/src/main/jniLibs", "app/src/main/AndroidManifest.xml"],
+      "sampleHighlights": ["Components", "Navigation", "Native Android bridge", "Bundled JS / Hermes header"],
+      "provenanceExpectation": "Exposes JS bundles (flagged minified/transformed) or Hermes HBC binary metadata."
+    },
+    {
+      "id": "unity",
+      "displayName": "Unity Sample",
+      "frameworkHint": "Unity",
+      "compileStatus": "Not Compiled (requires Unity license)",
+      "language": "C# (IL2CPP / Mono)",
+      "expectedDirectories": ["Assets_reconstructed", "app/src/main/jniLibs", "app/src/main/AndroidManifest.xml"],
+      "sampleHighlights": ["C# MonoBehaviour script", "Scene metadata", "Prefab YAML", "ProjectSettings"],
+      "provenanceExpectation": "Distinguishes IL2CPP metadata headers from Mono managed CIL assemblies honestly."
+    },
+    {
+      "id": "godot",
+      "displayName": "Godot Sample",
+      "frameworkHint": "Godot",
+      "compileStatus": "Source Fixture Ready (CI Godot optional)",
+      "language": "GDScript / PCK",
+      "expectedDirectories": ["godot_project", "app/src/main/jniLibs"],
+      "sampleHighlights": ["GDScript controller", "Scene (.tscn)", "Resource (.tres)", "project.godot"],
+      "provenanceExpectation": "Recovers plain-text config/scripts where packaged; parses GDPC PCK version & resource index."
+    },
+    {
+      "id": "native-cpp",
+      "displayName": "Native C++ Sample",
+      "frameworkHint": "Native C++",
+      "compileStatus": "Source Fixture Ready (CI NDK/CMake target)",
+      "language": "C / C++ (ELF)",
+      "expectedDirectories": ["app/src/main/jniLibs"],
+      "sampleHighlights": ["JNI_OnLoad", "C++ header & source", "CMakeLists.txt", "ELF DT_NEEDED dependencies"],
+      "provenanceExpectation": "ELF architecture, symbols, JNI entrypoints, and debug flags; no fabricated C++ bodies."
+    }
+  ],
+  "backendCapabilities": [
+    {
+      "backendId": "java",
+      "displayName": "Java (JADX 1.5.6)",
+      "primaryRole": "Lazy DEX-to-Java decompilation with multidex support",
+      "recoveryFidelity": "Decompiled Bytecode",
+      "limitations": "Original comments, formatting, and stripped local variable names are unavailable."
+    },
+    {
+      "backendId": "kotlin",
+      "displayName": "Kotlin Metadata Backend",
+      "primaryRole": "Inspects @kotlin.Metadata, Compose markers, coroutines, data classes, and companions",
+      "recoveryFidelity": "Metadata / Inferred",
+      "limitations": "Never renames Java output to .kt; switch to Java/Smali for method body bytecode."
+    },
+    {
+      "backendId": "smali",
+      "displayName": "Smali (baksmali 3.0.10)",
+      "primaryRole": "Exact Dalvik instructions, registers, fields, methods, and annotations",
+      "recoveryFidelity": "High-Fidelity Bytecode",
+      "limitations": "Low-level instruction format used when high-level decompilation is incomplete."
+    },
+    {
+      "backendId": "native_cpp",
+      "displayName": "Native C++ / ELF Backend",
+      "primaryRole": "ELF32/ELF64 headers, architecture, DT_NEEDED, exported symbols, JNI entrypoints",
+      "recoveryFidelity": "Binary Metadata",
+      "limitations": "Does not reconstruct full C/C++ implementation bodies from stripped machine code."
+    },
+    {
+      "backendId": "flutter",
+      "displayName": "Flutter / Dart AOT Backend",
+      "primaryRole": "Detects libflutter.so, libapp.so snapshots, flutter_assets manifests",
+      "recoveryFidelity": "Metadata & Assets",
+      "limitations": "Original Dart source is not recoverable from compiled AOT machine code."
+    },
+    {
+      "backendId": "unity",
+      "displayName": "Unity (IL2CPP / Mono) Backend",
+      "primaryRole": "Distinguishes IL2CPP global-metadata.dat from Mono CIL DLL assemblies",
+      "recoveryFidelity": "Metadata / Assemblies",
+      "limitations": "IL2CPP strips C# IL into native code; header metadata only."
+    },
+    {
+      "backendId": "react_native",
+      "displayName": "React Native / Hermes Backend",
+      "primaryRole": "Parses Hermes bytecode (HBC) headers and inspects Metro JS bundles",
+      "recoveryFidelity": "Bundle / HBC Header",
+      "limitations": "Flags minified/transformed bundles distinctly from original TS/JSX source."
+    },
+    {
+      "backendId": "godot",
+      "displayName": "Godot / PCK Backend",
+      "primaryRole": "Parses GDPC .pck version/index and recovers plain-text Godot scripts/configs",
+      "recoveryFidelity": "Metadata / Plain-text",
+      "limitations": "Compiled .gdc bytecode cannot be reverted to exact commented GDScript."
+    }
+  ]
+}

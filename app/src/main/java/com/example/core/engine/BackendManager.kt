@@ -1,0 +1,262 @@
+package com.example.core.engine
+
+import com.example.core.engine.backends.FlutterBackend
+import com.example.core.engine.backends.GodotBackend
+import com.example.core.engine.backends.JavaBackend
+import com.example.core.engine.backends.KotlinBackend
+import com.example.core.engine.backends.NativeCppBackend
+import com.example.core.engine.backends.ReactNativeBackend
+import com.example.core.engine.backends.ReconstructionBackend
+import com.example.core.engine.backends.SmaliBackend
+import com.example.core.engine.backends.UnityBackend
+import java.io.File
+
+/**
+ * Coordinates all 8 specialized reconstruction backends plus the raw/AXML/hex fallback inspector.
+ * Respects CacheManager and ResourceManager permits so only bounded heavy work runs at once.
+ */
+class BackendManager(
+    private val archiveReader: StreamingArchiveReader,
+    private val dexParser: DexBinaryParser,
+    private val metadataAnalyzer: SourceMetadataAnalyzer,
+    private val resourceManager: ResourceManager,
+    private val cacheManager: CacheManager
+) {
+    private val nativeCppBackend = NativeCppBackend(archiveReader)
+    private val javaBackend = JavaBackend(archiveReader, dexParser, resourceManager)
+    private val kotlinBackend = KotlinBackend(archiveReader, dexParser, metadataAnalyzer)
+    private val smaliBackend = SmaliBackend(archiveReader, dexParser)
+    private val flutterBackend = FlutterBackend(archiveReader, nativeCppBackend)
+    private val unityBackend = UnityBackend(archiveReader, nativeCppBackend)
+    private val reactNativeBackend = ReactNativeBackend(archiveReader)
+    private val godotBackend = GodotBackend(archiveReader)
+
+    private val backends: Map<BackendType, ReconstructionBackend> = mapOf(
+        BackendType.JAVA to javaBackend,
+        BackendType.KOTLIN to kotlinBackend,
+        BackendType.SMALI to smaliBackend,
+        BackendType.NATIVE_CPP to nativeCppBackend,
+        BackendType.FLUTTER to flutterBackend,
+        BackendType.UNITY to unityBackend,
+        BackendType.REACT_NATIVE to reactNativeBackend,
+        BackendType.GODOT to godotBackend
+    )
+
+    suspend fun reconstructNode(
+        workspaceArchive: File,
+        tempDexDir: File,
+        node: ReconstructedNode,
+        classSummary: DexClassSummary?,
+        requestedBackend: BackendType? = null,
+        projectMetaJson: String? = null
+    ): ReconstructionOutput {
+        val targetType = requestedBackend ?: node.recommendedBackend
+        val cacheKey = "${node.projectId}|${node.virtualPath}|${targetType.id}"
+
+        cacheManager.getCode(cacheKey)?.let { cached ->
+            return ReconstructionOutput(
+                backend = targetType,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = cached,
+                provenance = provenanceFor(node, targetType),
+                confidence = node.confidence,
+                metadataNotes = listOf("Served from bounded LRU / disk-spill cache."),
+                availableBackends = availableBackendsFor(node, classSummary)
+            )
+        }
+
+        val output = if (targetType == BackendType.RAW_INFO || node.kind == NodeKind.GRADLE_META) {
+            renderRawOrMetadata(workspaceArchive, node, projectMetaJson, classSummary)
+        } else {
+            val backend = backends[targetType]
+            if (backend != null) {
+                resourceManager.withExpensiveOperationPermit {
+                    backend.reconstruct(workspaceArchive, tempDexDir, node, classSummary)
+                }
+            } else {
+                renderRawOrMetadata(workspaceArchive, node, projectMetaJson, classSummary)
+            }
+        }
+
+        if (!output.isTruncated && output.content.length <= 512_000) {
+            cacheManager.putCode(cacheKey, output.content)
+        }
+        return output
+    }
+
+    fun releaseIdleHandles() {
+        javaBackend.releaseDecompiler()
+    }
+
+    private fun renderRawOrMetadata(
+        workspaceArchive: File,
+        node: ReconstructedNode,
+        projectMetaJson: String?,
+        classSummary: DexClassSummary?
+    ): ReconstructionOutput {
+        val startMs = System.currentTimeMillis()
+        if (node.kind == NodeKind.GRADLE_META && !projectMetaJson.isNullOrBlank()) {
+            return ReconstructionOutput(
+                backend = BackendType.RAW_INFO,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = projectMetaJson,
+                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                confidence = 0.92f,
+                metadataNotes = listOf("Generated deterministic reconstruction metadata report."),
+                availableBackends = listOf(BackendType.RAW_INFO),
+                durationMs = System.currentTimeMillis() - startMs
+            )
+        }
+
+        val rawPath = node.rawArchivePath
+        if (rawPath == null || !archiveReader.isZipArchive(workspaceArchive)) {
+            return ReconstructionOutput(
+                backend = BackendType.RAW_INFO,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = buildString {
+                    appendLine("ByteLab Node Inspector")
+                    appendLine("Path       : ${node.virtualPath}")
+                    appendLine("Kind       : ${node.kind.label}")
+                    appendLine("Provenance : ${node.provenance.shortLabel}")
+                    appendLine("Confidence : ${(node.confidence * 100).toInt()}%")
+                    appendLine("Summary    : ${node.summary}")
+                },
+                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                confidence = node.confidence,
+                availableBackends = availableBackendsFor(node, classSummary),
+                durationMs = System.currentTimeMillis() - startMs
+            )
+        }
+
+        if (node.kind == NodeKind.DEX_CLASS) {
+            val content = buildString {
+                appendLine("ByteLab DEX Class Inspector")
+                appendLine("Virtual Path : ${node.virtualPath}")
+                appendLine("Source DEX   : $rawPath")
+                classSummary?.let {
+                    appendLine("Descriptor   : ${it.descriptor}")
+                    appendLine("Package      : ${it.packageName}")
+                    appendLine("Superclass   : ${it.superDescriptor ?: "none"}")
+                    appendLine("Methods      : ${it.methodCount}")
+                    appendLine("Fields       : ${it.fieldCount}")
+                    appendLine("Interfaces   : ${it.interfaceCount}")
+                    appendLine("Kotlin Meta  : ${it.hasKotlinMetadata}")
+                    appendLine("Compose Flag : ${it.isComposeGenerated}")
+                    appendLine("Framework Lib: ${it.isFrameworkCode}")
+                }
+            }
+            return ReconstructionOutput(
+                backend = BackendType.RAW_INFO,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = content,
+                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                confidence = 0.94f,
+                availableBackends = availableBackendsFor(node, classSummary),
+                durationMs = System.currentTimeMillis() - startMs
+            )
+        }
+
+        val read = archiveReader.readEntryBounded(workspaceArchive, rawPath, 192 * 1024)
+        val bytes = read.bytes
+
+        if (AxmlDecoder.isBinaryXml(bytes)) {
+            val decoded = AxmlDecoder.decode(bytes)
+            return ReconstructionOutput(
+                backend = BackendType.RAW_INFO,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = decoded,
+                provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                confidence = 0.92f,
+                isTruncated = read.isTruncated,
+                metadataNotes = listOf("Decoded from Android binary XML (AXML) stream."),
+                availableBackends = listOf(BackendType.RAW_INFO),
+                durationMs = System.currentTimeMillis() - startMs
+            )
+        }
+
+        val looksText = bytes.isNotEmpty() && isLikelyUtf8Text(bytes)
+        val body = if (looksText) {
+            String(bytes, Charsets.UTF_8)
+        } else {
+            formatHexPreview(bytes, maxBytes = 2048)
+        }
+
+        return ReconstructionOutput(
+            backend = BackendType.RAW_INFO,
+            title = node.displayName,
+            virtualPath = node.virtualPath,
+            content = body,
+            provenance = if (looksText) node.provenance else SourceProvenance.GENERATED_APPROXIMATION,
+            confidence = if (looksText) 0.94f else 0.70f,
+            isTruncated = read.isTruncated || (!looksText && bytes.size > 2048),
+            truncationNote = if (!looksText && bytes.size > 2048) "Showing bounded 2 KB hex preview of binary asset." else null,
+            metadataNotes = listOf(if (looksText) "UTF-8 text asset preview." else "Binary hex dump preview (2 KB cap)."),
+            availableBackends = availableBackendsFor(node, classSummary),
+            durationMs = System.currentTimeMillis() - startMs
+        )
+    }
+
+    private fun availableBackendsFor(node: ReconstructedNode, classSummary: DexClassSummary?): List<BackendType> {
+        return when (node.kind) {
+            NodeKind.DEX_CLASS -> buildList {
+                add(BackendType.JAVA)
+                if (classSummary?.hasKotlinMetadata == true) add(BackendType.KOTLIN)
+                add(BackendType.SMALI)
+                add(BackendType.RAW_INFO)
+            }
+            NodeKind.NATIVE_LIB -> listOf(BackendType.NATIVE_CPP, BackendType.RAW_INFO)
+            NodeKind.FLUTTER_AOT -> listOf(BackendType.FLUTTER, BackendType.NATIVE_CPP, BackendType.RAW_INFO)
+            NodeKind.UNITY_META -> listOf(BackendType.UNITY, BackendType.NATIVE_CPP, BackendType.RAW_INFO)
+            NodeKind.JS_BUNDLE -> listOf(BackendType.REACT_NATIVE, BackendType.RAW_INFO)
+            NodeKind.GODOT_PCK -> listOf(BackendType.GODOT, BackendType.RAW_INFO)
+            else -> listOf(BackendType.RAW_INFO)
+        }
+    }
+
+    private fun provenanceFor(node: ReconstructedNode, backend: BackendType): SourceProvenance = when {
+        node.provenance == SourceProvenance.ORIGINAL_SOURCE -> SourceProvenance.ORIGINAL_SOURCE
+        backend == BackendType.JAVA || backend == BackendType.SMALI -> SourceProvenance.DECOMPILED_REPRESENTATION
+        backend == BackendType.KOTLIN -> SourceProvenance.RECONSTRUCTED_METADATA
+        backend == BackendType.NATIVE_CPP || backend == BackendType.FLUTTER -> SourceProvenance.GENERATED_APPROXIMATION
+        else -> node.provenance
+    }
+
+    private fun isLikelyUtf8Text(bytes: ByteArray): Boolean {
+        val sampleLen = minOf(bytes.size, 1024)
+        var nonPrintable = 0
+        for (i in 0 until sampleLen) {
+            val b = bytes[i].toInt() and 0xFF
+            if (b == 0) return false
+            if (b < 0x09 || (b in 0x0E..0x1F)) nonPrintable++
+        }
+        return nonPrintable < sampleLen / 10
+    }
+
+    private fun formatHexPreview(bytes: ByteArray, maxBytes: Int): String {
+        val count = minOf(bytes.size, maxBytes)
+        val sb = StringBuilder(count * 5)
+        sb.appendLine("// Binary Hex Preview (first $count of ${bytes.size} bytes read)")
+        var i = 0
+        while (i < count) {
+            sb.append("%06X  ".format(i))
+            val lineEnd = minOf(i + 16, count)
+            for (j in i until lineEnd) {
+                sb.append("%02X ".format(bytes[j].toInt() and 0xFF))
+            }
+            repeat(16 - (lineEnd - i)) { sb.append("   ") }
+            sb.append(" ")
+            for (j in i until lineEnd) {
+                val c = bytes[j].toInt() and 0xFF
+                sb.append(if (c in 32..126) c.toChar() else '.')
+            }
+            sb.appendLine()
+            i += 16
+        }
+        return sb.toString()
+    }
+}

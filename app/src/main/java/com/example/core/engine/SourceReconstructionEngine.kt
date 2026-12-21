@@ -1,0 +1,367 @@
+package com.example.core.engine
+
+import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.UUID
+
+/**
+ * Primary orchestrator for ByteLab's multi-backend, ultra-low-memory source reconstruction pipeline.
+ */
+class SourceReconstructionEngine(
+    private val context: Context? = null,
+    val cacheManager: CacheManager,
+    val resourceManager: ResourceManager,
+    val corpusManager: ReferenceCorpusManager
+) {
+    val archiveReader = StreamingArchiveReader()
+    val dexParser = DexBinaryParser()
+    val metadataAnalyzer = SourceMetadataAnalyzer()
+    val languageDetector = LanguageDetector()
+    val frameworkDetector = FrameworkDetector(corpusManager)
+    val confidenceAnalyzer = SourceConfidenceAnalyzer()
+    val structureReconstructor = ProjectStructureReconstructor(corpusManager)
+    val backendManager = BackendManager(
+        archiveReader = archiveReader,
+        dexParser = dexParser,
+        metadataAnalyzer = metadataAnalyzer,
+        resourceManager = resourceManager,
+        cacheManager = cacheManager
+    )
+    val exporter = StreamingProjectExporter(archiveReader)
+
+    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+
+    init {
+        resourceManager.onPressureReleaseHandles = {
+            backendManager.releaseIdleHandles()
+        }
+    }
+
+    data class AnalysisBundle(
+        val projectId: String,
+        val displayName: String,
+        val packageName: String,
+        val versionName: String,
+        val workspacePath: String,
+        val sha256: String,
+        val fileSizeBytes: Long,
+        val primaryLanguage: String,
+        val primaryFramework: String,
+        val detectedFrameworks: List<String>,
+        val dexSummaries: List<DexIndexSummary>,
+        val dexClasses: List<DexClassSummary>,
+        val nodes: List<ReconstructedNode>,
+        val confidence: ConfidenceReport,
+        val metadataJson: String,
+        val entryCount: Int,
+        val assetCount: Int,
+        val nativeLibCount: Int,
+        val manifestSummary: AxmlDecoder.ManifestInfo?,
+        val benchmark: BenchmarkResult
+    )
+
+    /**
+     * Streams a user-selected document URI into app-private workspace storage and runs lazy analysis.
+     */
+    suspend fun analyzeUri(
+        uri: Uri,
+        displayName: String,
+        workspaceRoot: File,
+        onProgress: (AnalysisProgress.Working) -> Unit
+    ): AnalysisBundle = withContext(Dispatchers.IO) {
+        val ctx = requireNotNull(context) { "Android context required for URI streaming." }
+        val projectId = UUID.randomUUID().toString().take(12)
+        val projectDir = File(workspaceRoot, projectId).apply { mkdirs() }
+        val safeName = displayName.replace(Regex("""[^A-Za-z0-9._-]"""), "_").ifBlank { "archive.apk" }
+        val targetFile = File(projectDir, safeName)
+
+        onProgress(AnalysisProgress.Working("Streaming Archive", "Copying $safeName via 8 KB buffer…", 0.10f))
+        val (sizeBytes, sha) = archiveReader.copyUriToWorkspaceStreaming(ctx, uri, targetFile)
+
+        analyzeLocalFile(
+            projectId = projectId,
+            displayName = displayName,
+            localFile = targetFile,
+            projectDir = projectDir,
+            precomputedSha = sha,
+            precomputedSize = sizeBytes,
+            onProgress = onProgress
+        )
+    }
+
+    /**
+     * Analyzes a local file directly (e.g., ByteLab's own APK for self-inspection or unit tests).
+     * Never copies the file unnecessarily if it's already readable on disk.
+     */
+    suspend fun analyzeLocalFile(
+        projectId: String = UUID.randomUUID().toString().take(12),
+        displayName: String,
+        localFile: File,
+        projectDir: File,
+        precomputedSha: String? = null,
+        precomputedSize: Long? = null,
+        onProgress: (AnalysisProgress.Working) -> Unit = {}
+    ): AnalysisBundle = withContext(Dispatchers.IO) {
+        resourceManager.withExpensiveOperationPermit {
+            val startMs = System.currentTimeMillis()
+            val idleHeapKb = ResourceManager.measureUsedHeapKb()
+            val tempDexDir = File(projectDir, "dex_cache").apply { mkdirs() }
+
+            val fileSize = precomputedSize ?: localFile.length()
+            onProgress(AnalysisProgress.Working("Hashing Archive", "Streaming SHA-256…", 0.18f))
+            val sha = precomputedSha ?: archiveReader.hashFileStreaming(localFile)
+
+            val entries = if (archiveReader.isZipArchive(localFile)) {
+                onProgress(AnalysisProgress.Working("Inspecting ZIP", "Reading central directory lazily…", 0.28f))
+                archiveReader.listEntriesLazily(localFile)
+            } else {
+                listOf(
+                    ArchiveEntryMeta(
+                        path = localFile.name,
+                        compressedSize = fileSize,
+                        uncompressedSize = fileSize,
+                        crc32 = 0L,
+                        method = 0,
+                        isDirectory = false
+                    )
+                )
+            }
+            val afterArchiveKb = ResourceManager.measureUsedHeapKb()
+
+            val signals = metadataAnalyzer.summarizeArchive(entries)
+            var manifestInfo: AxmlDecoder.ManifestInfo? = null
+            if (signals.hasManifest && archiveReader.isZipArchive(localFile)) {
+                val mfRead = archiveReader.readEntryBounded(localFile, "AndroidManifest.xml", 128 * 1024)
+                val xml = AxmlDecoder.decode(mfRead.bytes)
+                manifestInfo = AxmlDecoder.extractManifestSummary(xml)
+            }
+
+            // Stream and index each DEX file sequentially to stay inside ~2 GB memory envelope
+            val dexSummaries = ArrayList<DexIndexSummary>()
+            val allClasses = ArrayList<DexClassSummary>()
+            val stringSamples = ArrayList<String>()
+
+            if (localFile.name.endsWith(".dex") && !archiveReader.isZipArchive(localFile)) {
+                onProgress(AnalysisProgress.Working("Indexing DEX", "Reading ${localFile.name}…", 0.50f))
+                val summary = dexParser.indexDexFile(
+                    dexFile = localFile,
+                    dexEntryName = localFile.name,
+                    onClassBatch = { batch ->
+                        if (allClasses.size < MAX_RETURNED_CLASSES) {
+                            allClasses.addAll(batch.take(MAX_RETURNED_CLASSES - allClasses.size))
+                        }
+                    },
+                    onStringSample = { stringSamples.addAll(it.take(150)) }
+                )
+                dexSummaries.add(summary)
+            } else if (signals.dexEntries.isNotEmpty()) {
+                val dexList = signals.dexEntries.take(MAX_DEX_FILES_INDEXED)
+                dexList.forEachIndexed { idx, dexEntry ->
+                    val frac = 0.35f + (idx.toFloat() / dexList.size.coerceAtLeast(1)) * 0.35f
+                    onProgress(
+                        AnalysisProgress.Working(
+                            "Indexing Multidex",
+                            "Scanning ${dexEntry.path} (${idx + 1}/${dexList.size})…",
+                            frac
+                        )
+                    )
+                    val outDex = File(tempDexDir, dexEntry.path.replace('/', '_'))
+                    runCatching {
+                        archiveReader.extractEntryToFileBounded(localFile, dexEntry.path, outDex)
+                        val summary = dexParser.indexDexFile(
+                            dexFile = outDex,
+                            dexEntryName = dexEntry.path,
+                            maxClasses = MAX_CLASSES_PER_DEX_BUDGET,
+                            onClassBatch = { batch ->
+                                if (allClasses.size < MAX_RETURNED_CLASSES) {
+                                    allClasses.addAll(batch.take(MAX_RETURNED_CLASSES - allClasses.size))
+                                }
+                            },
+                            onStringSample = {
+                                if (stringSamples.size < 400) stringSamples.addAll(it.take(100))
+                            }
+                        )
+                        dexSummaries.add(summary)
+                    }
+                }
+            }
+            val afterIndexKb = ResourceManager.measureUsedHeapKb()
+
+            onProgress(AnalysisProgress.Working("Detecting Stack", "Running language & framework fingerprints…", 0.78f))
+            val langResult = languageDetector.detect(signals, dexSummaries, stringSamples)
+            val fwResult = frameworkDetector.detect(signals, dexSummaries, stringSamples)
+
+            onProgress(AnalysisProgress.Working("Reconstructing Tree", "Building developer-oriented layout…", 0.88f))
+            val nodes = structureReconstructor.reconstruct(
+                projectId = projectId,
+                entries = entries,
+                dexClasses = allClasses,
+                signals = signals,
+                framework = fwResult
+            )
+
+            val confidence = confidenceAnalyzer.evaluate(signals, fwResult, dexSummaries, nodes)
+            val pkgName = manifestInfo?.packageName
+                ?: allClasses.firstOrNull { !it.isFrameworkCode }?.packageName
+                ?: "unknown.package"
+            val verName = manifestInfo?.versionName ?: "—"
+
+            val metaJson = json.encodeToString(
+                ProjectMetaSnapshot(
+                    projectId = projectId,
+                    name = displayName,
+                    packageName = pkgName,
+                    versionName = verName,
+                    sha256 = sha,
+                    fileSizeBytes = fileSize,
+                    primaryLanguage = langResult.primaryLanguage,
+                    languageScores = langResult.scores,
+                    primaryFramework = fwResult.primaryFramework,
+                    detectedFrameworks = fwResult.detectedFrameworks,
+                    isUnityIl2Cpp = fwResult.isIl2Cpp,
+                    dexFiles = dexSummaries,
+                    abis = signals.abis,
+                    manifestPermissions = manifestInfo?.permissions.orEmpty(),
+                    confidence = confidence,
+                    corpusVersion = corpusManager.loadCorpusIfNeeded().corpusVersion,
+                    evidence = (langResult.evidence + fwResult.evidence).distinct()
+                )
+            )
+
+            val endMs = System.currentTimeMillis()
+            val afterKb = ResourceManager.measureUsedHeapKb()
+
+            val benchmark = BenchmarkResult(
+                timestampMs = endMs,
+                idleHeapMb = idleHeapKb / 1024.0,
+                archiveInspectionDeltaMb = ((afterArchiveKb - idleHeapKb).coerceAtLeast(0L)) / 1024.0,
+                dexIndexingDeltaMb = ((afterIndexKb - afterArchiveKb).coerceAtLeast(0L)) / 1024.0,
+                classDecompilationDeltaMb = 0.0,
+                exportStreamDeltaMb = 0.0,
+                postOperationRecoveredMb = ((afterIndexKb - afterKb).coerceAtLeast(0L)) / 1024.0,
+                durationMs = endMs - startMs,
+                notes = "Measured on ${dexSummaries.size} DEX file(s), ${entries.size} archive entries."
+            )
+
+            onProgress(AnalysisProgress.Working("Persisting Index", "Saving project & SQLite FTS4 symbols…", 0.96f))
+            AnalysisBundle(
+                projectId = projectId,
+                displayName = displayName,
+                packageName = pkgName,
+                versionName = verName,
+                workspacePath = localFile.absolutePath,
+                sha256 = sha,
+                fileSizeBytes = fileSize,
+                primaryLanguage = langResult.primaryLanguage,
+                primaryFramework = fwResult.primaryFramework,
+                detectedFrameworks = fwResult.detectedFrameworks,
+                dexSummaries = dexSummaries,
+                dexClasses = allClasses,
+                nodes = nodes,
+                confidence = confidence,
+                metadataJson = metaJson,
+                entryCount = entries.size,
+                assetCount = signals.assets.size,
+                nativeLibCount = signals.nativeLibs.size,
+                manifestSummary = manifestInfo,
+                benchmark = benchmark
+            )
+        }
+    }
+
+    /**
+     * Runs a focused benchmark measuring lazy class reconstruction and bounded export memory deltas.
+     */
+    suspend fun runSelfMemoryBenchmark(
+        workspaceFile: File,
+        tempDexDir: File,
+        sampleNode: ReconstructedNode?,
+        sampleClass: DexClassSummary?,
+        metadataJson: String
+    ): BenchmarkResult = withContext(Dispatchers.IO) {
+        val startMs = System.currentTimeMillis()
+        val idleKb = ResourceManager.measureUsedHeapKb()
+
+        val archEntries = if (archiveReader.isZipArchive(workspaceFile)) {
+            archiveReader.listEntriesLazily(workspaceFile)
+        } else emptyList()
+        val afterArchKb = ResourceManager.measureUsedHeapKb()
+
+        var decompDeltaKb = 0L
+        if (sampleNode != null) {
+            val preDecomp = ResourceManager.measureUsedHeapKb()
+            backendManager.reconstructNode(
+                workspaceArchive = workspaceFile,
+                tempDexDir = tempDexDir,
+                node = sampleNode,
+                classSummary = sampleClass,
+                requestedBackend = BackendType.SMALI,
+                projectMetaJson = metadataJson
+            )
+            decompDeltaKb = (ResourceManager.measureUsedHeapKb() - preDecomp).coerceAtLeast(0L)
+        }
+
+        val preExport = ResourceManager.measureUsedHeapKb()
+        val sink = object : java.io.OutputStream() {
+            override fun write(b: Int) {}
+            override fun write(b: ByteArray, off: Int, len: Int) {}
+        }
+        exporter.exportProjectZip(
+            sourceFile = workspaceFile,
+            projectName = workspaceFile.name,
+            nodes = sampleNode?.let { listOf(it) }.orEmpty(),
+            metadataJson = metadataJson,
+            outputStream = sink,
+            renderNodeContent = { n ->
+                backendManager.reconstructNode(workspaceFile, tempDexDir, n, sampleClass, BackendType.RAW_INFO, metadataJson)
+            },
+            onProgress = { _, _, _ -> }
+        )
+        val exportDeltaKb = (ResourceManager.measureUsedHeapKb() - preExport).coerceAtLeast(0L)
+        val endKb = ResourceManager.measureUsedHeapKb()
+
+        BenchmarkResult(
+            timestampMs = System.currentTimeMillis(),
+            idleHeapMb = idleKb / 1024.0,
+            archiveInspectionDeltaMb = ((afterArchKb - idleKb).coerceAtLeast(0L)) / 1024.0,
+            dexIndexingDeltaMb = 0.0,
+            classDecompilationDeltaMb = decompDeltaKb / 1024.0,
+            exportStreamDeltaMb = exportDeltaKb / 1024.0,
+            postOperationRecoveredMb = ((preExport - endKb).coerceAtLeast(0L)) / 1024.0,
+            durationMs = System.currentTimeMillis() - startMs,
+            notes = "Live device measurement (${archEntries.size} ZIP entries; bounded streaming sink)."
+        )
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class ProjectMetaSnapshot(
+        val projectId: String,
+        val name: String,
+        val packageName: String,
+        val versionName: String,
+        val sha256: String,
+        val fileSizeBytes: Long,
+        val primaryLanguage: String,
+        val languageScores: Map<String, Float>,
+        val primaryFramework: String,
+        val detectedFrameworks: List<String>,
+        val isUnityIl2Cpp: Boolean?,
+        val dexFiles: List<DexIndexSummary>,
+        val abis: List<String>,
+        val manifestPermissions: List<String>,
+        val confidence: ConfidenceReport,
+        val corpusVersion: String,
+        val evidence: List<String>
+    )
+
+    companion object {
+        private const val MAX_DEX_FILES_INDEXED = 6
+        private const val MAX_CLASSES_PER_DEX_BUDGET = 4000
+        private const val MAX_RETURNED_CLASSES = 1200
+    }
+}

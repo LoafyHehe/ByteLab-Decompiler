@@ -1,0 +1,17 @@
+{
+  "corpusVersion": "1.0.0",
+  "engineCompatibility": "bytelab-engine-1.x",
+  "samples": [
+    { "id": "kotlin-native", "path": "reference-corpus/kotlin-native", "toolchain": "gradle", "ciRequired": false },
+    { "id": "java-native", "path": "reference-corpus/java-native", "toolchain": "gradle", "ciRequired": false },
+    { "id": "jetpack-compose", "path": "reference-corpus/jetpack-compose", "toolchain": "gradle", "ciRequired": false },
+    { "id": "flutter", "path": "reference-corpus/flutter", "toolchain": "flutter", "ciRequired": false },
+    { "id": "react-native", "path": "reference-corpus/react-native", "toolchain": "node", "ciRequired": false },
+    { "id": "unity", "path": "reference-corpus/unity", "toolchain": "unity-licensed", "ciRequired": false },
+    { "id": "godot", "path": "reference-corpus/godot", "toolchain": "godot", "ciRequired": false },
+    { "id": "native-cpp", "path": "reference-corpus/native-cpp", "toolchain": "cmake-ndk", "ciRequired": false }
+  ],
+  "expectedStructuresDir": "reference-corpus/expected-structures",
+  "expectedMetadataDir": "reference-corpus/expected-metadata",
+  "testResultsDir": "reference-corpus/test-results"
+}

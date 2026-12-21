@@ -1,0 +1,266 @@
+package com.example.core.engine
+
+import android.content.Context
+import android.net.Uri
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+
+/**
+ * Ultra-low-memory streaming archive inspector with strict ZIP-bomb, path traversal,
+ * and bounded decompression protections. Never trusts archive header sizes blindly.
+ */
+class StreamingArchiveReader {
+
+    /**
+     * Copies a SAF content URI to an app-private workspace file using a bounded 8 KB buffer,
+     * computing its SHA-256 digest in a single streaming pass.
+     */
+    fun copyUriToWorkspaceStreaming(
+        context: Context,
+        uri: Uri,
+        destinationFile: File,
+        maxBytes: Long = MAX_ARCHIVE_FILE_BYTES,
+        onProgress: ((Long) -> Unit)? = null
+    ): Pair<Long, String> {
+        destinationFile.parentFile?.mkdirs()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(STREAM_BUFFER_SIZE)
+        var totalWritten = 0L
+
+        val inputStream = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Unable to open selected document stream.")
+
+        inputStream.use { rawIn ->
+            BufferedInputStream(rawIn, STREAM_BUFFER_SIZE).use { input ->
+                FileOutputStream(destinationFile).use { out ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        totalWritten += read
+                        if (totalWritten > maxBytes) {
+                            destinationFile.delete()
+                            throw SecurityException("Archive exceeds safe inspection limit (${maxBytes / (1024 * 1024)} MB).")
+                        }
+                        out.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        if (totalWritten % (256L * 1024L) < read) {
+                            onProgress?.invoke(totalWritten)
+                        }
+                    }
+                }
+            }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it) }
+        return totalWritten to sha
+    }
+
+    /**
+     * Computes SHA-256 hash of a local file using bounded streaming reads.
+     */
+    fun hashFileStreaming(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(STREAM_BUFFER_SIZE)
+        file.inputStream().buffered(STREAM_BUFFER_SIZE).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Streams central directory entries from a ZIP/APK/AAB without decompressing payloads.
+     */
+    fun listEntriesLazily(
+        archiveFile: File,
+        maxEntries: Int = MAX_ARCHIVE_ENTRIES
+    ): List<ArchiveEntryMeta> {
+        val result = ArrayList<ArchiveEntryMeta>(256)
+        ZipFile(archiveFile).use { zip ->
+            val entries = zip.entries()
+            var count = 0
+            while (entries.hasMoreElements() && count < maxEntries) {
+                val entry = entries.nextElement()
+                val safePath = sanitizeZipPath(entry.name) ?: continue
+                result.add(
+                    ArchiveEntryMeta(
+                        path = safePath,
+                        compressedSize = entry.compressedSize.coerceAtLeast(-1L),
+                        uncompressedSize = entry.size.coerceAtLeast(-1L),
+                        crc32 = entry.crc,
+                        method = entry.method,
+                        isDirectory = entry.isDirectory
+                    )
+                )
+                count++
+            }
+        }
+        return result
+    }
+
+    /**
+     * Reads at most [maxBytes] of a single ZIP entry while enforcing decompression ratio checks.
+     */
+    fun readEntryBounded(
+        archiveFile: File,
+        entryPath: String,
+        maxBytes: Int = MAX_TEXT_PREVIEW_BYTES
+    ): ReadResult {
+        ZipFile(archiveFile).use { zip ->
+            val entry = zip.getEntry(entryPath)
+                ?: return ReadResult(ByteArray(0), isTruncated = false, actualBytesRead = 0L)
+            zip.getInputStream(entry).use { input ->
+                return readStreamBounded(input, entry.compressedSize, maxBytes)
+            }
+        }
+    }
+
+    /**
+     * Streams a single ZIP entry directly to an output file (e.g., temporary DEX or SO slice).
+     * Never trusts declared entry sizes; enforces actual byte count and expansion ratio limits.
+     */
+    fun extractEntryToFileBounded(
+        archiveFile: File,
+        entryPath: String,
+        destinationFile: File,
+        maxBytes: Long = MAX_SINGLE_ENTRY_EXTRACT_BYTES
+    ): Long {
+        destinationFile.parentFile?.mkdirs()
+        ZipFile(archiveFile).use { zip ->
+            val entry: ZipEntry = zip.getEntry(entryPath)
+                ?: throw IllegalArgumentException("Entry not found: $entryPath")
+            val compressedRef = entry.compressedSize.coerceAtLeast(1L)
+            val buffer = ByteArray(STREAM_BUFFER_SIZE)
+            var total = 0L
+
+            zip.getInputStream(entry).use { input ->
+                FileOutputStream(destinationFile).use { out ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxBytes) {
+                            destinationFile.delete()
+                            throw SecurityException("Entry $entryPath exceeds bounded extract limit.")
+                        }
+                        if (total > 1024L * 1024L && entry.compressedSize > 0 &&
+                            total / compressedRef > MAX_EXPANSION_RATIO
+                        ) {
+                            destinationFile.delete()
+                            throw SecurityException("Potential ZIP bomb detected in $entryPath.")
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                }
+            }
+            return total
+        }
+    }
+
+    /**
+     * Copies an entry stream into any OutputStream with bounded buffer and byte validation.
+     */
+    fun copyEntryToStreamBounded(
+        archiveFile: File,
+        entryPath: String,
+        out: OutputStream,
+        maxBytes: Long = MAX_SINGLE_ENTRY_EXTRACT_BYTES
+    ): Long {
+        ZipFile(archiveFile).use { zip ->
+            val entry = zip.getEntry(entryPath) ?: return 0L
+            zip.getInputStream(entry).use { input ->
+                val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw SecurityException("Streaming limit exceeded on $entryPath")
+                    }
+                    out.write(buffer, 0, read)
+                }
+                return total
+            }
+        }
+    }
+
+    /**
+     * Quick check whether a file has ZIP/APK magic bytes (`PK\x03\x04`).
+     */
+    fun isZipArchive(file: File): Boolean {
+        if (!file.exists() || file.length() < 4) return false
+        return runCatching {
+            val magic = ByteArray(4)
+            file.inputStream().use { it.read(magic) }
+            magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte() &&
+                (magic[2] == 0x03.toByte() || magic[2] == 0x05.toByte()) &&
+                (magic[3] == 0x04.toByte() || magic[3] == 0x06.toByte())
+        }.getOrDefault(false)
+    }
+
+    private fun readStreamBounded(
+        input: InputStream,
+        compressedSize: Long,
+        maxBytes: Int
+    ): ReadResult {
+        val out = ByteArrayOutputStream(minOf(maxBytes, 16 * 1024))
+        val buffer = ByteArray(STREAM_BUFFER_SIZE)
+        var total = 0L
+        var truncated = false
+        val compressedRef = compressedSize.coerceAtLeast(1L)
+
+        while (true) {
+            val remaining = maxBytes - total.toInt()
+            if (remaining <= 0) {
+                if (input.read() != -1) truncated = true
+                break
+            }
+            val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+            if (read <= 0) break
+            total += read
+            if (total > 512L * 1024L && compressedSize > 0 && total / compressedRef > MAX_EXPANSION_RATIO) {
+                throw SecurityException("Potential ZIP bomb detected while reading entry.")
+            }
+            out.write(buffer, 0, read)
+        }
+        return ReadResult(out.toByteArray(), isTruncated = truncated, actualBytesRead = total)
+    }
+
+    /**
+     * Rejects absolute paths, null bytes, and parent-directory traversal (`..`).
+     */
+    fun sanitizeZipPath(raw: String): String? {
+        if (raw.contains('\u0000')) return null
+        val normalized = raw.replace('\\', '/').trimStart('/')
+        if (normalized.isEmpty()) return null
+        val segments = normalized.split('/')
+        if (segments.any { it == ".." }) return null
+        return normalized
+    }
+
+    data class ReadResult(
+        val bytes: ByteArray,
+        val isTruncated: Boolean,
+        val actualBytesRead: Long
+    )
+
+    companion object {
+        const val STREAM_BUFFER_SIZE = 8 * 1024
+        const val MAX_ARCHIVE_FILE_BYTES = 512L * 1024L * 1024L
+        const val MAX_SINGLE_ENTRY_EXTRACT_BYTES = 128L * 1024L * 1024L
+        const val MAX_TEXT_PREVIEW_BYTES = 512 * 1024
+        const val MAX_ARCHIVE_ENTRIES = 20_000
+        const val MAX_EXPANSION_RATIO = 200L
+    }
+}
