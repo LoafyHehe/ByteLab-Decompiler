@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import com.example.core.diagnostics.CrashReporter
 import com.example.core.engine.CacheManager
 import com.example.core.engine.ReferenceCorpusManager
 import com.example.core.engine.ResourceManager
@@ -35,6 +36,7 @@ class ByteLabApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.install(this)
         cacheManager = CacheManager(spillDir = WorkspacePaths.spillCacheDir(cacheDir))
         resourceManager = ResourceManager(context = this, cacheManager = cacheManager)
         corpusManager = ReferenceCorpusManager(context = this)

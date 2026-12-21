@@ -183,7 +183,7 @@ fun MemoryGaugeStrip(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "PSS: ${"%.1f".format(snapshot.totalPssMb)} MB (nat ${"%.1f".format(snapshot.nativePssMb)} / dal ${"%.1f".format(snapshot.dalvikPssMb)})",
+                    text = "PSS: ${snapshot.totalPssMb} MB (nat ${snapshot.nativePssMb} / dal ${snapshot.dalvikPssMb})",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
