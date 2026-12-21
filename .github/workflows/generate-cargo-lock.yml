@@ -4,65 +4,163 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: "Branch to commit native-rust/Cargo.lock to (defaults to current ref)"
+        description: "Target branch to commit native-rust/Cargo.lock to (defaults to current branch)"
         required: false
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: generate-cargo-lock-${{ inputs.branch || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   generate-lockfile:
     name: Generate, verify, and commit native-rust/Cargo.lock
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      - name: Validate target branch name
+        id: target
+        env:
+          RAW_BRANCH: ${{ inputs.branch || github.ref_name }}
+        run: |
+          if [ -z "${RAW_BRANCH}" ]; then
+            echo "::error::Target branch name is empty."
+            exit 1
+          fi
+          case "${RAW_BRANCH}" in
+            -*|/*|*/|*.lock|*.|*..*|*//*|*"@{"*|*"\\"*|*" "*)
+              echo "::error::Refusing unsafe or invalid branch name: ${RAW_BRANCH}"
+              exit 1
+              ;;
+          esac
+          if ! printf '%s' "${RAW_BRANCH}" | grep -Eq '^[A-Za-z0-9._/-]+$'; then
+            echo "::error::Target branch name contains disallowed characters: ${RAW_BRANCH}"
+            exit 1
+          fi
+          echo "branch=${RAW_BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "Validated target branch: ${RAW_BRANCH}"
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.branch || github.ref_name }}
+          ref: ${{ steps.target.outputs.branch }}
+          token: ${{ github.token }}
+          persist-credentials: true
           fetch-depth: 1
 
-      - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Confirm target ref is a branch on origin
+        env:
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          if ! git ls-remote --exit-code --heads origin "refs/heads/${TARGET_BRANCH}" > /dev/null; then
+            echo "::error::Target ref 'refs/heads/${TARGET_BRANCH}' does not exist as a branch on origin."
+            exit 1
+          fi
+          echo "Confirmed remote branch refs/heads/${TARGET_BRANCH} exists."
 
-      - name: Verify native-rust/Cargo.toml exists
+      - name: Verify native-rust/Cargo.toml exists and Cargo.lock is not gitignored
         run: |
           if [ ! -f "native-rust/Cargo.toml" ]; then
             echo "::error::native-rust/Cargo.toml not found."
             exit 1
           fi
+          if git check-ignore -q native-rust/Cargo.lock; then
+            echo "::error::native-rust/Cargo.lock is ignored by .gitignore; remove that ignore rule first."
+            exit 1
+          fi
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Generate real Cargo.lock from crates.io
         working-directory: native-rust
-        run: cargo generate-lockfile
+        run: |
+          rustc --version
+          cargo --version
+          cargo generate-lockfile
+          if [ ! -s "Cargo.lock" ]; then
+            echo "::error::cargo generate-lockfile did not produce a non-empty native-rust/Cargo.lock."
+            exit 1
+          fi
 
-      - name: Verify Cargo.lock matches Cargo.toml and contains resolved packages
+      - name: Verify Cargo.lock with strict cargo metadata --locked
         working-directory: native-rust
         run: |
-          cargo metadata --locked --format-version 1 > /dev/null
-          python3 - <<'PY'
-          import pathlib, sys
-          lock = pathlib.Path("Cargo.lock").read_text(encoding="utf-8")
+          META_FILE="$(mktemp)"
+          cargo metadata --locked --format-version 1 > "${META_FILE}"
+          python3 - "${META_FILE}" <<'PY'
+          import json, pathlib, sys
+
+          meta = json.load(open(sys.argv[1], encoding="utf-8"))
+          lock_text = pathlib.Path("Cargo.lock").read_text(encoding="utf-8")
           required = ["bytelab_core", "jni", "zip", "sha2", "serde", "serde_json"]
-          missing = [pkg for pkg in required if f'name = "{pkg}"' not in lock]
-          if missing:
-              print(f"ERROR: Cargo.lock missing resolved packages: {missing}", file=sys.stderr)
+
+          meta_pkgs = {p["name"] for p in meta.get("packages", [])}
+          missing_meta = [pkg for pkg in required if pkg not in meta_pkgs]
+          missing_lock = [pkg for pkg in required if f'name = "{pkg}"' not in lock_text]
+
+          if missing_meta:
+              print(f"ERROR: cargo metadata missing packages: {missing_meta}", file=sys.stderr)
               sys.exit(1)
-          print("Verified Cargo.lock contains resolved entries for:", ", ".join(required))
+          if missing_lock:
+              print(f"ERROR: Cargo.lock missing resolved entries: {missing_lock}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Verified cargo metadata --locked ({len(meta_pkgs)} total packages) and Cargo.lock entries for: {', '.join(required)}")
           PY
+          rm -f "${META_FILE}"
 
       - name: Run Rust core unit tests with strict --locked
         working-directory: native-rust
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
 
-      - name: Commit and push native-rust/Cargo.lock if changed
+      - name: Upload generated Cargo.lock artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bytelab-cargo-lock
+          path: native-rust/Cargo.lock
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Commit and push native-rust/Cargo.lock to target branch
+        env:
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add native-rust/Cargo.lock
+          git add -- native-rust/Cargo.lock
+
           if git diff --cached --quiet; then
-            echo "native-rust/Cargo.lock is already up to date; nothing to commit."
+            echo "native-rust/Cargo.lock is already up to date on ${TARGET_BRANCH}; nothing to commit."
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              {
+                echo "### Cargo.lock Generation Report"
+                echo "- Branch: \`${TARGET_BRANCH}\`"
+                echo "- Status: **Already up to date** (no commit needed)"
+              } >> "${GITHUB_STEP_SUMMARY}"
+            fi
             exit 0
           fi
+
           git commit -m "chore(rust): generate and commit native-rust/Cargo.lock"
-          git push origin "HEAD:${{ inputs.branch || github.ref_name }}"
+          COMMIT_SHA="$(git rev-parse HEAD)"
+
+          if ! git push origin "HEAD:refs/heads/${TARGET_BRANCH}"; then
+            echo "::error::Failed to push native-rust/Cargo.lock to refs/heads/${TARGET_BRANCH}. Verify Actions workflow permissions are set to Read and write and branch protection allows bot pushes (or download the 'bytelab-cargo-lock' artifact and open a PR)."
+            exit 1
+          fi
+
+          echo "Committed and pushed native-rust/Cargo.lock (${COMMIT_SHA}) to refs/heads/${TARGET_BRANCH}."
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Cargo.lock Generation Report"
+              echo "- Branch: \`${TARGET_BRANCH}\`"
+              echo "- Commit: \`${COMMIT_SHA}\`"
+              echo "- Status: **Generated, verified, committed, and pushed**"
+              echo "- Next step: Manually trigger **Build ByteLab APK & Reference Corpus** (pushes made by \`GITHUB_TOKEN\` do not auto-trigger downstream \`on: push\` workflows)."
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
