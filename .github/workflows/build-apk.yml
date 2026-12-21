@@ -298,11 +298,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21 (required for Robolectric sdk=36 and AGP 9)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Download required Android Rust native libraries (fails if missing)
         uses: actions/download-artifact@v4
@@ -344,6 +344,20 @@ jobs:
             -Pbytelab.nativeLibDir="${PWD}/build-artifacts/host-jni" \
             -Pbytelab.requireNativeJni=true \
             --stacktrace
+
+      - name: Ensure ephemeral CI debug.keystore exists for debugConfig signing
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: 9b. Compile ByteLab Debug APK (native-enabled, independent of Unity)
         env:
