@@ -125,6 +125,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up JDK 17 (for host JNI build header compatibility)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Setup Android SDK & NDK
         uses: android-actions/setup-android@v3
 
@@ -157,53 +163,89 @@ jobs:
         working-directory: native-rust
         run: |
           if [ ! -f "Cargo.lock" ]; then
-            echo "::error::native-rust/Cargo.lock is required for reproducible locked builds. Generate and commit it with 'cargo generate-lockfile' before running CI."
+            echo "::error::native-rust/Cargo.lock is missing. Run the 'Generate & Commit Rust Cargo.lock' workflow first, or run 'cargo generate-lockfile' locally and commit it."
             exit 1
           fi
+          cargo metadata --locked --format-version 1 > /dev/null
 
       - name: Run Rust core unit tests (strictly locked)
         working-directory: native-rust
         run: cargo test --locked
+
+      - name: Build host libbytelab_core.so for real JVM JNI tests (strictly locked)
+        working-directory: native-rust
+        run: |
+          cargo build --release --locked
+          if [ ! -s "target/release/libbytelab_core.so" ]; then
+            echo "::error::Host libbytelab_core.so was not produced."
+            exit 1
+          fi
+          mkdir -p ../build-artifacts/host-jni
+          cp target/release/libbytelab_core.so ../build-artifacts/host-jni/libbytelab_core.so
 
       - name: Build libbytelab_core.so for all required ABIs via cargo-ndk (strictly locked, minSdk 24)
         working-directory: native-rust
         run: |
           cargo ndk -p 24 -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release --locked
 
-      - name: Verify all required ABI .so libraries, ELF headers, and exported JNI symbols
+      - name: Verify all required ABI .so libraries, ELF headers, exported JNI symbols, and checksums
         run: |
           LLVM_NM=$(find "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt" -name llvm-nm -type f | head -n 1)
           if [ -z "${LLVM_NM}" ]; then
             echo "::error::Could not locate llvm-nm under ${ANDROID_NDK_HOME}"
             exit 1
           fi
-          REQUIRED_SYMS=(
-            "Java_com_example_core_nativecore_NativeBridge_nativeDiagnosticsJson"
-            "Java_com_example_core_nativecore_NativeBridge_nativeScanFileForSentinel"
-            "Java_com_example_core_nativecore_NativeBridge_nativeSha256File"
-            "Java_com_example_core_nativecore_NativeBridge_nativeInspectArchiveEntries"
-            "Java_com_example_core_nativecore_NativeBridge_nativeInspectDexHeader"
-            "Java_com_example_core_nativecore_NativeBridge_nativeInspectAxmlHeader"
-            "Java_com_example_core_nativecore_NativeBridge_nativeInspectArscHeader"
-          )
-          for ABI in arm64-v8a armeabi-v7a x86_64; do
-            LIB="app/src/main/jniLibs/${ABI}/libbytelab_core.so"
-            if [ ! -s "${LIB}" ]; then
-              echo "::error::Missing or empty required native library: ${LIB}"
-              exit 1
-            fi
-            ls -lh "${LIB}"
-            DYNSYMS=$("${LLVM_NM}" -D --defined-only "${LIB}")
-            for SYM in "${REQUIRED_SYMS[@]}"; do
-              if ! echo "${DYNSYMS}" | grep -q " ${SYM}$"; then
-                echo "::error::Missing exported JNI symbol '${SYM}' in ${LIB}"
-                exit 1
-              fi
-            done
-            echo "Verified all ${#REQUIRED_SYMS[@]} JNI exports in ${LIB}"
-          done
+          python3 - <<'PY'
+          import hashlib, json, os, struct, subprocess, sys
 
-      - name: Upload compiled native libraries
+          llvm_nm = subprocess.check_output(
+              ["bash", "-lc", f'find "{os.environ["ANDROID_NDK_HOME"]}/toolchains/llvm/prebuilt" -name llvm-nm -type f | head -n 1'],
+              text=True,
+          ).strip()
+
+          required_syms = [
+              "Java_com_example_core_nativecore_NativeBridge_nativeDiagnosticsJson",
+              "Java_com_example_core_nativecore_NativeBridge_nativeScanFileForSentinel",
+              "Java_com_example_core_nativecore_NativeBridge_nativeSha256File",
+              "Java_com_example_core_nativecore_NativeBridge_nativeInspectArchiveEntries",
+              "Java_com_example_core_nativecore_NativeBridge_nativeInspectDexHeader",
+              "Java_com_example_core_nativecore_NativeBridge_nativeInspectAxmlHeader",
+              "Java_com_example_core_nativecore_NativeBridge_nativeInspectArscHeader",
+          ]
+          expected_abis = {
+              "arm64-v8a": 183,   # EM_AARCH64
+              "armeabi-v7a": 40,  # EM_ARM
+              "x86_64": 62,       # EM_X86_64
+          }
+          checksums = {}
+          for abi, exp_machine in expected_abis.items():
+              so_path = f"app/src/main/jniLibs/{abi}/libbytelab_core.so"
+              if not os.path.isfile(so_path) or os.path.getsize(so_path) == 0:
+                  print(f"ERROR: Missing or empty native library: {so_path}", file=sys.stderr)
+                  sys.exit(1)
+              data = open(so_path, "rb").read()
+              if len(data) < 20 or data[:4] != b"\x7fELF":
+                  print(f"ERROR: Invalid ELF header in {so_path}", file=sys.stderr)
+                  sys.exit(1)
+              e_machine = struct.unpack_from("<H", data, 18)[0]
+              if e_machine != exp_machine:
+                  print(f"ERROR: {so_path} e_machine={e_machine}, expected {exp_machine}", file=sys.stderr)
+                  sys.exit(1)
+              dynsyms = subprocess.check_output([llvm_nm, "-D", "--defined-only", so_path], text=True)
+              defined = {line.strip().split()[-1] for line in dynsyms.splitlines() if line.strip()}
+              missing_syms = [s for s in required_syms if s not in defined]
+              if missing_syms:
+                  print(f"ERROR: {so_path} missing JNI exports: {missing_syms}", file=sys.stderr)
+                  sys.exit(1)
+              sha = hashlib.sha256(data).hexdigest()
+              checksums[abi] = {"bytes": len(data), "e_machine": e_machine, "sha256": sha}
+              print(f"Verified {so_path}: {len(data)} bytes, e_machine={e_machine}, sha256={sha[:16]}..., 7/7 JNI exports OK")
+
+          with open("app/src/main/jniLibs/checksums.json", "w", encoding="utf-8") as f:
+              json.dump(checksums, f, indent=2)
+          PY
+
+      - name: Upload compiled Android native libraries and checksums
         uses: actions/upload-artifact@v4
         with:
           name: bytelab-rust-jnilibs
@@ -211,8 +253,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload host native library for JVM JNI tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: bytelab-rust-host-jni
+          path: build-artifacts/host-jni/
+          if-no-files-found: error
+          retention-days: 14
+
   build-bytelab:
-    name: 9-10. Build ByteLab APK & Run Tests
+    name: 9-10. Build ByteLab APK, Test Real JNI, & Verify Reports
     needs: [ reference-corpus, build-rust-core ]
     runs-on: ubuntu-latest
     steps:
@@ -225,11 +275,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Download required Rust native libraries (fails if missing)
+      - name: Download required Android Rust native libraries (fails if missing)
         uses: actions/download-artifact@v4
         with:
           name: bytelab-rust-jnilibs
           path: app/src/main/jniLibs
+
+      - name: Download host Rust native library for real JNI unit tests
+        uses: actions/download-artifact@v4
+        with:
+          name: bytelab-rust-host-jni
+          path: build-artifacts/host-jni
 
       - name: Verify required native libraries before Gradle build
         run: |
@@ -240,29 +296,41 @@ jobs:
               echo "::error::Required native library missing before Gradle build: ${LIB}"
               exit 1
             fi
-            echo "Verified pre-build native lib: ${LIB}"
           done
+          if [ ! -s "build-artifacts/host-jni/libbytelab_core.so" ]; then
+            echo "::error::Host libbytelab_core.so missing before JNI unit tests."
+            exit 1
+          fi
+          if [ ! -s "app/src/main/jniLibs/checksums.json" ]; then
+            echo "::error::checksums.json missing from bytelab-rust-jnilibs artifact."
+            exit 1
+          fi
 
       - name: Ensure gradlew is executable
         run: chmod +x ./gradlew || true
 
-      - name: 9a. Run unit & Robolectric verification tests
-        run: bash ./gradlew :app:testDebugUnitTest --stacktrace
+      - name: 9a. Run Android unit, Robolectric, and REAL native JNI tests
+        run: |
+          bash ./gradlew :app:testDebugUnitTest \
+            -Pbytelab.nativeLibDir="${PWD}/build-artifacts/host-jni" \
+            -Pbytelab.requireNativeJni=true \
+            --stacktrace
 
       - name: 9b. Compile ByteLab Debug APK (native-enabled, independent of Unity)
         env:
           BYTELAB_RELEASE_CERT_SHA256: ${{ vars.BYTELAB_RELEASE_CERT_SHA256 }}
         run: bash ./gradlew :app:assembleDebug --stacktrace
 
-      - name: 9c. Verify APK contents, integrity manifest hashes, and required Rust ELF ABIs
+      - name: 9c. Verify APK contents, manifest hashes, ELF ABIs, and artifact SHA-256 parity
         run: |
           python3 - <<'PY'
-          import glob, hashlib, json, struct, sys, zipfile
+          import glob, hashlib, json, os, struct, sys, zipfile
           apks = glob.glob("app/build/outputs/apk/debug/*.apk")
           if not apks:
               print("ERROR: No debug APK produced", file=sys.stderr)
               sys.exit(1)
           apk = apks[0]
+          checksums = json.load(open("app/src/main/jniLibs/checksums.json", encoding="utf-8"))
           required_entries = [
               "classes.dex",
               "AndroidManifest.xml",
@@ -270,20 +338,27 @@ jobs:
               "assets/reference-corpus/corpus-index.json",
               "assets/integrity-manifest.json",
           ]
-          # Expected ELF e_machine values per ABI
           expected_abis = {
               "arm64-v8a": 183,    # EM_AARCH64
               "armeabi-v7a": 40,   # EM_ARM
               "x86_64": 62,        # EM_X86_64
           }
           missing = []
+          report = {
+              "apkPath": apk,
+              "apkSizeBytes": os.path.getsize(apk),
+              "entriesCount": 0,
+              "dexCount": 0,
+              "nativeLibs": {},
+              "manifestAssets": {},
+              "releasePinConfigured": bool(os.environ.get("BYTELAB_RELEASE_CERT_SHA256", "").strip()),
+          }
           with zipfile.ZipFile(apk) as z:
               names = set(z.namelist())
-              print(f"APK: {apk} entries: {len(names)}")
+              report["entriesCount"] = len(names)
+              report["dexCount"] = sum(1 for n in names if n.startswith("classes") and n.endswith(".dex"))
               for key in required_entries:
-                  ok = key in names
-                  print(f"  {key}: {'OK' if ok else 'MISSING'}")
-                  if not ok:
+                  if key not in names:
                       missing.append(key)
               if "assets/integrity-manifest.json" in names:
                   manifest = json.loads(z.read("assets/integrity-manifest.json").decode("utf-8"))
@@ -291,29 +366,52 @@ jobs:
                       full_path = f"assets/{rel_path}"
                       if full_path not in names:
                           missing.append(f"manifest-missing:{full_path}")
+                          report["manifestAssets"][full_path] = "MISSING"
                       else:
                           actual_sha = hashlib.sha256(z.read(full_path)).hexdigest()
                           ok = actual_sha.lower() == expected_sha.lower()
-                          print(f"  manifest {full_path}: {'SHA256 OK' if ok else 'HASH MISMATCH'}")
+                          report["manifestAssets"][full_path] = "MATCH" if ok else "MISMATCH"
                           if not ok:
                               missing.append(f"manifest-mismatch:{full_path}")
               for abi, exp_machine in expected_abis.items():
                   so_path = f"lib/{abi}/libbytelab_core.so"
                   if so_path not in names or z.getinfo(so_path).file_size == 0:
-                      print(f"  {so_path}: MISSING")
                       missing.append(so_path)
+                      report["nativeLibs"][abi] = {"status": "MISSING"}
                       continue
                   data = z.read(so_path)
                   if len(data) < 20 or data[:4] != b"\x7fELF":
-                      print(f"  {so_path}: INVALID ELF MAGIC")
                       missing.append(f"invalid-elf:{so_path}")
+                      report["nativeLibs"][abi] = {"status": "INVALID_ELF"}
                       continue
                   e_machine = struct.unpack_from("<H", data, 18)[0]
+                  actual_sha = hashlib.sha256(data).hexdigest()
+                  expected_sha = checksums[abi]["sha256"]
+                  sha_match = actual_sha == expected_sha
+                  report["nativeLibs"][abi] = {
+                      "status": "OK" if (e_machine == exp_machine and sha_match) else "MISMATCH",
+                      "bytes": len(data),
+                      "e_machine": e_machine,
+                      "sha256": actual_sha,
+                      "matchesArtifact": sha_match,
+                  }
                   if e_machine != exp_machine:
-                      print(f"  {so_path}: WRONG e_machine={e_machine} (expected {exp_machine})")
                       missing.append(f"wrong-arch:{so_path}")
-                      continue
-                  print(f"  {so_path}: OK ({len(data)} bytes, e_machine={e_machine})")
+                  if not sha_match:
+                      missing.append(f"sha-mismatch:{so_path}")
+          os.makedirs("build-artifacts/reports", exist_ok=True)
+          with open("build-artifacts/reports/final-build-report.json", "w", encoding="utf-8") as f:
+              json.dump(report, f, indent=2)
+          print(json.dumps(report, indent=2))
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as s:
+                  s.write("### ByteLab CI Build & Integrity Report\n")
+                  s.write(f"- APK: `{apk}` ({report['apkSizeBytes']} bytes, {report['dexCount']} DEX)\n")
+                  for abi, info in report["nativeLibs"].items():
+                      s.write(f"- `lib/{abi}/libbytelab_core.so`: **{info['status']}** (matches artifact: {info.get('matchesArtifact')})\n")
+                  for asset, st in report["manifestAssets"].items():
+                      s.write(f"- Manifest `{asset}`: **{st}** (same-APK accidental-edit check)\n")
           if missing:
               print(f"ERROR: APK verification failed: {missing}", file=sys.stderr)
               sys.exit(1)
@@ -324,5 +422,13 @@ jobs:
         with:
           name: bytelab-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 10b. Upload final build and integrity report
+        uses: actions/upload-artifact@v4
+        with:
+          name: bytelab-build-report
+          path: build-artifacts/reports/final-build-report.json
           if-no-files-found: error
           retention-days: 30

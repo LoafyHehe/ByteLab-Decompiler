@@ -1,0 +1,68 @@
+name: Generate & Commit Rust Cargo.lock
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to commit native-rust/Cargo.lock to (defaults to current ref)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  generate-lockfile:
+    name: Generate, verify, and commit native-rust/Cargo.lock
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch || github.ref_name }}
+          fetch-depth: 1
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify native-rust/Cargo.toml exists
+        run: |
+          if [ ! -f "native-rust/Cargo.toml" ]; then
+            echo "::error::native-rust/Cargo.toml not found."
+            exit 1
+          fi
+
+      - name: Generate real Cargo.lock from crates.io
+        working-directory: native-rust
+        run: cargo generate-lockfile
+
+      - name: Verify Cargo.lock matches Cargo.toml and contains resolved packages
+        working-directory: native-rust
+        run: |
+          cargo metadata --locked --format-version 1 > /dev/null
+          python3 - <<'PY'
+          import pathlib, sys
+          lock = pathlib.Path("Cargo.lock").read_text(encoding="utf-8")
+          required = ["bytelab_core", "jni", "zip", "sha2", "serde", "serde_json"]
+          missing = [pkg for pkg in required if f'name = "{pkg}"' not in lock]
+          if missing:
+              print(f"ERROR: Cargo.lock missing resolved packages: {missing}", file=sys.stderr)
+              sys.exit(1)
+          print("Verified Cargo.lock contains resolved entries for:", ", ".join(required))
+          PY
+
+      - name: Run Rust core unit tests with strict --locked
+        working-directory: native-rust
+        run: cargo test --locked
+
+      - name: Commit and push native-rust/Cargo.lock if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add native-rust/Cargo.lock
+          if git diff --cached --quiet; then
+            echo "native-rust/Cargo.lock is already up to date; nothing to commit."
+            exit 0
+          fi
+          git commit -m "chore(rust): generate and commit native-rust/Cargo.lock"
+          git push origin "HEAD:${{ inputs.branch || github.ref_name }}"

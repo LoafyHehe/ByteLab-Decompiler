@@ -149,6 +149,9 @@ android {
     targetCompatibility = JavaVersion.VERSION_11
   }
   packaging {
+    jniLibs {
+      keepDebugSymbols += setOf("**/libbytelab_core.so")
+    }
     resources {
       excludes += setOf(
         "META-INF/DEPENDENCIES",
@@ -169,7 +172,21 @@ android {
     buildConfig = true
     aidl = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        val nativeLibDir = project.findProperty("bytelab.nativeLibDir")?.toString()
+        if (!nativeLibDir.isNullOrBlank()) {
+          it.systemProperty("java.library.path", nativeLibDir)
+        }
+        val reqNative = project.findProperty("bytelab.requireNativeJni")?.toString()
+        if (!reqNative.isNullOrBlank()) {
+          it.systemProperty("bytelab.requireNativeJni", reqNative)
+        }
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

@@ -20,54 +20,54 @@ object NativeBridge {
         private set
 
     @JvmStatic
-    external fun nativeDiagnosticsJson(): String
+    external fun nativeDiagnosticsJson(): String?
 
     @JvmStatic
     external fun nativeScanFileForSentinel(path: String, marker: String): Boolean
 
     @JvmStatic
-    external fun nativeSha256File(path: String): String
+    external fun nativeSha256File(path: String): String?
 
     @JvmStatic
-    external fun nativeInspectArchiveEntries(path: String): String
+    external fun nativeInspectArchiveEntries(path: String): String?
 
     @JvmStatic
-    external fun nativeInspectDexHeader(path: String): String
+    external fun nativeInspectDexHeader(path: String): String?
 
     @JvmStatic
-    external fun nativeInspectAxmlHeader(bytes: ByteArray): String
+    external fun nativeInspectAxmlHeader(bytes: ByteArray): String?
 
     @JvmStatic
-    external fun nativeInspectArscHeader(bytes: ByteArray): String
+    external fun nativeInspectArscHeader(bytes: ByteArray): String?
 
     fun scanFileForSentinel(path: String, marker: String): Boolean? = invokeNative("sentinel") {
         nativeScanFileForSentinel(path, marker)
     }
 
     fun diagnosticsJson(): String? = invokeNative("diagnostics") {
-        nativeDiagnosticsJson()
+        nativeDiagnosticsJson()?.takeIf { it.isNotBlank() }
     }
 
     fun sha256File(path: String): String? = invokeNative("sha256") {
-        nativeSha256File(path).takeIf { it.length == 64 && !it.startsWith("error") }
+        nativeSha256File(path)?.takeIf { it.length == 64 && !it.startsWith("error") }
     }
 
     fun inspectArchiveEntriesJson(path: String): String? = invokeNative("archive") {
-        nativeInspectArchiveEntries(path)
+        nativeInspectArchiveEntries(path)?.takeIf { it.isNotBlank() }
     }
 
     fun inspectDexHeaderJson(path: String): String? = invokeNative("dex_header") {
-        nativeInspectDexHeader(path)
+        nativeInspectDexHeader(path)?.takeIf { it.isNotBlank() }
     }
 
     fun inspectAxmlHeaderJson(bytes: ByteArray): String? = invokeNative("axml_header") {
         val slice = if (bytes.size > 4096) bytes.copyOf(4096) else bytes
-        nativeInspectAxmlHeader(slice)
+        nativeInspectAxmlHeader(slice)?.takeIf { it.isNotBlank() }
     }
 
     fun inspectArscHeaderJson(bytes: ByteArray): String? = invokeNative("arsc_header") {
         val slice = if (bytes.size > 1024) bytes.copyOf(1024) else bytes
-        nativeInspectArscHeader(slice)
+        nativeInspectArscHeader(slice)?.takeIf { it.isNotBlank() }
     }
 
     /**

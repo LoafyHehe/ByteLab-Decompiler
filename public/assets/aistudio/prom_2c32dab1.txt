@@ -1,0 +1,213 @@
+# ByteLab — Final Native Build, Cargo.lock, and CI Completion
+
+Continue working directly in the existing ByteLab repository. Do not recreate the project, replace existing implementations, change ByteLab's identity, redesign the UI, or remove existing functionality.
+
+Repository: https://github.com/LoafyHehe/ByteLab-Decompiler
+
+## Current situation
+
+The latest pass improved CI, integrity reporting, and Shizuku security boundaries. Android tests currently pass:
+
+- 26 tests passed.
+- 0 failed.
+- 0 skipped.
+
+However, the native Rust integration is not finished.
+
+Current blockers:
+
+1. `native-rust/Cargo.lock` does not exist.
+2. Rust tests using `--locked` have not been executed.
+3. The three Android native libraries have not been compiled:
+   - `arm64-v8a`
+   - `armeabi-v7a`
+   - `x86_64`
+4. `libbytelab_core.so` is not packaged in the current APK.
+5. JNI operations have not been verified against actual compiled native binaries.
+6. The Shizuku implementation has not been tested on a real Android device.
+7. Release signing has not been verified because the required keystore and certificate pin are not configured.
+
+Do not report any of these items as completed unless you actually verify them.
+
+## 1. Generate and commit a real Cargo.lock
+
+The current environment does not have Rust, Cargo, cargo-ndk, or the Android NDK installed.
+
+Do not fabricate a Cargo.lock file or manually write dependency versions into one.
+
+Instead, solve this using a real Rust-enabled environment.
+
+Preferred approach:
+
+- Add a reliable GitHub Actions workflow or job that installs the required Rust toolchain.
+- Run `cargo generate-lockfile` from `native-rust/`.
+- Run `cargo test --locked`.
+- Verify that the generated lockfile matches the actual Cargo.toml dependencies.
+- Make sure the actual generated `native-rust/Cargo.lock` is committed to the repository.
+
+If the current coding environment cannot generate it, implement a safe, clearly documented GitHub Actions workflow that generates the lockfile and commits it using the repository's GitHub Actions permissions. Do not silently skip this requirement.
+
+After the lockfile exists, all normal Rust builds and tests must use `--locked`. Do not weaken or remove locked dependency checks.
+
+## 2. Compile all three Android native libraries
+
+Use GitHub Actions or another real Rust + Android NDK environment.
+
+Compile the existing Rust crate for:
+
+- `aarch64-linux-android`
+- `armv7-linux-androideabi`
+- `x86_64-linux-android`
+
+Use the existing Android NDK configuration and API level 24 unless the project's actual compatibility requirements require otherwise.
+
+Expected output for every ABI:
+
+`libbytelab_core.so`
+
+Requirements:
+
+- Build from the actual Rust source.
+- Use the committed Cargo.lock.
+- Use `cargo ndk` with locked dependencies.
+- Do not substitute placeholder `.so` files.
+- Do not copy unrelated native libraries and rename them.
+- Verify each output is a valid ELF shared library for its intended architecture.
+- Verify all seven expected JNI exports using `llvm-nm`.
+- Fail the workflow if a library is missing, invalid, or has incorrect JNI exports.
+
+## 3. Connect the compiled libraries to the APK
+
+Make sure the Rust build artifacts are actually passed into the Android build job.
+
+Verify that:
+
+- The correct `.so` files are placed in the Android project's expected `jniLibs` directories.
+- Gradle packages them into the APK.
+- The APK contains `libbytelab_core.so` under all three expected ABI directories.
+- The packaged files match the compiled build artifacts.
+- The existing Kotlin fallback behavior remains available when native loading fails.
+
+Do not mark native integration complete just because Gradle builds successfully. The native libraries must actually be present in the APK.
+
+## 4. Verify the JNI integration
+
+Inspect `NativeBridge.kt` and `jni_bridge.rs`.
+
+Verify that the exported JNI names match the Kotlin declarations exactly.
+
+Test the real native library rather than relying exclusively on Kotlin fallback tests.
+
+Verify the available native operations, including:
+
+- Native diagnostics.
+- Sentinel scanning.
+- SHA-256 file hashing.
+- Archive entry inspection.
+- DEX header inspection.
+- AXML header inspection.
+- ARSC header inspection.
+
+Use safe test fixtures and malformed-input tests. Make sure native errors are handled without crashing the application.
+
+If a real-device or emulator test is required and unavailable, clearly report that limitation instead of claiming it passed.
+
+## 5. Preserve the existing security and integrity work
+
+Do not undo the latest security changes.
+
+Keep:
+
+- The ByteLab self-decompilation sentinel.
+- The exact warning: `Sorry, ByteLab cannot decompile itself.`
+- Release certificate pin verification.
+- Integrity manifest generation and checking.
+- Native library presence reporting.
+- Runtime security indicators.
+- Shizuku permission and lifecycle handling.
+- Read-only Shizuku operations.
+- Sensitive-path restrictions.
+- SAF as the default file access fallback.
+
+Keep the integrity report honest about the fact that `assets/integrity-manifest.json` is packaged inside the same APK. It can detect accidental changes but is not independent proof against someone repackaging the APK and modifying both the manifest and assets.
+
+Do not describe client-side checks as impossible to bypass.
+
+## 6. Shizuku boundary verification
+
+Review the existing Shizuku implementation without changing its intended read-only functionality.
+
+Verify that:
+
+- Shizuku is optional.
+- SAF remains the default fallback.
+- Access requires the appropriate permission.
+- File operations remain read-only.
+- Path traversal and invalid paths are rejected.
+- Sensitive system and credential paths remain blocked.
+- Service binding and unbinding are handled correctly.
+- Failures do not crash the app.
+
+Do not claim real-device verification unless an actual device test was performed.
+
+## 7. Final CI workflow
+
+Make the GitHub Actions workflow perform the complete build in the correct dependency order:
+
+1. Generate or verify the real Cargo.lock.
+2. Run locked Rust tests.
+3. Build all three Android native libraries.
+4. Validate ELF architectures and JNI exports.
+5. Transfer the native libraries to the Android build job.
+6. Run the reference-corpus validation.
+7. Run Android tests.
+8. Build the debug APK.
+9. Verify all three native libraries are packaged.
+10. Generate the final build and integrity reports.
+
+A missing native library, missing lockfile, failed test, incorrect architecture, or missing JNI export must fail the relevant CI job.
+
+Do not use `continue-on-error` to hide failures in required build steps.
+
+Do not remove existing tests or reduce their coverage just to make CI pass.
+
+## 8. Final verification report
+
+After making the changes, inspect the actual repository and run every test that the available environment supports.
+
+Provide a concise report with these exact categories:
+
+- Cargo.lock generated and committed:
+- Locked Rust tests:
+- arm64-v8a native library:
+- armeabi-v7a native library:
+- x86_64 native library:
+- ELF architecture validation:
+- Seven JNI exports verified:
+- Native libraries packaged in APK:
+- Real native JNI operations tested:
+- Android tests:
+- Shizuku real-device testing:
+- Release signing:
+- Integrity reporting:
+- Final APK location:
+- GitHub Actions result:
+
+For every item, use one of these statuses: PASS, FAIL, NOT RUN, or BLOCKED.
+
+Include actual command results and file paths where possible.
+
+Do not invent successful results, claim tests were executed when they were not, or call the project release-ready while required native build steps remain incomplete.
+
+## Important constraints
+
+- Keep the existing ByteLab UI and identity unchanged.
+- Do not rewrite working modules unnecessarily.
+- Do not remove existing features.
+- Do not introduce fake implementations or placeholder native binaries.
+- Do not fabricate Cargo.lock.
+- Do not weaken `--locked` checks.
+- Do not hide CI failures.
+- Keep code changes focused on completing the existing implementation.
+
+**The main objective is to get a real, reproducible Rust build working in GitHub Actions, package all three native libraries into the APK, and prove that the existing JNI bridge can load and use them.**
