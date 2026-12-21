@@ -20,10 +20,12 @@ import com.example.core.engine.backends.GodotBackend
 import com.example.core.engine.backends.NativeCppBackend
 import com.example.core.engine.backends.ReactNativeBackend
 import com.example.core.engine.backends.UnityBackend
+import com.example.core.integration.ByteLabShizukuUserService
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.nativecore.NativeBridge
 import com.example.core.security.DebugDetector
 import com.example.core.security.IntegrityChecker
+import com.example.core.security.SecurityManager
 import com.example.core.security.SignatureVerifier
 import com.example.core.security.TamperDetector
 import kotlinx.coroutines.test.runTest
@@ -289,6 +291,37 @@ class ByteLabIntegrationTest {
         assertEquals(ShizukuAccessManager.Status.NOT_INSTALLED, status)
         assertTrue(mgr.snapshot.value.isSafFallbackActive)
         assertFalse(mgr.requestPermission())
+    }
+
+    @Test
+    fun `shizuku user service blocks sensitive roots and security report distinguishes four layers`() {
+        val blockedPaths = listOf(
+            "",
+            "relative/path.apk",
+            "/data/app/evil\u0000.apk",
+            "/proc/self/mem",
+            "/sys/kernel/debug",
+            "/dev/kmsg",
+            "/data/adb/magisk",
+            "/data/system/locksettings.db",
+            "/data/misc/wifi/WifiConfigStore.xml",
+            "/data/app/../system/packages.xml",
+            "/efs/imei",
+            "/data/user_de/0/com.android.systemui"
+        )
+        blockedPaths.forEach { bad ->
+            assertNull("Expected blocked path: $bad", ByteLabShizukuUserService.validatePath(bad))
+        }
+        assertNotNull(ByteLabShizukuUserService.validatePath("/data/app/com.demo.sample/base.apk"))
+        assertNotNull(ByteLabShizukuUserService.validatePath("/storage/emulated/0/Download/sample.apk"))
+
+        val secReport = SecurityManager(ctx).refresh(force = true)
+        assertTrue(secReport.assetHashSummary.isNotBlank())
+        assertTrue(secReport.releaseCertSummary.isNotBlank())
+        assertTrue(secReport.nativeLibSummary.isNotBlank())
+        assertTrue(secReport.runtimeIndicatorSummary.isNotBlank())
+        assertTrue(secReport.disclaimer.contains("same APK"))
+        assertTrue(secReport.disclaimer.contains("accidental modification"))
     }
 
     @Test

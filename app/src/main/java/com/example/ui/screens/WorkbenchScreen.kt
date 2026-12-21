@@ -119,12 +119,22 @@ fun WorkbenchScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Cert Pin: ${securityReport.pinStatus.label}",
+                        text = "1. Packaged Asset Hashes: ${securityReport.assetHashSummary}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "2. Release Signing Cert: ${securityReport.releaseCertSummary}",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (securityReport.pinStatus == com.example.core.security.SignatureVerifier.PinStatus.RELEASE_PIN_VERIFIED) ProvenanceEmerald else SignalAmber
                     )
                     Text(
-                        text = "Asset Manifest: ${securityReport.manifestVerifiedCount}/${securityReport.manifestTotalCount} verified • ABI lib: ${securityReport.nativeLibAbiStatus.label}",
+                        text = "3. Native Library Presence: ${securityReport.nativeLibSummary}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "4. Runtime Indicators: ${securityReport.runtimeIndicatorSummary}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

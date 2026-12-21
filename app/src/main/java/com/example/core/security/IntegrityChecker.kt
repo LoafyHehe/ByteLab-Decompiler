@@ -12,9 +12,12 @@ import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 /**
- * Verifies installed ByteLab APK signing identity, packaged core assets against the build-time
- * integrity manifest (assets/integrity-manifest.json), and native library presence for running ABI.
- * Note: Client-side checks provide defense-in-depth and are never claimed unbypassable.
+ * Performs four distinct client-side checks without claiming independent or unbypassable security:
+ * 1. Packaged asset hash verification (self-contained assets/integrity-manifest.json — detects
+ *    accidental corruption or partial edits, NOT full repackaging where hashes and assets change together).
+ * 2. Release signing certificate verification (via [SignatureVerifier]).
+ * 3. Native library presence checks across running ABIs (libbytelab_core.so).
+ * 4. Basic readable APK container checks.
  */
 class IntegrityChecker(
     private val signatureVerifier: SignatureVerifier

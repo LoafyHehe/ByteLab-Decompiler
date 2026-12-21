@@ -72,18 +72,41 @@ class ByteLabShizukuUserService : IByteLabFileService.Stub() {
         exitProcess(0)
     }
 
-    private fun validateReadablePath(raw: String?): File? {
-        if (raw.isNullOrBlank()) return null
-        if (raw.contains('\u0000')) return null
-        if (!raw.startsWith("/")) return null
-        val canonical = runCatching { File(raw).canonicalFile }.getOrNull() ?: return null
-        val p = canonical.path
-        if (BLOCKED_PREFIXES.any { p == it || p.startsWith("$it/") }) return null
-        return canonical
-    }
+    private fun validateReadablePath(raw: String?): File? = validatePath(raw)
 
     companion object {
         const val MAX_CHUNK_BYTES = 256 * 1024
-        private val BLOCKED_PREFIXES = listOf("/proc", "/sys", "/dev")
+        private val BLOCKED_PREFIXES = listOf(
+            "/proc",
+            "/sys",
+            "/dev",
+            "/acct",
+            "/config",
+            "/debug_ramdisk",
+            "/efs",
+            "/metadata",
+            "/cache/recovery",
+            "/data/adb",
+            "/data/misc",
+            "/data/property",
+            "/data/system",
+            "/data/system_ce",
+            "/data/system_de",
+            "/data/user_de"
+        )
+
+        /**
+         * Strictly read-only path gate rejecting relative paths, null bytes, and sensitive OS/credential roots.
+         * Callers of [openReadOnlyFd] must always close the returned ParcelFileDescriptor.
+         */
+        internal fun validatePath(raw: String?): File? {
+            if (raw.isNullOrBlank()) return null
+            if (raw.contains('\u0000')) return null
+            if (!raw.startsWith("/")) return null
+            val canonical = runCatching { File(raw).canonicalFile }.getOrNull() ?: return null
+            val p = canonical.path
+            if (BLOCKED_PREFIXES.any { p == it || p.startsWith("$it/") }) return null
+            return canonical
+        }
     }
 }

@@ -33,12 +33,16 @@ class SecurityManager(
         val certDigests: List<String>,
         val reasons: List<String>,
         val checkedAtMs: Long,
-        val disclaimer: String = "Client-side integrity checks provide defense-in-depth and are not unbypassable.",
+        val disclaimer: String = "Client-side checks are defense-in-depth only. The packaged asset manifest ships inside the same APK and detects accidental modification, not full repackaging where hashes and assets are modified together.",
         val pinStatus: SignatureVerifier.PinStatus = SignatureVerifier.PinStatus.DEBUG_UNPINNED,
         val manifestVerifiedCount: Int = 0,
         val manifestTotalCount: Int = 0,
         val nativeLibAbiStatus: IntegrityChecker.NativeLibAbiStatus = IntegrityChecker.NativeLibAbiStatus.OPTIONAL_UNAVAILABLE,
-        val executedNativeOps: Set<String> = emptySet()
+        val executedNativeOps: Set<String> = emptySet(),
+        val assetHashSummary: String = "Pending (same-APK manifest)",
+        val releaseCertSummary: String = "Pending",
+        val nativeLibSummary: String = "Pending",
+        val runtimeIndicatorSummary: String = "Pending"
     )
 
     private val _securityState = MutableStateFlow(
@@ -69,12 +73,25 @@ class SecurityManager(
         }
 
         if (reasons.isEmpty()) {
-            reasons.add("All packaged assets and signature checks passed.")
+            reasons.add("All packaged checks passed (no independent server attestation).")
         }
 
         val manifestTotal = snap.integrity.manifestAssetResults.size
         val manifestVerified = snap.integrity.manifestAssetResults.count {
             it.status == IntegrityChecker.AssetStatus.VERIFIED
+        }
+        val assetSummary = if (!snap.integrity.manifestPresent) {
+            "Manifest missing (cannot check packaged assets)"
+        } else {
+            "$manifestVerified/$manifestTotal matched (same-APK manifest; accidental-edit detection)"
+        }
+        val certSummary = snap.integrity.signatureReport.pinStatus.label
+        val nativeSummary = "${snap.integrity.nativeLibAbiStatus.label} (${if (snap.integrity.nativeCoreLoaded) "JNI loaded" else "Kotlin fallback"})"
+        val runtimeSummary = buildString {
+            append(if (snap.debug.isDebuggableFlag) "Debuggable" else "Non-debuggable")
+            if (snap.debug.isDebuggerAttached) append(" • Debugger attached")
+            if (snap.debug.tracerPid > 0) append(" • Tracer PID ${snap.debug.tracerPid}")
+            if (snap.debug.hasInstrumentationLibs) append(" • Instrumentation lib seen")
         }
 
         val report = SecurityReport(
@@ -88,7 +105,11 @@ class SecurityManager(
             manifestVerifiedCount = manifestVerified,
             manifestTotalCount = manifestTotal,
             nativeLibAbiStatus = snap.integrity.nativeLibAbiStatus,
-            executedNativeOps = NativeBridge.executedNativeOperations()
+            executedNativeOps = NativeBridge.executedNativeOperations(),
+            assetHashSummary = assetSummary,
+            releaseCertSummary = certSummary,
+            nativeLibSummary = nativeSummary,
+            runtimeIndicatorSummary = runtimeSummary
         )
         _securityState.value = report
         return report

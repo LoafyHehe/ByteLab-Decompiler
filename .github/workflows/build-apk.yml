@@ -128,8 +128,22 @@ jobs:
       - name: Setup Android SDK & NDK
         uses: android-actions/setup-android@v3
 
-      - name: Install NDK r26d
-        run: sdkmanager "ndk;26.3.11579264"
+      - name: Install NDK r26d and export ANDROID_NDK_HOME
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "${SDK_ROOT}" ]; then
+            echo "::error::Neither ANDROID_SDK_ROOT nor ANDROID_HOME is set after setup-android."
+            exit 1
+          fi
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;26.3.11579264"
+          NDK_DIR="${SDK_ROOT}/ndk/26.3.11579264"
+          if [ ! -d "${NDK_DIR}" ]; then
+            echo "::error::Expected NDK directory not found: ${NDK_DIR}"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
+          echo "Configured ANDROID_NDK_HOME=${NDK_DIR}"
 
       - name: Install Rust toolchain with Android targets
         uses: dtolnay/rust-toolchain@stable
@@ -151,15 +165,27 @@ jobs:
         working-directory: native-rust
         run: cargo test --locked
 
-      - name: Build libbytelab_core.so for all required ABIs via cargo-ndk (strictly locked)
+      - name: Build libbytelab_core.so for all required ABIs via cargo-ndk (strictly locked, minSdk 24)
         working-directory: native-rust
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
         run: |
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release --locked
+          cargo ndk -p 24 -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release --locked
 
-      - name: Verify all required ABI .so libraries exist
+      - name: Verify all required ABI .so libraries, ELF headers, and exported JNI symbols
         run: |
+          LLVM_NM=$(find "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt" -name llvm-nm -type f | head -n 1)
+          if [ -z "${LLVM_NM}" ]; then
+            echo "::error::Could not locate llvm-nm under ${ANDROID_NDK_HOME}"
+            exit 1
+          fi
+          REQUIRED_SYMS=(
+            "Java_com_example_core_nativecore_NativeBridge_nativeDiagnosticsJson"
+            "Java_com_example_core_nativecore_NativeBridge_nativeScanFileForSentinel"
+            "Java_com_example_core_nativecore_NativeBridge_nativeSha256File"
+            "Java_com_example_core_nativecore_NativeBridge_nativeInspectArchiveEntries"
+            "Java_com_example_core_nativecore_NativeBridge_nativeInspectDexHeader"
+            "Java_com_example_core_nativecore_NativeBridge_nativeInspectAxmlHeader"
+            "Java_com_example_core_nativecore_NativeBridge_nativeInspectArscHeader"
+          )
           for ABI in arm64-v8a armeabi-v7a x86_64; do
             LIB="app/src/main/jniLibs/${ABI}/libbytelab_core.so"
             if [ ! -s "${LIB}" ]; then
@@ -167,6 +193,14 @@ jobs:
               exit 1
             fi
             ls -lh "${LIB}"
+            DYNSYMS=$("${LLVM_NM}" -D --defined-only "${LIB}")
+            for SYM in "${REQUIRED_SYMS[@]}"; do
+              if ! echo "${DYNSYMS}" | grep -q " ${SYM}$"; then
+                echo "::error::Missing exported JNI symbol '${SYM}' in ${LIB}"
+                exit 1
+              fi
+            done
+            echo "Verified all ${#REQUIRED_SYMS[@]} JNI exports in ${LIB}"
           done
 
       - name: Upload compiled native libraries
@@ -199,6 +233,7 @@ jobs:
 
       - name: Verify required native libraries before Gradle build
         run: |
+          ls -laR app/src/main/jniLibs
           for ABI in arm64-v8a armeabi-v7a x86_64; do
             LIB="app/src/main/jniLibs/${ABI}/libbytelab_core.so"
             if [ ! -s "${LIB}" ]; then
@@ -219,10 +254,10 @@ jobs:
           BYTELAB_RELEASE_CERT_SHA256: ${{ vars.BYTELAB_RELEASE_CERT_SHA256 }}
         run: bash ./gradlew :app:assembleDebug --stacktrace
 
-      - name: 9c. Verify APK contents and required packaged Rust ABIs
+      - name: 9c. Verify APK contents, integrity manifest hashes, and required Rust ELF ABIs
         run: |
           python3 - <<'PY'
-          import glob, sys, zipfile
+          import glob, hashlib, json, struct, sys, zipfile
           apks = glob.glob("app/build/outputs/apk/debug/*.apk")
           if not apks:
               print("ERROR: No debug APK produced", file=sys.stderr)
@@ -235,7 +270,12 @@ jobs:
               "assets/reference-corpus/corpus-index.json",
               "assets/integrity-manifest.json",
           ]
-          required_abis = ["arm64-v8a", "armeabi-v7a", "x86_64"]
+          # Expected ELF e_machine values per ABI
+          expected_abis = {
+              "arm64-v8a": 183,    # EM_AARCH64
+              "armeabi-v7a": 40,   # EM_ARM
+              "x86_64": 62,        # EM_X86_64
+          }
           missing = []
           with zipfile.ZipFile(apk) as z:
               names = set(z.namelist())
@@ -245,14 +285,37 @@ jobs:
                   print(f"  {key}: {'OK' if ok else 'MISSING'}")
                   if not ok:
                       missing.append(key)
-              for abi in required_abis:
+              if "assets/integrity-manifest.json" in names:
+                  manifest = json.loads(z.read("assets/integrity-manifest.json").decode("utf-8"))
+                  for rel_path, expected_sha in manifest.get("assets", {}).items():
+                      full_path = f"assets/{rel_path}"
+                      if full_path not in names:
+                          missing.append(f"manifest-missing:{full_path}")
+                      else:
+                          actual_sha = hashlib.sha256(z.read(full_path)).hexdigest()
+                          ok = actual_sha.lower() == expected_sha.lower()
+                          print(f"  manifest {full_path}: {'SHA256 OK' if ok else 'HASH MISMATCH'}")
+                          if not ok:
+                              missing.append(f"manifest-mismatch:{full_path}")
+              for abi, exp_machine in expected_abis.items():
                   so_path = f"lib/{abi}/libbytelab_core.so"
-                  ok = so_path in names and z.getinfo(so_path).file_size > 0
-                  print(f"  {so_path}: {'OK' if ok else 'MISSING'}")
-                  if not ok:
+                  if so_path not in names or z.getinfo(so_path).file_size == 0:
+                      print(f"  {so_path}: MISSING")
                       missing.append(so_path)
+                      continue
+                  data = z.read(so_path)
+                  if len(data) < 20 or data[:4] != b"\x7fELF":
+                      print(f"  {so_path}: INVALID ELF MAGIC")
+                      missing.append(f"invalid-elf:{so_path}")
+                      continue
+                  e_machine = struct.unpack_from("<H", data, 18)[0]
+                  if e_machine != exp_machine:
+                      print(f"  {so_path}: WRONG e_machine={e_machine} (expected {exp_machine})")
+                      missing.append(f"wrong-arch:{so_path}")
+                      continue
+                  print(f"  {so_path}: OK ({len(data)} bytes, e_machine={e_machine})")
           if missing:
-              print(f"ERROR: Missing required APK entries: {missing}", file=sys.stderr)
+              print(f"ERROR: APK verification failed: {missing}", file=sys.stderr)
               sys.exit(1)
           PY
 

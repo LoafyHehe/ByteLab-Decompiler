@@ -1,0 +1,105 @@
+# ByteLab — Final CI and Release Readiness Fix
+
+The latest ByteLab implementation is substantially complete. Perform one final focused correction pass.
+
+Do not restart the project, replace working code, or redesign the UI.
+
+## 1. Generate the real Cargo.lock
+
+The repository currently does not contain `native-rust/Cargo.lock`, but GitHub Actions explicitly requires it.
+
+You must:
+
+- Generate the real lockfile using Cargo.
+- Commit it to `native-rust/Cargo.lock`.
+- Resolve any dependency compatibility issues.
+- Verify `cargo test --locked`.
+- Never fabricate or manually invent lockfile contents.
+- Keep the workflow's strict locked dependency checks.
+
+If your environment cannot execute Cargo, do not claim this task is complete. Clearly report that it requires a Rust-enabled environment.
+
+## 2. Verify the GitHub Actions workflow
+
+Check the entire workflow for:
+
+- Correct job dependencies.
+- Correct artifact upload and download paths.
+- Correct Android NDK configuration.
+- Correct cargo-ndk target configuration.
+- Correct JNI library packaging.
+- Correct APK verification.
+- Correct test execution.
+
+The final APK job must fail if any required native library is missing.
+
+Ensure the three required ABI libraries are built and packaged:
+- arm64-v8a
+- armeabi-v7a
+- x86_64
+
+Do not silently fall back to a Kotlin-only APK in the required native-enabled CI build.
+
+## 3. Improve integrity protection documentation and reporting
+
+The current integrity manifest is packaged inside the APK alongside the assets it verifies.
+
+Keep it for accidental modification detection, but do not describe it as an unbreakable anti-tampering mechanism.
+
+Clearly distinguish:
+- Packaged asset hash verification.
+- Release signing certificate verification.
+- Native library presence checks.
+- Runtime integrity indicators.
+
+Never claim independent integrity verification when the expected hashes and checked assets can be modified together.
+
+## 4. Review Shizuku access boundaries
+
+Preserve the working AIDL and UserService implementation.
+
+Review filesystem access restrictions and ensure:
+- Only read-only operations are exposed.
+- Invalid paths are rejected.
+- Sensitive filesystem locations are blocked.
+- File descriptors are closed correctly.
+- The user understands when privileged access is being used.
+- SAF remains the default fallback.
+- Service failures never break ordinary APK inspection.
+
+Do not add unnecessary root functionality.
+
+## 5. Final verification
+
+Run the following when the appropriate tools are available:
+
+- `cargo test --locked`
+- Rust builds for all required Android ABIs.
+- Android unit and Robolectric tests.
+- Debug APK build.
+- APK ZIP inspection.
+- Native library verification.
+- JNI symbol verification.
+- Sentinel asset verification.
+- Integrity manifest verification.
+
+Verify that the APK contains the actual Rust library rather than just AndroidX native libraries.
+
+Do not report unexecuted tests as passed.
+
+## 6. Final report
+
+Report:
+- Whether Cargo.lock was generated and committed.
+- Whether locked Rust tests passed.
+- Whether all three native libraries were compiled.
+- Whether they were packaged in the APK.
+- Whether JNI operations were verified.
+- Whether Android tests passed.
+- Whether Shizuku was tested on a real device.
+- Whether release signing was verified.
+- Final APK location.
+
+Do not change existing working application identity or UI.
+
+The objective is to make ByteLab genuinely release-ready, not simply produce another successful-looking checklist.
