@@ -33,9 +33,14 @@ object SentinelGuard {
         if (NativeBridge.isAvailable) {
             val nativeHit = NativeBridge.scanFileForSentinel(file.absolutePath, SENTINEL_MARKER)
             if (nativeHit == true) {
+                val matchedLocation = if (isZipLike(file)) {
+                    runCatching { scanZipArchive(file) }.getOrNull()?.matchedLocation
+                } else {
+                    null
+                } ?: "native:${file.name}"
                 return SentinelScanResult(
                     detected = true,
-                    matchedLocation = "native:${file.name}",
+                    matchedLocation = matchedLocation,
                     usedNativeScanner = true
                 )
             }

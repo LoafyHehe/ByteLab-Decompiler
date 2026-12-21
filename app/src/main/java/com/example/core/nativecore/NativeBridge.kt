@@ -8,16 +8,19 @@ import java.util.Collections
  * native acceleration solely because System.loadLibrary succeeded.
  */
 object NativeBridge {
-    val isAvailable: Boolean = runCatching {
-        System.loadLibrary("bytelab_core")
-        true
-    }.getOrDefault(false)
-
     private val nativeOpsExecuted: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
 
     @Volatile
     var lastNativeError: String? = null
         private set
+
+    val isAvailable: Boolean = try {
+        System.loadLibrary("bytelab_core")
+        true
+    } catch (t: Throwable) {
+        lastNativeError = "load: ${t.javaClass.simpleName}: ${t.message}"
+        false
+    }
 
     @JvmStatic
     external fun nativeDiagnosticsJson(): String?

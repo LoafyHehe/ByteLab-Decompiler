@@ -179,6 +179,9 @@ android {
         val nativeLibDir = project.findProperty("bytelab.nativeLibDir")?.toString()
         if (!nativeLibDir.isNullOrBlank()) {
           it.systemProperty("java.library.path", nativeLibDir)
+          // JVM forbids loading the same native library into multiple ClassLoaders per process;
+          // isolate each test class so Robolectric's SandboxClassLoader and JVM tests don't collide.
+          it.forkEvery = 1L
         }
         val reqNative = project.findProperty("bytelab.requireNativeJni")?.toString()
         if (!reqNative.isNullOrBlank()) {

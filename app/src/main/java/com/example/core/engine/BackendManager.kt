@@ -11,10 +11,14 @@ import com.example.core.engine.backends.SmaliBackend
 import com.example.core.engine.backends.UnityBackend
 import com.example.core.nativecore.NativeBridge
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -324,10 +328,16 @@ class BackendManager(
             if (raw != null) {
                 val report = runCatching {
                     val obj = Json.parseToJsonElement(raw).jsonObject
+                    val error = (obj["error"]?.takeIf { it !is JsonNull } as? JsonPrimitive)
+                        ?.contentOrNull
+                        ?.takeIf { it.isNotBlank() }
+                    if (error != null) {
+                        return@runCatching "// Malformed or truncated ARSC resource table ($path: ${bytes.size} bytes) — $error (Rust Native Core)"
+                    }
                     val isArsc = obj["is_arsc"]?.jsonPrimitive?.booleanOrNull == true
                     val hdrSize = obj["header_size"]?.jsonPrimitive?.intOrNull ?: 0
-                    val declSize = obj["declared_size"]?.jsonPrimitive?.intOrNull ?: 0
-                    val pkgCount = obj["package_count"]?.jsonPrimitive?.intOrNull ?: 0
+                    val declSize = obj["declared_size"]?.jsonPrimitive?.longOrNull ?: 0L
+                    val pkgCount = obj["package_count"]?.jsonPrimitive?.longOrNull ?: 0L
                     buildString {
                         appendLine("// ByteLab Resource Table Inspector (Rust Native Core)")
                         appendLine("// Path          : $path ($sizeBytes bytes)")
