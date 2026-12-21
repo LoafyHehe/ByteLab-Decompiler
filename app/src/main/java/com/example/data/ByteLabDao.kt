@@ -28,19 +28,19 @@ interface ByteLabDao {
     suspend fun deleteNodesForProject(projectId: String)
 
     @Query("SELECT * FROM project_nodes WHERE projectId = :projectId AND parentPath = :parentPath ORDER BY (kind = 'FOLDER') DESC, displayName ASC LIMIT :limit")
-    suspend fun getChildren(projectId: String, parentPath: String, limit: Int = 300): List<ProjectNodeEntity>
+    suspend fun getChildren(projectId: String, parentPath: String, limit: Int = 600): List<ProjectNodeEntity>
 
     @Query("SELECT * FROM project_nodes WHERE projectId = :projectId AND provenance = :provenance AND kind != 'FOLDER' ORDER BY virtualPath ASC LIMIT :limit")
-    suspend fun getNodesByProvenance(projectId: String, provenance: String, limit: Int = 250): List<ProjectNodeEntity>
+    suspend fun getNodesByProvenance(projectId: String, provenance: String, limit: Int = 500): List<ProjectNodeEntity>
 
     @Query("SELECT * FROM project_nodes WHERE projectId = :projectId AND kind IN (:kinds) ORDER BY virtualPath ASC LIMIT :limit")
-    suspend fun getNodesByKinds(projectId: String, kinds: List<String>, limit: Int = 250): List<ProjectNodeEntity>
+    suspend fun getNodesByKinds(projectId: String, kinds: List<String>, limit: Int = 500): List<ProjectNodeEntity>
 
     @Query("SELECT * FROM project_nodes WHERE projectId = :projectId AND virtualPath = :virtualPath LIMIT 1")
     suspend fun getNode(projectId: String, virtualPath: String): ProjectNodeEntity?
 
     @Query("SELECT * FROM project_nodes WHERE projectId = :projectId ORDER BY virtualPath ASC LIMIT :limit")
-    suspend fun getAllNodesBounded(projectId: String, limit: Int = 1500): List<ProjectNodeEntity>
+    suspend fun getAllNodesBounded(projectId: String, limit: Int = 2500): List<ProjectNodeEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDexClasses(classes: List<DexClassEntity>)
@@ -55,7 +55,7 @@ interface ByteLabDao {
     suspend fun findDexClassByBinaryName(projectId: String, binaryName: String): DexClassEntity?
 
     @Query("SELECT * FROM dex_classes WHERE projectId = :projectId LIMIT :limit")
-    suspend fun getDexClassesBounded(projectId: String, limit: Int = 1200): List<DexClassEntity>
+    suspend fun getDexClassesBounded(projectId: String, limit: Int = 2500): List<DexClassEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSymbols(symbols: List<SymbolEntity>)

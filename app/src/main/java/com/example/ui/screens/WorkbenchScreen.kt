@@ -1,11 +1,24 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +28,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -70,12 +84,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.R
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.MemorySnapshot
@@ -86,7 +102,9 @@ import com.example.ui.components.CxCircleActionTile
 import com.example.ui.components.CxFolderIcon
 import com.example.ui.components.CxHeaderWave
 import com.example.ui.components.CxStorageRing
+import com.example.ui.components.bounceClick
 import com.example.ui.components.formatBytes
+import com.example.ui.components.rememberBounceInteraction
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.CxIndigo
 import com.example.ui.theme.CxSkyBottom
@@ -276,6 +294,7 @@ fun WorkbenchScreen(
                             val active = pagerState.currentPage == idx
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .padding(horizontal = 6.dp)
                                     .size(if (active) 8.dp else 7.dp)
                                     .clip(CircleShape)
@@ -290,34 +309,48 @@ fun WorkbenchScreen(
             }
         }
 
-        // Uppercase 3-tab strip matching CX File Explorer (LOCAL | LIBRARY | NETWORK)
+        // Uppercase 3-tab strip matching CX File Explorer with spring-sliding indicator bar
         item(key = "cx_tabs") {
             Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    tabLabels.forEachIndexed { idx, label ->
-                        val active = selectedTab == idx
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("home_tab_${label.lowercase()}")
-                                .clickable { selectedTab = idx },
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.6.sp,
-                                modifier = Modifier.padding(vertical = 14.dp)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(3.dp)
-                                    .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent)
-                            )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val tabWidth = maxWidth / tabLabels.size
+                    val indicatorOffset by animateDpAsState(
+                        targetValue = tabWidth * selectedTab,
+                        animationSpec = spring(
+                            dampingRatio = 0.72f,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "tab_indicator_offset"
+                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            tabLabels.forEachIndexed { idx, label ->
+                                val active = selectedTab == idx
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("home_tab_${label.lowercase()}")
+                                        .bounceClick(pressedScale = 0.96f) { selectedTab = idx },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.6.sp,
+                                        modifier = Modifier.padding(vertical = 14.dp)
+                                    )
+                                }
+                            }
                         }
+                        Box(
+                            modifier = Modifier
+                                .offset(x = indicatorOffset)
+                                .width(tabWidth)
+                                .height(3.dp)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -447,15 +480,26 @@ fun WorkbenchScreen(
             }
         }
 
-        // 3-column circular action grid matching CX tabs
-        item(key = "cx_grid_$selectedTab") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                when (selectedTab) {
+        // 3-column circular action grid with smooth AnimatedContent transitions across tabs
+        item(key = "cx_grid") {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    val slideIn = slideInHorizontally(tween(220)) { width -> if (forward) width / 8 else -width / 8 }
+                    val slideOut = slideOutHorizontally(tween(170)) { width -> if (forward) -width / 8 else width / 8 }
+                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220)) + slideIn) togetherWith
+                        (fadeOut(tween(150)) + scaleOut(targetScale = 0.97f, animationSpec = tween(150)) + slideOut)
+                },
+                label = "workbench_tab_grid"
+            ) { tab ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    when (tab) {
                     0 -> {
                         // LOCAL — exact 2x3 CX circle icon layout
                         Row(modifier = Modifier.fillMaxWidth()) {
@@ -611,6 +655,7 @@ fun WorkbenchScreen(
                     }
                 }
             }
+            }
         }
 
         // Section divider + Recent Workspaces flat CX list (visible on LOCAL tab)
@@ -673,8 +718,9 @@ fun WorkbenchScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem()
                             .testTag("project_card_${project.projectId}")
-                            .clickable { onSelectProject(project.projectId) }
+                            .bounceClick(pressedScale = 0.97f) { onSelectProject(project.projectId) }
                     ) {
                         Row(
                             modifier = Modifier
@@ -890,7 +936,7 @@ private fun HeroActionButton(text: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .height(48.dp)
             .clip(RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick),
+            .bounceClick(pressedScale = 0.92f, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Surface(

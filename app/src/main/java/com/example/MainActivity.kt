@@ -11,6 +11,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -340,7 +346,23 @@ private fun ByteLabRoot(
         ) {
             NavHost(
                 navController = navController,
-                startDestination = RouteWorkbench
+                startDestination = RouteWorkbench,
+                enterTransition = {
+                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 6 } +
+                        fadeIn(tween(220))
+                },
+                exitTransition = {
+                    slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { -it / 10 } +
+                        fadeOut(tween(180))
+                },
+                popEnterTransition = {
+                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 6 } +
+                        fadeIn(tween(200))
+                },
+                popExitTransition = {
+                    slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 6 } +
+                        fadeOut(tween(180))
+                }
             ) {
                 composable<RouteWorkbench> {
                     WorkbenchScreen(
@@ -414,6 +436,10 @@ private fun ByteLabRoot(
                         onOpenSearch = { navController.navigate(RouteSearch) { launchSingleTop = true } },
                         onOpenSettings = { navController.navigate(RouteSettings) { launchSingleTop = true } },
                         onOpenCorpusMemory = { navController.navigate(RouteCorpus) { launchSingleTop = true } },
+                        onDeepSearch = { queryText ->
+                            viewModel.onSearchQueryChanged(queryText)
+                            navController.navigate(RouteSearch) { launchSingleTop = true }
+                        },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
@@ -430,9 +456,18 @@ private fun ByteLabRoot(
                         onKindChanged = { viewModel.onSearchKindChanged(it) },
                         onSymbolClick = { sym ->
                             if (sym.virtualPath.isNotBlank()) {
-                                viewModel.openSymbolByVirtualPath(sym.virtualPath, sym.name)
-                                navController.navigate(RouteInspector) { launchSingleTop = true }
+                                viewModel.openSymbolByVirtualPath(
+                                    virtualPath = sym.virtualPath,
+                                    fallbackName = sym.name,
+                                    onOpenedNode = { navController.navigate(RouteInspector) { launchSingleTop = true } },
+                                    onOpenedFolder = { navController.navigate(RouteExplorer) { launchSingleTop = true } }
+                                )
                             } else {
+                                navController.navigate(RouteExplorer) { launchSingleTop = true }
+                            }
+                        },
+                        onLocateSymbol = { sym ->
+                            viewModel.locateSymbolInExplorer(sym.virtualPath) {
                                 navController.navigate(RouteExplorer) { launchSingleTop = true }
                             }
                         },
@@ -489,6 +524,7 @@ private fun ByteLabRoot(
                         onCopiedMessage = { msg ->
                             scope.launch { snackbarHostState.showSnackbar(msg) }
                         },
+                        onReleaseDecompiler = { viewModel.releaseInspectorDecompiler() },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }

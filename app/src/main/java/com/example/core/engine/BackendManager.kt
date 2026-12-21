@@ -36,7 +36,7 @@ class BackendManager(
 ) {
     private val nativeCppBackend = NativeCppBackend(archiveReader)
     private val javaBackend = JavaBackend(archiveReader, dexParser, resourceManager)
-    private val kotlinBackend = KotlinBackend(archiveReader, dexParser, metadataAnalyzer)
+    private val kotlinBackend = KotlinBackend(archiveReader, dexParser, metadataAnalyzer, javaBackend)
     private val smaliBackend = SmaliBackend(archiveReader, dexParser)
     private val flutterBackend = FlutterBackend(archiveReader, nativeCppBackend)
     private val unityBackend = UnityBackend(archiveReader, nativeCppBackend)
@@ -55,6 +55,7 @@ class BackendManager(
     )
 
     private val fallbackStubKeys = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val cachedProvenanceMap = java.util.Collections.synchronizedMap(HashMap<String, SourceProvenance>())
 
     suspend fun reconstructNode(
         workspaceArchive: File,
@@ -69,12 +70,14 @@ class BackendManager(
 
         cacheManager.getCode(cacheKey)?.let { cached ->
             val wasFallback = fallbackStubKeys.contains(cacheKey)
+            val resolvedProvenance = cachedProvenanceMap[cacheKey]
+                ?: if (wasFallback) SourceProvenance.GENERATED_APPROXIMATION else provenanceFor(node, targetType)
             return ReconstructionOutput(
                 backend = targetType,
                 title = node.displayName,
                 virtualPath = node.virtualPath,
                 content = cached,
-                provenance = if (wasFallback) SourceProvenance.GENERATED_APPROXIMATION else provenanceFor(node, targetType),
+                provenance = resolvedProvenance,
                 confidence = if (wasFallback) 0.45f else node.confidence,
                 metadataNotes = buildList {
                     add("Served from bounded LRU / disk-spill cache.")
@@ -104,6 +107,7 @@ class BackendManager(
             } else {
                 fallbackStubKeys.remove(cacheKey)
             }
+            cachedProvenanceMap[cacheKey] = output.provenance
             cacheManager.putCode(cacheKey, output.content)
         }
         return output
@@ -111,6 +115,7 @@ class BackendManager(
 
     fun releaseIdleHandles() {
         javaBackend.releaseDecompiler()
+        dexParser.releaseCachedDex()
     }
 
     private fun renderRawOrMetadata(

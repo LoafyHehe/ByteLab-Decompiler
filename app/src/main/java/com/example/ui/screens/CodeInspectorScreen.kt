@@ -4,6 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -35,9 +40,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -51,6 +58,7 @@ import com.example.ui.components.CxTopBar
 import com.example.ui.components.ProvenanceBadge
 import com.example.ui.components.SyntaxHighlighter
 import com.example.ui.components.provenanceAccent
+import com.example.ui.components.rememberBounceInteraction
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalIsDarkTheme
@@ -62,9 +70,13 @@ fun CodeInspectorScreen(
     onSelectBackend: (BackendType) -> Unit,
     onBack: () -> Unit,
     onCopiedMessage: (String) -> Unit,
+    onReleaseDecompiler: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
+    DisposableEffect(Unit) {
+        onDispose { onReleaseDecompiler() }
+    }
     val context = LocalContext.current
     val dark = LocalIsDarkTheme.current
     val output = state.output
@@ -131,15 +143,19 @@ fun CodeInspectorScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 backends.forEach { backend ->
+                    val (chipInteraction, chipScale) = rememberBounceInteraction(0.92f)
                     FilterChip(
                         selected = backend == state.activeBackend,
                         onClick = { onSelectBackend(backend) },
+                        interactionSource = chipInteraction,
                         label = { Text(backend.displayName, style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.primary
                         ),
-                        modifier = Modifier.testTag("backend_chip_${backend.id}")
+                        modifier = Modifier
+                            .graphicsLayer { scaleX = chipScale; scaleY = chipScale }
+                            .testTag("backend_chip_${backend.id}")
                     )
                 }
             }
@@ -206,59 +222,66 @@ fun CodeInspectorScreen(
             }
         }
 
-        when {
-            state.isLoading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.height(10.dp))
+        AnimatedContent(
+            targetState = Triple(state.isLoading, state.error != null, output?.backend),
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+            label = "inspector_body",
+            modifier = Modifier.fillMaxSize()
+        ) { (loading, hasErr, _) ->
+            when {
+                loading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Running ${state.activeBackend?.displayName ?: "backend"} lazily…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                hasErr -> {
+                    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            text = "Running ${state.activeBackend?.displayName ?: "backend"} lazily…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = state.error.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
                 }
-            }
-            state.error != null -> {
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = state.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-            output != null -> {
-                val isSmali = output.backend == BackendType.SMALI
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surface)
-                        .horizontalScroll(hScroll),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    itemsIndexed(lines, key = { idx, _ -> idx }) { idx, rawLine ->
-                        val styled = remember(rawLine, isSmali, dark) {
-                            SyntaxHighlighter.highlightLine(rawLine, isSmali, darkTheme = dark)
-                        }
-                        Row(modifier = Modifier.padding(vertical = 1.dp)) {
-                            Text(
-                                text = (idx + 1).toString().padStart(4, ' '),
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.width(38.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = styled,
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                color = SyntaxHighlighter.defaultLineColor(dark),
-                                softWrap = false
-                            )
+                output != null -> {
+                    val isSmali = output.backend == BackendType.SMALI
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .horizontalScroll(hScroll),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        itemsIndexed(lines, key = { idx, _ -> idx }) { idx, rawLine ->
+                            val styled = remember(rawLine, isSmali, dark) {
+                                SyntaxHighlighter.highlightLine(rawLine, isSmali, darkTheme = dark)
+                            }
+                            Row(modifier = Modifier.padding(vertical = 1.dp)) {
+                                Text(
+                                    text = (idx + 1).toString().padStart(4, ' '),
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.width(38.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = styled,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = SyntaxHighlighter.defaultLineColor(dark),
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }

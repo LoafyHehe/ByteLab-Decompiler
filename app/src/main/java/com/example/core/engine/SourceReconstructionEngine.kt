@@ -72,7 +72,8 @@ class SourceReconstructionEngine(
         val assetCount: Int,
         val nativeLibCount: Int,
         val manifestSummary: AxmlDecoder.ManifestInfo?,
-        val benchmark: BenchmarkResult
+        val benchmark: BenchmarkResult,
+        val memberHints: List<DexBinaryParser.MemberSymbolHint> = emptyList()
     )
 
     /**
@@ -133,6 +134,7 @@ class SourceReconstructionEngine(
         val jobContext = currentCoroutineContext()
         try {
             resourceManager.withExpensiveOperationPermit {
+                backendManager.releaseIdleHandles()
                 val startMs = System.currentTimeMillis()
                 val idleHeapKb = ResourceManager.measureUsedHeapKb()
                 val tempDexDir = File(projectDir, "dex_cache").apply { mkdirs() }
@@ -186,22 +188,39 @@ class SourceReconstructionEngine(
                     }
                 }
 
-                // Stream and index each DEX file sequentially to stay inside ~2 GB memory envelope
+                // Stream and index each DEX file sequentially in a single pass with prioritized app classes
                 val dexSummaries = ArrayList<DexIndexSummary>()
-                val allClasses = ArrayList<DexClassSummary>()
+                val appClasses = ArrayList<DexClassSummary>(1024)
+                val fwClassesSample = ArrayList<DexClassSummary>(300)
                 val stringSamples = ArrayList<String>()
+                val collectedMemberHints = ArrayList<DexBinaryParser.MemberSymbolHint>(1024)
+
+                fun acceptClassBatch(batch: List<DexClassSummary>) {
+                    for (cls in batch) {
+                        if (!cls.isFrameworkCode) {
+                            if (appClasses.size < MAX_APP_CLASSES_RETAINED) {
+                                appClasses.add(cls)
+                            }
+                        } else if (fwClassesSample.size < MAX_FW_CLASSES_RETAINED) {
+                            fwClassesSample.add(cls)
+                        }
+                    }
+                }
 
                 if (localFile.name.endsWith(".dex") && !archiveReader.isZipArchive(localFile)) {
                     onProgress(AnalysisProgress.Working("Indexing DEX", "Reading ${localFile.name}…", 0.50f))
                     val summary = dexParser.indexDexFile(
                         dexFile = localFile,
                         dexEntryName = localFile.name,
-                        onClassBatch = { batch ->
-                            if (allClasses.size < MAX_RETURNED_CLASSES) {
-                                allClasses.addAll(batch.take(MAX_RETURNED_CLASSES - allClasses.size))
+                        maxClasses = MAX_CLASSES_PER_DEX_BUDGET,
+                        maxMemberHints = MAX_MEMBER_HINTS_PER_DEX,
+                        onClassBatch = ::acceptClassBatch,
+                        onStringSample = { stringSamples.addAll(it.take(150)) },
+                        onMemberHints = { hints ->
+                            if (collectedMemberHints.size < MAX_TOTAL_MEMBER_HINTS) {
+                                collectedMemberHints.addAll(hints.take(MAX_TOTAL_MEMBER_HINTS - collectedMemberHints.size))
                             }
-                        },
-                        onStringSample = { stringSamples.addAll(it.take(150)) }
+                        }
                     )
                     dexSummaries.add(summary)
                 } else if (signals.dexEntries.isNotEmpty()) {
@@ -224,17 +243,20 @@ class SourceReconstructionEngine(
                                 destinationFile = outDex,
                                 isCancelled = { !jobContext.isActive }
                             )
+                            val remainingHints = (MAX_TOTAL_MEMBER_HINTS - collectedMemberHints.size).coerceAtLeast(0)
                             val summary = dexParser.indexDexFile(
                                 dexFile = outDex,
                                 dexEntryName = dexEntry.path,
                                 maxClasses = MAX_CLASSES_PER_DEX_BUDGET,
-                                onClassBatch = { batch ->
-                                    if (allClasses.size < MAX_RETURNED_CLASSES) {
-                                        allClasses.addAll(batch.take(MAX_RETURNED_CLASSES - allClasses.size))
-                                    }
-                                },
+                                maxMemberHints = minOf(MAX_MEMBER_HINTS_PER_DEX, remainingHints),
+                                onClassBatch = ::acceptClassBatch,
                                 onStringSample = {
                                     if (stringSamples.size < 400) stringSamples.addAll(it.take(100))
+                                },
+                                onMemberHints = { hints ->
+                                    if (collectedMemberHints.size < MAX_TOTAL_MEMBER_HINTS) {
+                                        collectedMemberHints.addAll(hints.take(MAX_TOTAL_MEMBER_HINTS - collectedMemberHints.size))
+                                    }
                                 }
                             )
                             dexSummaries.add(summary)
@@ -246,6 +268,11 @@ class SourceReconstructionEngine(
                             diagnostics.add("DEX index warning (${dexEntry.path}): ${err.message ?: err::class.simpleName}")
                         }
                     }
+                }
+                dexParser.releaseCachedDex()
+                val allClasses = ArrayList<DexClassSummary>(appClasses.size + fwClassesSample.size).apply {
+                    addAll(appClasses)
+                    addAll(fwClassesSample)
                 }
                 val afterIndexKb = ResourceManager.measureUsedHeapKb()
                 val afterNativeStartKb = afterIndexKb
@@ -337,7 +364,8 @@ class SourceReconstructionEngine(
                 assetCount = signals.assets.size,
                 nativeLibCount = signals.nativeLibs.size,
                 manifestSummary = manifestInfo,
-                benchmark = benchmark
+                benchmark = benchmark,
+                memberHints = collectedMemberHints
             )
             }
         } catch (ce: CancellationException) {
@@ -440,8 +468,11 @@ class SourceReconstructionEngine(
     )
 
     companion object {
-        private const val MAX_DEX_FILES_INDEXED = 6
-        private const val MAX_CLASSES_PER_DEX_BUDGET = 4000
-        private const val MAX_RETURNED_CLASSES = 1200
+        private const val MAX_DEX_FILES_INDEXED = 24
+        private const val MAX_CLASSES_PER_DEX_BUDGET = 12_000
+        private const val MAX_APP_CLASSES_RETAINED = 8_000
+        private const val MAX_FW_CLASSES_RETAINED = 300
+        private const val MAX_MEMBER_HINTS_PER_DEX = 700
+        private const val MAX_TOTAL_MEMBER_HINTS = 3_500
     }
 }

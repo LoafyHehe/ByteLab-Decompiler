@@ -1,13 +1,25 @@
 package com.example.core.engine
 
 /**
- * Transforms raw APK/archive entries and indexed DEX class definitions into a
- * developer-oriented project directory hierarchy using deterministic corpus rules.
- * Clearly separates app code from framework code and preserves provenance labels.
+ * Transforms raw APK/archive entries and indexed DEX class definitions into an
+ * intuitive, shallow developer-oriented project directory hierarchy.
+ *
+ * Key clarity improvements:
+ * - Manifest, project summary, and resources.arsc live right at the project root (1 tap).
+ * - Non-framework Kotlin & Java app classes are unified under `App Source/` instead of
+ *   deep `app/src/main/kotlin_reconstructed/...` splits.
+ * - Single-child intermediate package directories (e.g., `com/company/product/app`) are
+ *   compacted into clean dotted segments (`com.company.product.app`).
+ * - Folder nodes carry direct child counts in `summary`.
  */
 class ProjectStructureReconstructor(
     private val corpusManager: ReferenceCorpusManager
 ) {
+    private class PackageTrieNode(val segment: String) {
+        val children = LinkedHashMap<String, PackageTrieNode>()
+        val classes = ArrayList<DexClassSummary>()
+    }
+
     fun reconstruct(
         projectId: String,
         entries: List<ArchiveEntryMeta>,
@@ -34,9 +46,9 @@ class ProjectStructureReconstructor(
                         provenance = SourceProvenance.RECONSTRUCTED_METADATA,
                         recommendedBackend = BackendType.RAW_INFO,
                         sizeBytes = 0L,
-                        confidence = 0.85f,
-                        isFrameworkGenerated = current.contains("framework"),
-                        summary = "Reconstructed directory"
+                        confidence = 0.88f,
+                        isFrameworkGenerated = current.startsWith("Libraries & Framework"),
+                        summary = "Directory"
                     )
                 }
             }
@@ -47,26 +59,25 @@ class ProjectStructureReconstructor(
             nodes[node.virtualPath] = node
         }
 
-        // 1. Reconstructed project metadata root descriptor
-        val metaPath = "app/BYTELAB_PROJECT_META.json"
+        // 1. Root-level quick-access project summary
         addFile(
             ReconstructedNode(
                 projectId = projectId,
-                virtualPath = metaPath,
+                virtualPath = "BYTELAB_PROJECT_META.json",
                 rawArchivePath = null,
                 displayName = "BYTELAB_PROJECT_META.json",
-                parentPath = "app",
+                parentPath = "",
                 kind = NodeKind.GRADLE_META,
                 provenance = SourceProvenance.RECONSTRUCTED_METADATA,
                 recommendedBackend = BackendType.RAW_INFO,
                 sizeBytes = 0L,
-                confidence = 0.90f,
+                confidence = 0.92f,
                 isFrameworkGenerated = false,
                 summary = "Detected ${framework.primaryFramework} • ${dexClasses.size} indexed classes"
             )
         )
 
-        // 2. AndroidManifest.xml & resources
+        // 2. AndroidManifest.xml, resources, native libs, and assets in clean top-level buckets
         for (entry in entries) {
             if (entry.isDirectory) continue
             when {
@@ -74,10 +85,10 @@ class ProjectStructureReconstructor(
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
-                            virtualPath = "app/src/main/AndroidManifest.xml",
+                            virtualPath = "AndroidManifest.xml",
                             rawArchivePath = entry.path,
                             displayName = "AndroidManifest.xml",
-                            parentPath = "app/src/main",
+                            parentPath = "",
                             kind = NodeKind.MANIFEST,
                             provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
                             recommendedBackend = BackendType.RAW_INFO,
@@ -93,10 +104,10 @@ class ProjectStructureReconstructor(
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
-                            virtualPath = "app/src/main/resources.arsc",
+                            virtualPath = "resources.arsc",
                             rawArchivePath = entry.path,
                             displayName = "resources.arsc",
-                            parentPath = "app/src/main",
+                            parentPath = "",
                             kind = NodeKind.RESOURCE_TABLE,
                             provenance = SourceProvenance.GENERATED_APPROXIMATION,
                             recommendedBackend = BackendType.RAW_INFO,
@@ -109,15 +120,15 @@ class ProjectStructureReconstructor(
                 }
 
                 entry.path.startsWith("res/") && entry.path.endsWith(".xml") -> {
-                    val vPath = "app/src/main/${entry.path}"
-                    val parent = vPath.substringBeforeLast('/')
+                    val rel = entry.path.removePrefix("res/")
+                    val vPath = "Resources/$rel"
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
                             virtualPath = vPath,
                             rawArchivePath = entry.path,
                             displayName = entry.path.substringAfterLast('/'),
-                            parentPath = parent,
+                            parentPath = vPath.substringBeforeLast('/'),
                             kind = NodeKind.RESOURCE_XML,
                             provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
                             recommendedBackend = BackendType.RAW_INFO,
@@ -130,7 +141,8 @@ class ProjectStructureReconstructor(
                 }
 
                 entry.path.endsWith(".so") -> {
-                    val vPath = "app/src/main/jniLibs/${entry.path.removePrefix("lib/")}"
+                    val rel = entry.path.removePrefix("lib/")
+                    val vPath = "Native Libraries/$rel"
                     val backend = when {
                         entry.path.contains("libflutter.so") || entry.path.contains("libapp.so") -> BackendType.FLUTTER
                         entry.path.contains("libil2cpp.so") || entry.path.contains("libmono") -> BackendType.UNITY
@@ -158,7 +170,8 @@ class ProjectStructureReconstructor(
                 }
 
                 entry.path.endsWith(".bundle") || entry.path.endsWith("index.android.bundle") -> {
-                    val vPath = "app/src/main/${entry.path}"
+                    val rel = entry.path.removePrefix("assets/")
+                    val vPath = "Assets/$rel"
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
@@ -178,7 +191,7 @@ class ProjectStructureReconstructor(
                 }
 
                 entry.path.endsWith(".pck") || entry.path.contains("project.godot") -> {
-                    val vPath = "godot_project/${entry.path.substringAfterLast('/')}"
+                    val vPath = "Godot Project/${entry.path.substringAfterLast('/')}"
                     val isPlain = entry.path.endsWith("project.godot")
                     addFile(
                         ReconstructedNode(
@@ -186,7 +199,7 @@ class ProjectStructureReconstructor(
                             virtualPath = vPath,
                             rawArchivePath = entry.path,
                             displayName = entry.path.substringAfterLast('/'),
-                            parentPath = "godot_project",
+                            parentPath = "Godot Project",
                             kind = if (isPlain) NodeKind.SCRIPT_SOURCE else NodeKind.GODOT_PCK,
                             provenance = if (isPlain) SourceProvenance.ORIGINAL_SOURCE else SourceProvenance.GENERATED_APPROXIMATION,
                             recommendedBackend = BackendType.GODOT,
@@ -199,14 +212,14 @@ class ProjectStructureReconstructor(
                 }
 
                 entry.path.contains("global-metadata.dat") || entry.path.contains("Data/Managed/") -> {
-                    val vPath = "Assets_reconstructed/UnityMeta/${entry.path.substringAfterLast('/')}"
+                    val vPath = "Unity Assets/${entry.path.substringAfterLast('/')}"
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
                             virtualPath = vPath,
                             rawArchivePath = entry.path,
                             displayName = entry.path.substringAfterLast('/'),
-                            parentPath = vPath.substringBeforeLast('/'),
+                            parentPath = "Unity Assets",
                             kind = NodeKind.UNITY_META,
                             provenance = SourceProvenance.RECONSTRUCTED_METADATA,
                             recommendedBackend = BackendType.UNITY,
@@ -219,7 +232,7 @@ class ProjectStructureReconstructor(
                 }
 
                 SourceMetadataAnalyzer.isLikelyOriginalSource(entry.path) -> {
-                    val vPath = "embedded_source/${entry.path}"
+                    val vPath = "Embedded Source/${entry.path}"
                     val backend = when {
                         entry.path.endsWith(".kt") -> BackendType.KOTLIN
                         entry.path.endsWith(".java") -> BackendType.JAVA
@@ -249,11 +262,8 @@ class ProjectStructureReconstructor(
 
                 entry.path.startsWith("assets/") -> {
                     val isFlutterAsset = entry.path.contains("flutter_assets/")
-                    val vPath = if (isFlutterAsset) {
-                        "flutter_reconstructed/${entry.path.removePrefix("assets/")}"
-                    } else {
-                        "app/src/main/${entry.path}"
-                    }
+                    val rel = entry.path.removePrefix("assets/")
+                    val vPath = if (isFlutterAsset) "App Source (Flutter)/$rel" else "Assets/$rel"
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
@@ -274,57 +284,133 @@ class ProjectStructureReconstructor(
             }
         }
 
-        // 3. Reconstruct DEX class tree (prioritizing app code over framework code to keep tree lean)
+        // 3. Reconstruct DEX class tree with compacted single-child package chains
         val appClasses = dexClasses.filter { !it.isFrameworkCode }
-        val fwClasses = dexClasses.filter { it.isFrameworkCode }.take(180)
+        val fwClasses = dexClasses.filter { it.isFrameworkCode }.take(240)
         val classesToExpose = (appClasses + fwClasses).take(MAX_TREE_CLASSES)
 
+        val triesByRoot = LinkedHashMap<String, PackageTrieNode>()
         for (cls in classesToExpose) {
             val rootDir = corpusManager.suggestSourceRoot(
                 framework = framework.primaryFramework,
                 isKotlin = cls.hasKotlinMetadata,
                 isFrameworkCode = cls.isFrameworkCode
             )
-            val pkgPath = cls.packageName.replace('.', '/')
-            val ext = if (cls.hasKotlinMetadata) "kt.meta" else "java"
-            val vPath = "$rootDir/$pkgPath/${cls.simpleName}.$ext"
-            val backend = if (cls.hasKotlinMetadata) BackendType.KOTLIN else BackendType.JAVA
-
-            addFile(
-                ReconstructedNode(
-                    projectId = projectId,
-                    virtualPath = vPath,
-                    rawArchivePath = cls.dexEntryName,
-                    displayName = "${cls.simpleName}.$ext",
-                    parentPath = "$rootDir/$pkgPath",
-                    kind = NodeKind.DEX_CLASS,
-                    provenance = if (cls.hasKotlinMetadata) {
-                        SourceProvenance.RECONSTRUCTED_METADATA
-                    } else {
-                        SourceProvenance.DECOMPILED_REPRESENTATION
-                    },
-                    recommendedBackend = backend,
-                    sizeBytes = (cls.methodCount * 64L + cls.fieldCount * 24L).coerceAtLeast(64L),
-                    confidence = when {
-                        cls.isComposeGenerated -> 0.80f
-                        cls.hasKotlinMetadata -> 0.84f
-                        else -> 0.78f
-                    },
-                    isFrameworkGenerated = cls.isFrameworkCode,
-                    summary = buildString {
-                        append(cls.dexEntryName)
-                        append(" • ${cls.methodCount}m ${cls.fieldCount}f")
-                        if (cls.hasKotlinMetadata) append(" • @Metadata")
-                        if (cls.isComposeGenerated) append(" • Compose")
-                    }
-                )
-            )
+            val rootTrie = triesByRoot.getOrPut(rootDir) { PackageTrieNode(rootDir) }
+            val segments = if (cls.packageName == "(default)" || cls.packageName.isBlank()) {
+                listOf("default_package")
+            } else {
+                cls.packageName.split('.').filter { it.isNotEmpty() }
+            }
+            var cur = rootTrie
+            for (seg in segments) {
+                cur = cur.children.getOrPut(seg) { PackageTrieNode(seg) }
+            }
+            cur.classes.add(cls)
         }
 
-        return nodes.values.toList()
+        fun emitCompactedTrie(node: PackageTrieNode, currentFolderPath: String, isRoot: Boolean) {
+            if (!isRoot) {
+                // Add all classes belonging directly to this compacted package node
+                for (cls in node.classes) {
+                    val ext = if (cls.hasKotlinMetadata) "kt.meta" else "java"
+                    val vPath = "$currentFolderPath/${cls.simpleName}.$ext"
+                    val backend = if (cls.hasKotlinMetadata) BackendType.KOTLIN else BackendType.JAVA
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = vPath,
+                            rawArchivePath = cls.dexEntryName,
+                            displayName = "${cls.simpleName}.$ext",
+                            parentPath = currentFolderPath,
+                            kind = NodeKind.DEX_CLASS,
+                            provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                            recommendedBackend = backend,
+                            sizeBytes = (cls.methodCount * 64L + cls.fieldCount * 24L).coerceAtLeast(64L),
+                            confidence = when {
+                                cls.isComposeGenerated -> 0.84f
+                                cls.hasKotlinMetadata -> 0.86f
+                                else -> 0.82f
+                            },
+                            isFrameworkGenerated = cls.isFrameworkCode,
+                            summary = buildString {
+                                append(cls.dexEntryName)
+                                append(" • ${cls.methodCount}m ${cls.fieldCount}f")
+                                if (cls.hasKotlinMetadata) append(" • Kotlin")
+                                if (cls.isComposeGenerated) append(" • Compose")
+                            }
+                        )
+                    )
+                }
+            } else if (node.classes.isNotEmpty()) {
+                for (cls in node.classes) {
+                    val ext = if (cls.hasKotlinMetadata) "kt.meta" else "java"
+                    val vPath = "$currentFolderPath/${cls.simpleName}.$ext"
+                    val backend = if (cls.hasKotlinMetadata) BackendType.KOTLIN else BackendType.JAVA
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = vPath,
+                            rawArchivePath = cls.dexEntryName,
+                            displayName = "${cls.simpleName}.$ext",
+                            parentPath = currentFolderPath,
+                            kind = NodeKind.DEX_CLASS,
+                            provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                            recommendedBackend = backend,
+                            sizeBytes = (cls.methodCount * 64L + cls.fieldCount * 24L).coerceAtLeast(64L),
+                            confidence = 0.82f,
+                            isFrameworkGenerated = cls.isFrameworkCode,
+                            summary = "${cls.dexEntryName} • ${cls.methodCount}m ${cls.fieldCount}f"
+                        )
+                    )
+                }
+            }
+
+            for (child in node.children.values) {
+                var target = child
+                val compacted = StringBuilder(child.segment)
+                // Collapse empty single-child package chains (e.g., com -> spotify -> music -> com.spotify.music)
+                while (target.classes.isEmpty() && target.children.size == 1) {
+                    val onlyChild = target.children.values.first()
+                    compacted.append('.').append(onlyChild.segment)
+                    target = onlyChild
+                }
+                emitCompactedTrie(target, "$currentFolderPath/$compacted", isRoot = false)
+            }
+        }
+
+        for ((rootDir, trie) in triesByRoot) {
+            emitCompactedTrie(trie, rootDir, isRoot = true)
+        }
+
+        // 4. Populate helpful direct child counts on every FOLDER node
+        val folderCounts = HashMap<String, IntArray>() // [0] = subfolders, [1] = files
+        for (node in nodes.values) {
+            if (node.parentPath.isNotEmpty() || node.kind != NodeKind.FOLDER) {
+                val counts = folderCounts.getOrPut(node.parentPath) { IntArray(2) }
+                if (node.kind == NodeKind.FOLDER) counts[0]++ else counts[1]++
+            }
+        }
+
+        return nodes.values.map { node ->
+            if (node.kind != NodeKind.FOLDER) {
+                node
+            } else {
+                val counts = folderCounts[node.virtualPath]
+                val subFolders = counts?.get(0) ?: 0
+                val files = counts?.get(1) ?: 0
+                val summaryText = buildString {
+                    if (subFolders > 0) append("$subFolders folder").append(if (subFolders == 1) "" else "s")
+                    if (subFolders > 0 && files > 0) append(" • ")
+                    if (files > 0) append("$files file").append(if (files == 1) "" else "s")
+                    if (subFolders == 0 && files == 0) append("Empty folder")
+                }
+                node.copy(summary = summaryText)
+            }
+        }
     }
 
     companion object {
-        private const val MAX_TREE_CLASSES = 1200
+        private const val MAX_TREE_CLASSES = 6_000
     }
 }

@@ -1,25 +1,36 @@
 package com.example.core.engine
 
+import com.android.tools.smali.dexlib2.DexFileFactory
+import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.Opcodes
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
 import com.android.tools.smali.dexlib2.iface.ClassDef
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.example.core.nativecore.NativeBridge
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.RandomAccessFile
+import java.lang.ref.SoftReference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Low-memory DEX binary header reader & incremental class indexer.
- * Avoids duplicating all DEX strings and definitions into redundant Kotlin lists.
+ * Low-memory DEX binary header reader & incremental single-pass class/member/string indexer.
+ * Avoids duplicating DEX byte arrays and holds at most a SoftReference for interactive tab switching.
  */
 class DexBinaryParser {
+
+    @Volatile
+    private var lastLoadedDex: SoftReference<Pair<String, DexBackedDexFile>>? = null
+
+    fun releaseCachedDex() {
+        lastLoadedDex = null
+    }
 
     /**
      * Reads only the 112-byte DEX header directly from disk without allocating bytecode arrays.
@@ -93,16 +104,18 @@ class DexBinaryParser {
     }
 
     /**
-     * Indexes classes from a single DEX file using streaming slice buffering.
-     * Invokes [onClassBatch] periodically so callers can persist into SQLite FTS4 and drop RAM refs.
+     * Single-pass DEX indexer: scans classes, collects framework marker strings, AND extracts
+     * app-code method/field/URL-string hints without reading the DEX file a second time.
      */
     fun indexDexFile(
         dexFile: File,
         dexEntryName: String,
         maxClasses: Int = MAX_CLASSES_PER_DEX,
         batchSize: Int = 250,
+        maxMemberHints: Int = 600,
         onClassBatch: (List<DexClassSummary>) -> Unit,
-        onStringSample: (List<String>) -> Unit = {}
+        onStringSample: (List<String>) -> Unit = {},
+        onMemberHints: (List<MemberSymbolHint>) -> Unit = {}
     ): DexIndexSummary {
         val header = readHeader(dexFile)
             ?: return DexIndexSummary(
@@ -123,10 +136,11 @@ class DexBinaryParser {
         var composeCount = 0
         val batch = ArrayList<DexClassSummary>(batchSize)
         val signalStrings = LinkedHashSet<String>()
+        val memberHints = ArrayList<MemberSymbolHint>(minOf(maxMemberHints, 256))
+        val seenStrings = HashSet<String>()
 
         runCatching {
-            val dexBytes = dexFile.readBytes()
-            val dexBacked = DexBackedDexFile(Opcodes.getDefault(), dexBytes)
+            val dexBacked = DexFileFactory.loadDexFile(dexFile, Opcodes.getDefault())
 
             var scanned = 0
             for (classDef in dexBacked.classes) {
@@ -141,6 +155,63 @@ class DexBinaryParser {
                 }
                 if (signalStrings.size < 160 && isSignalDescriptor(summary.descriptor)) {
                     signalStrings.add(summary.descriptor)
+                }
+
+                // Collect searchable methods, fields, and meaningful string literals from app classes in the same pass
+                if (!summary.isFrameworkCode && memberHints.size < maxMemberHints) {
+                    var mAdded = 0
+                    for (m in classDef.methods) {
+                        if (memberHints.size >= maxMemberHints) break
+                        if (mAdded < 6 && m.name != "<init>" && m.name != "<clinit>" && !m.name.startsWith("access$")) {
+                            memberHints.add(
+                                MemberSymbolHint(
+                                    name = m.name,
+                                    ownerBinaryName = summary.binaryName,
+                                    ownerSimpleName = summary.simpleName,
+                                    dexEntryName = dexEntryName,
+                                    kind = "METHOD"
+                                )
+                            )
+                            mAdded++
+                        }
+                        val impl = m.implementation
+                        if (impl != null && memberHints.size < maxMemberHints) {
+                            var sAdded = 0
+                            for (instr in impl.instructions) {
+                                if (sAdded >= 3 || memberHints.size >= maxMemberHints) break
+                                if (instr.opcode == Opcode.CONST_STRING || instr.opcode == Opcode.CONST_STRING_JUMBO) {
+                                    val literal = ((instr as? ReferenceInstruction)?.reference as? StringReference)?.string
+                                    if (!literal.isNullOrBlank() && isInterestingSearchString(literal) && seenStrings.add(literal)) {
+                                        memberHints.add(
+                                            MemberSymbolHint(
+                                                name = literal.take(100),
+                                                ownerBinaryName = summary.binaryName,
+                                                ownerSimpleName = summary.simpleName,
+                                                dexEntryName = dexEntryName,
+                                                kind = "STRING"
+                                            )
+                                        )
+                                        sAdded++
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    var fAdded = 0
+                    for (f in classDef.fields) {
+                        if (fAdded >= 3 || memberHints.size >= maxMemberHints) break
+                        if (f.name.startsWith("$")) continue
+                        memberHints.add(
+                            MemberSymbolHint(
+                                name = f.name,
+                                ownerBinaryName = summary.binaryName,
+                                ownerSimpleName = summary.simpleName,
+                                dexEntryName = dexEntryName,
+                                kind = "FIELD"
+                            )
+                        )
+                        fAdded++
+                    }
                 }
                 scanned++
             }
@@ -164,6 +235,9 @@ class DexBinaryParser {
         if (signalStrings.isNotEmpty()) {
             onStringSample(signalStrings.toList())
         }
+        if (memberHints.isNotEmpty()) {
+            onMemberHints(memberHints)
+        }
 
         return DexIndexSummary(
             dexEntryName = dexEntryName,
@@ -181,13 +255,21 @@ class DexBinaryParser {
     }
 
     /**
-     * Loads a single [ClassDef] lazily by descriptor from an extracted DEX file.
+     * Loads a single [ClassDef] lazily by descriptor from an extracted DEX file, reusing
+     * a single-slot SoftReference so tab switches don't re-read large DEX files unnecessarily.
      */
     fun findSingleClass(dexFile: File, targetDescriptor: String): ClassDef? {
         if (!dexFile.exists() || dexFile.length() > MAX_DEX_FILE_BYTES) return null
         return runCatching {
-            val bytes = BufferedInputStream(dexFile.inputStream(), 16 * 1024).use { it.readBytes() }
-            val dexBacked = DexBackedDexFile(Opcodes.getDefault(), bytes)
+            val path = dexFile.absolutePath
+            val cached = lastLoadedDex?.get()
+            val dexBacked = if (cached != null && cached.first == path) {
+                cached.second
+            } else {
+                val loaded = DexFileFactory.loadDexFile(dexFile, Opcodes.getDefault())
+                lastLoadedDex = SoftReference(path to loaded)
+                loaded
+            }
             dexBacked.classes.firstOrNull { it.type == targetDescriptor }
         }.getOrNull()
     }
@@ -204,8 +286,7 @@ class DexBinaryParser {
         if (!dexFile.exists() || dexFile.length() > MAX_DEX_FILE_BYTES) return emptyList()
         val out = ArrayList<MemberSymbolHint>(minOf(maxTotal, 256))
         runCatching {
-            val bytes = BufferedInputStream(dexFile.inputStream(), 16 * 1024).use { it.readBytes() }
-            val dexBacked = DexBackedDexFile(Opcodes.getDefault(), bytes)
+            val dexBacked = DexFileFactory.loadDexFile(dexFile, Opcodes.getDefault())
             for (classDef in dexBacked.classes) {
                 if (out.size >= maxTotal) break
                 val binaryName = descriptorToBinaryName(classDef.type)
@@ -247,12 +328,25 @@ class DexBinaryParser {
         return out
     }
 
+    private fun isInterestingSearchString(s: String): Boolean {
+        if (s.length !in 5..140) return false
+        return s.startsWith("http://") ||
+            s.startsWith("https://") ||
+            s.startsWith("content://") ||
+            s.contains("/api/") ||
+            s.contains("SELECT ", ignoreCase = true) ||
+            s.contains("INSERT ", ignoreCase = true) ||
+            s.contains("Bearer ") ||
+            s.contains("SharedPreferences", ignoreCase = true) ||
+            (s.contains(".") && !s.contains(' ') && s.count { it == '.' } >= 2)
+    }
+
     data class MemberSymbolHint(
         val name: String,
         val ownerBinaryName: String,
         val ownerSimpleName: String,
         val dexEntryName: String,
-        val kind: String // METHOD or FIELD
+        val kind: String // METHOD, FIELD, or STRING
     )
 
     private fun summarizeClass(classDef: ClassDef, dexEntryName: String): DexClassSummary {

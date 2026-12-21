@@ -231,34 +231,37 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun buildExtraSymbols(bundle: com.example.core.engine.SourceReconstructionEngine.AnalysisBundle): List<SymbolEntity> {
-        val extras = ArrayList<SymbolEntity>(400)
-        val projectDir = WorkspacePaths.tempDexDir(app.filesDir, bundle.projectId)
-        val nodeByClassSimple = bundle.nodes
-            .filter { it.kind == NodeKind.DEX_CLASS }
-            .associateBy { it.displayName.removeSuffix(".kt.meta").removeSuffix(".java") }
-
-        // Index bounded method & field names from extracted DEX files
-        if (projectDir.exists()) {
-            val dexFiles = projectDir.listFiles { f -> f.name.endsWith(".dex") }.orEmpty().take(3)
-            for (df in dexFiles) {
-                if (extras.size >= 800) break
-                val hints = engine.dexParser.extractMemberSymbols(df, df.name, maxTotal = 300, maxPerClass = 6)
-                for (h in hints) {
-                    val vPath = nodeByClassSimple[h.ownerSimpleName]?.virtualPath.orEmpty()
-                    extras.add(
-                        SymbolEntity(
-                            projectId = bundle.projectId,
-                            name = h.name,
-                            qualifiedName = "${h.ownerBinaryName}.${h.name}",
-                            symbolKind = h.kind,
-                            virtualPath = vPath,
-                            dexEntryName = h.dexEntryName,
-                            provenance = SourceProvenance.DECOMPILED_REPRESENTATION.name,
-                            tags = "${h.kind.lowercase()} ${h.ownerSimpleName} ${h.ownerBinaryName}"
-                        )
-                    )
-                }
+        val extras = ArrayList<SymbolEntity>(bundle.memberHints.size + 64)
+        val nodeBySimple = HashMap<String, MutableList<ReconstructedNode>>(bundle.nodes.size)
+        for (n in bundle.nodes) {
+            if (n.kind == NodeKind.DEX_CLASS) {
+                val key = n.displayName.removeSuffix(".kt.meta").removeSuffix(".java")
+                nodeBySimple.getOrPut(key) { ArrayList(1) }.add(n)
             }
+        }
+
+        // Convert single-pass DEX member & string hints directly without re-opening DEX files
+        for (h in bundle.memberHints) {
+            val ownerPkg = h.ownerBinaryName.substringBeforeLast('.', "")
+            val vPath = nodeBySimple[h.ownerSimpleName]
+                ?.firstOrNull { node ->
+                    ownerPkg.isEmpty() ||
+                        node.parentPath.endsWith(ownerPkg) ||
+                        node.virtualPath.contains(ownerPkg.replace('.', '/')) ||
+                        node.virtualPath.contains(ownerPkg)
+                }?.virtualPath.orEmpty()
+            extras.add(
+                SymbolEntity(
+                    projectId = bundle.projectId,
+                    name = h.name,
+                    qualifiedName = "${h.ownerBinaryName}.${h.name}",
+                    symbolKind = h.kind,
+                    virtualPath = vPath,
+                    dexEntryName = h.dexEntryName,
+                    provenance = SourceProvenance.DECOMPILED_REPRESENTATION.name,
+                    tags = "${h.kind.lowercase()} ${h.ownerSimpleName} ${h.ownerBinaryName}"
+                )
+            )
         }
 
         // Index bounded native ELF exported symbols
@@ -396,16 +399,42 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun openSymbolByVirtualPath(virtualPath: String, fallbackName: String) {
+    fun openSymbolByVirtualPath(virtualPath: String, fallbackName: String, onOpenedNode: () -> Unit = {}, onOpenedFolder: () -> Unit = {}) {
         val pid = _activeProjectId.value ?: return
         viewModelScope.launch {
             val node = repo.getNode(pid, virtualPath)
-            if (node != null) {
+            if (node != null && node.kind == NodeKind.FOLDER) {
+                navigateToFolder(node.virtualPath)
+                onOpenedFolder()
+            } else if (node != null) {
                 openNodeInInspector(node)
+                onOpenedNode()
+            } else if (virtualPath.isNotBlank()) {
+                navigateToFolder(virtualPath)
+                onOpenedFolder()
             } else {
-                _statusMessage.value = "$fallbackName is a package/group entry. Browse it in Explorer."
+                _statusMessage.value = "$fallbackName is a package entry. Browse it in Explorer."
             }
         }
+    }
+
+    fun locateSymbolInExplorer(virtualPath: String, onReady: () -> Unit) {
+        val pid = _activeProjectId.value ?: return
+        viewModelScope.launch {
+            val node = repo.getNode(pid, virtualPath)
+            val targetFolder = when {
+                node == null -> virtualPath.substringBeforeLast('/', "")
+                node.kind == NodeKind.FOLDER -> node.virtualPath
+                else -> node.parentPath
+            }
+            navigateToFolder(targetFolder)
+            onReady()
+        }
+    }
+
+    fun releaseInspectorDecompiler() {
+        engine.backendManager.releaseIdleHandles()
+        resourceManager.refreshMemoryState()
     }
 
     fun switchInspectorBackend(backend: BackendType) {

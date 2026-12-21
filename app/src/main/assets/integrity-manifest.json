@@ -3,7 +3,7 @@
   "generatedBy": "gradle:generateIntegrityManifest",
   "assets": {
     "bytelab_sentinel.marker": "c48d10bc6d43bdfa83374e6122ed738afac5c41daede55a9233ec1c32e2cee4b",
-    "reference-corpus/corpus-index.json": "8d7efb0b38858a9bc7be7b306cb2755726edb47894f9a488b6ee6ab2aff3288d"
+    "reference-corpus/corpus-index.json": "20333403c1d392517861d2e0986a06c4380c77e8c476a266eb2a17ec39a05fe4"
   },
   "optionalNativeLibs": [
     "libbytelab_core.so"

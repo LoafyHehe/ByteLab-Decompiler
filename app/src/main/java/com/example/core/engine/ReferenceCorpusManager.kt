@@ -69,7 +69,21 @@ class ReferenceCorpusManager(
 
         var dirHits = 0
         for (expectedDir in template.expectedDirectories) {
-            if (paths.any { it.startsWith(expectedDir.lowercase()) || it.contains("/${expectedDir.lowercase()}") }) {
+            val needle = expectedDir.lowercase()
+            val aliases = when {
+                needle.contains("kotlin_reconstructed") || needle.contains("java_decompiled") ->
+                    listOf(needle, "app source", "libraries & framework")
+                needle == "app source" -> listOf(needle, "kotlin_reconstructed", "java_decompiled")
+                needle == "app/src/main/res" || needle == "resources" -> listOf("app/src/main/res", "resources", "/res/")
+                needle == "app/src/main/jnilibs" || needle == "native libraries" -> listOf("app/src/main/jnilibs", "native libraries", "lib/")
+                needle == "app/src/main/androidmanifest.xml" || needle == "androidmanifest.xml" -> listOf("androidmanifest.xml")
+                needle == "app/src/main/assets" || needle == "assets" -> listOf("app/src/main/assets", "assets/")
+                needle == "flutter_reconstructed" || needle == "app source (flutter)" -> listOf("flutter_reconstructed", "app source (flutter)")
+                needle == "assets_reconstructed" || needle == "unity assets" -> listOf("assets_reconstructed", "unity assets")
+                needle == "godot_project" || needle == "godot project" -> listOf("godot_project", "godot project")
+                else -> listOf(needle)
+            }
+            if (paths.any { p -> aliases.any { a -> p.startsWith(a) || p.contains("/$a") } }) {
                 dirHits++
                 matched.add("Directory: $expectedDir")
             } else {
@@ -80,9 +94,9 @@ class ReferenceCorpusManager(
         else dirHits.toFloat() / template.expectedDirectories.size.toFloat()
 
         val hasManifest = paths.any { it.contains("androidmanifest.xml") }
-        val hasRes = paths.any { it.contains("/res/") || it.startsWith("res/") }
+        val hasRes = paths.any { it.contains("/res/") || it.startsWith("res/") || it.startsWith("resources/") }
         val hasAssets = paths.any { it.contains("assets/") }
-        val hasNative = paths.any { it.endsWith(".so") || it.contains("cpp/") || it.contains("jni") }
+        val hasNative = paths.any { it.endsWith(".so") || it.contains("cpp/") || it.contains("jni") || it.startsWith("native libraries/") }
         val hasSourceOrDecomp = nodes.any {
             it.provenance == SourceProvenance.ORIGINAL_SOURCE ||
                 it.provenance == SourceProvenance.DECOMPILED_REPRESENTATION
@@ -133,13 +147,12 @@ class ReferenceCorpusManager(
      */
     fun suggestSourceRoot(framework: String, isKotlin: Boolean, isFrameworkCode: Boolean): String {
         return when {
-            isFrameworkCode -> "decompiled/framework"
-            framework.contains("Flutter", ignoreCase = true) -> "lib_reconstructed"
-            framework.contains("React Native", ignoreCase = true) -> "src_js_bundle"
-            framework.contains("Unity", ignoreCase = true) -> "Assets_reconstructed"
-            framework.contains("Godot", ignoreCase = true) -> "godot_project"
-            isKotlin -> "app/src/main/kotlin_reconstructed"
-            else -> "app/src/main/java_decompiled"
+            isFrameworkCode -> "Libraries & Framework"
+            framework.contains("Flutter", ignoreCase = true) -> "App Source (Flutter)"
+            framework.contains("React Native", ignoreCase = true) -> "App Source (JS)"
+            framework.contains("Unity", ignoreCase = true) -> "Unity Assets"
+            framework.contains("Godot", ignoreCase = true) -> "Godot Project"
+            else -> "App Source"
         }
     }
 

@@ -1,9 +1,15 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,9 +34,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -74,6 +84,55 @@ import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.theme.ProvenanceEmeraldContainer
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalAmberContainer
+
+/**
+ * Tactile shrink-on-press and spring-bounce-on-release modifier for interactive tiles, cards, and rows.
+ */
+fun Modifier.bounceClick(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.93f,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "bounce_click_scale"
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            enabled = enabled,
+            onClick = onClick
+        )
+}
+
+/**
+ * Provides a shared [MutableInteractionSource] and spring-animated scale for Material buttons/chips.
+ */
+@Composable
+fun rememberBounceInteraction(pressedScale: Float = 0.94f): Pair<MutableInteractionSource, Float> {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "bounce_interaction_scale"
+    )
+    return interactionSource to scale
+}
 
 @Composable
 fun provenanceAccent(provenance: SourceProvenance): Pair<Color, Color> {
@@ -148,6 +207,11 @@ fun CxStorageRing(
     strokeWidth: Dp = 4.dp
 ) {
     val clamped = fraction.coerceIn(0f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow),
+        label = "ring_progress"
+    )
     Box(
         modifier = modifier.size(ringSize),
         contentAlignment = Alignment.Center
@@ -171,7 +235,7 @@ fun CxStorageRing(
             drawArc(
                 color = Color.White,
                 startAngle = -90f,
-                sweepAngle = clamped * 360f,
+                sweepAngle = animatedFraction * 360f,
                 useCenter = false,
                 topLeft = topLeft,
                 size = arcSize,
@@ -226,7 +290,7 @@ fun CxCircleActionTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .bounceClick(pressedScale = 0.90f, onClick = onClick)
             .padding(vertical = 10.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

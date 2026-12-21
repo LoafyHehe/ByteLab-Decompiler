@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +53,7 @@ import com.example.ui.components.CxTopBar
 import com.example.ui.components.FrameworkBadge
 import com.example.ui.components.MemoryGaugeStrip
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.rememberBounceInteraction
 import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.theme.SignalAmber
 
@@ -93,11 +95,16 @@ fun CorpusMemoryScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val (benchSrc, benchScale) = rememberBounceInteraction(0.93f)
+                        val (trimSrc, trimScale) = rememberBounceInteraction(0.93f)
+                        val (clearSrc, clearScale) = rememberBounceInteraction(0.92f)
                         Button(
                             onClick = onRunBenchmarkClick,
+                            interactionSource = benchSrc,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .graphicsLayer { scaleX = benchScale; scaleY = benchScale }
                                 .testTag("run_benchmark_button"),
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -107,8 +114,10 @@ fun CorpusMemoryScreen(
                         }
                         OutlinedButton(
                             onClick = onSimulateTrimClick,
+                            interactionSource = trimSrc,
                             modifier = Modifier
                                 .height(48.dp)
+                                .graphicsLayer { scaleX = trimScale; scaleY = trimScale }
                                 .testTag("simulate_trim_button"),
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -116,8 +125,10 @@ fun CorpusMemoryScreen(
                         }
                         OutlinedButton(
                             onClick = onClearCachesClick,
+                            interactionSource = clearSrc,
                             modifier = Modifier
                                 .height(48.dp)
+                                .graphicsLayer { scaleX = clearScale; scaleY = clearScale }
                                 .testTag("clear_caches_button"),
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -196,11 +207,14 @@ fun CorpusMemoryScreen(
                         title = "Reconstruction Validator",
                         icon = Icons.Rounded.Rule,
                         trailing = {
+                            val (valSrc, valScale) = rememberBounceInteraction(0.93f)
                             OutlinedButton(
                                 onClick = onValidateClick,
                                 enabled = activeProject != null,
+                                interactionSource = valSrc,
                                 modifier = Modifier
                                     .height(48.dp)
+                                    .graphicsLayer { scaleX = valScale; scaleY = valScale }
                                     .testTag("validate_corpus_button"),
                                 shape = RoundedCornerShape(8.dp)
                             ) {

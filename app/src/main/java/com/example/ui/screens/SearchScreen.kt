@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -35,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -47,13 +49,18 @@ import com.example.data.ProjectEntity
 import com.example.data.SymbolEntity
 import com.example.ui.components.CxTopBar
 import com.example.ui.components.ProvenanceBadge
+import com.example.ui.components.bounceClick
+import com.example.ui.components.rememberBounceInteraction
 
 private val kindOptions = listOf(
     null to "All",
     "CLASS" to "Classes",
+    "METHOD" to "Methods",
+    "FIELD" to "Fields",
+    "STRING" to "Strings",
     "PACKAGE" to "Packages",
-    "NATIVE_LIB" to "Native SO",
     "RESOURCE" to "Resources",
+    "NATIVE_LIB" to "Native SO",
     "ASSET" to "Assets"
 )
 
@@ -68,6 +75,7 @@ fun SearchScreen(
     onQueryChanged: (String) -> Unit,
     onKindChanged: (String?) -> Unit,
     onSymbolClick: (SymbolEntity) -> Unit,
+    onLocateSymbol: (SymbolEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -135,15 +143,19 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 kindOptions.forEach { (kind, label) ->
+                    val (chipInteraction, chipScale) = rememberBounceInteraction(0.92f)
                     FilterChip(
                         selected = activeKind == kind,
                         onClick = { onKindChanged(kind) },
+                        interactionSource = chipInteraction,
                         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.primary
                         ),
-                        modifier = Modifier.testTag("search_kind_${kind ?: "all"}")
+                        modifier = Modifier
+                            .graphicsLayer { scaleX = chipScale; scaleY = chipScale }
+                            .testTag("search_kind_${kind ?: "all"}")
                     )
                 }
             }
@@ -205,41 +217,64 @@ fun SearchScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSymbolClick(sym) }
+                        .animateItem()
+                        .bounceClick(pressedScale = 0.97f) { onSymbolClick(sym) }
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = sym.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = sym.symbolKind,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = sym.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                text = sym.qualifiedName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = sym.symbolKind,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            ProvenanceBadge(prov)
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = sym.qualifiedName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        ProvenanceBadge(prov)
+                        if (sym.virtualPath.isNotBlank()) {
+                            IconButton(
+                                onClick = { onLocateSymbol(sym) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("locate_symbol_${sym.rowid}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = "Locate in Explorer",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }

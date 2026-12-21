@@ -38,7 +38,8 @@ import kotlin.metadata.modality
 class KotlinBackend(
     private val archiveReader: StreamingArchiveReader,
     private val dexParser: DexBinaryParser,
-    private val metadataAnalyzer: SourceMetadataAnalyzer
+    private val metadataAnalyzer: SourceMetadataAnalyzer,
+    private val javaBackend: JavaBackend? = null
 ) : ReconstructionBackend {
 
     override val type: BackendType = BackendType.KOTLIN
@@ -80,16 +81,24 @@ class KotlinBackend(
             runCatching { archiveReader.extractEntryToFileBounded(workspaceArchive, dexName, dexFile) }
         }
 
+        val targetBinaryName = classSummary?.binaryName
+            ?: node.displayName.removeSuffix(".kt.meta").removeSuffix(".java")
         val descriptor = classSummary?.descriptor
-            ?: DexBinaryParser.binaryNameToDescriptor(
-                node.displayName.removeSuffix(".kt.meta").removeSuffix(".java")
-            )
+            ?: DexBinaryParser.binaryNameToDescriptor(targetBinaryName)
         val classDef = dexParser.findSingleClass(dexFile, descriptor)
         val binaryName = DexBinaryParser.descriptorToBinaryName(descriptor)
         val pkg = binaryName.substringBeforeLast('.', "")
         val simple = binaryName.substringAfterLast('.')
 
-        if (classDef == null) {
+        // Decompile actual bytecode bodies via JADX (or Dalvik pseudocode fallback)
+        val jadxDecompiled = javaBackend?.decompileForCompanion(
+            workspaceArchive = workspaceArchive,
+            tempDexDir = tempDexDir,
+            primaryDexName = dexName,
+            targetBinaryName = binaryName
+        )
+
+        if (classDef == null && jadxDecompiled == null) {
             return ReconstructionOutput(
                 backend = type,
                 title = "$simple.kt.meta",
@@ -103,42 +112,61 @@ class KotlinBackend(
             )
         }
 
-        val parsedMeta = decodeStrictKotlinMetadata(classDef)
-        val kmFallback = metadataAnalyzer.extractKotlinMetadata(classDef)
+        val parsedMeta = classDef?.let { decodeStrictKotlinMetadata(it) }
+        val kmFallback = classDef?.let { metadataAnalyzer.extractKotlinMetadata(it) }
         val notes = ArrayList<String>()
 
-        val content = if (parsedMeta != null) {
-            notes.add("Decoded @kotlin.Metadata strictly via kotlinx-metadata-jvm (${parsedMeta.kindLabel}).")
-            if (kmFallback?.isComposeAnnotated == true) {
-                notes.add("Jetpack Compose markers detected (@Composable / @StabilityInferred).")
-            }
-            notes.add("Method bodies are intentionally omitted here; switch to Java (JADX) or Smali for compiled bytecode logic.")
-            buildDecodedKotlinView(pkg, simple, parsedMeta, classDef, kmFallback)
-        } else {
-            if (kmFallback != null) {
-                notes.add("Metadata annotation present (v${kmFallback.metadataVersion}) but strict protobuf decode unavailable; showing combined DEX + metadata outline.")
-            } else {
-                notes.add("No @kotlin.Metadata annotation present. Showing Kotlin-oriented signature outline.")
-            }
-            buildDexOutlineView(pkg, simple, classDef, kmFallback)
+        if (parsedMeta != null) {
+            notes.add("Decoded @kotlin.Metadata via kotlinx-metadata-jvm (${parsedMeta.kindLabel}).")
+        } else if (kmFallback != null) {
+            notes.add("Extracted Kotlin metadata hints (v${kmFallback.metadataVersion}).")
         }
+        if (kmFallback?.isComposeAnnotated == true) {
+            notes.add("Jetpack Compose markers detected (@Composable / @StabilityInferred).")
+        }
+        if (jadxDecompiled != null) {
+            notes.add("Included full JADX-decompiled bytecode logic below Kotlin declarations.")
+        } else if (classDef != null) {
+            notes.add("Included Dalvik opcode-reconstructed method bodies.")
+        }
+
+        val content = buildCombinedKotlinOutput(
+            pkg = pkg,
+            simple = simple,
+            binaryName = binaryName,
+            parsedMeta = parsedMeta,
+            kmFallback = kmFallback,
+            classDef = classDef,
+            jadxCode = jadxDecompiled?.first,
+            jadxDex = jadxDecompiled?.second
+        )
+
+        val maxChars = 190_000
+        val truncated = content.length > maxChars
 
         return ReconstructionOutput(
             backend = type,
             title = "$simple.kt.meta",
             virtualPath = node.virtualPath,
-            content = content,
-            provenance = SourceProvenance.RECONSTRUCTED_METADATA,
-            confidence = when {
-                parsedMeta != null -> 0.90f
-                kmFallback != null -> 0.80f
-                else -> 0.60f
+            content = if (truncated) content.take(maxChars) + "\n// ... truncated to protect memory budget ..." else content,
+            provenance = if (jadxDecompiled != null) {
+                SourceProvenance.DECOMPILED_REPRESENTATION
+            } else {
+                SourceProvenance.RECONSTRUCTED_METADATA
             },
+            confidence = when {
+                parsedMeta != null && jadxDecompiled != null -> 0.92f
+                parsedMeta != null -> 0.88f
+                jadxDecompiled != null -> 0.82f
+                else -> 0.68f
+            },
+            isTruncated = truncated,
+            truncationNote = if (truncated) "Output capped at 190 KB chars for low-memory safety." else null,
             metadataNotes = notes,
             availableBackends = listOf(BackendType.KOTLIN, BackendType.JAVA, BackendType.SMALI, BackendType.RAW_INFO),
             durationMs = System.currentTimeMillis() - startMs,
             peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L),
-            isFallbackStub = parsedMeta == null && kmFallback == null
+            isFallbackStub = false
         )
     }
 
@@ -208,12 +236,12 @@ class KotlinBackend(
                         )
                     }.joinToString(" ")
                     val supertypes = km.supertypes.map { formatKmType(it) }.filterNot { it == "Any" }
-                    val props = km.properties.take(120).map { p ->
+                    val props = km.properties.take(150).map { p ->
                         val kw = if (p.isVar) "var" else "val"
                         val recv = p.receiverParameterType?.let { "${formatKmType(it)}." }.orEmpty()
                         "$kw $recv${p.name}: ${formatKmType(p.returnType)}"
                     }
-                    val funcs = km.functions.take(180).map { f ->
+                    val funcs = km.functions.take(220).map { f ->
                         val suspendKw = if (f.isSuspend) "suspend " else ""
                         val recv = f.receiverParameterType?.let { "${formatKmType(it)}." }.orEmpty()
                         val params = f.valueParameters.joinToString(", ") { vp ->
@@ -236,31 +264,77 @@ class KotlinBackend(
 
                 is KotlinClassMetadata.FileFacade -> {
                     val km = meta.kmPackage
-                    val props = km.properties.take(120).map { p ->
-                        val kw = if (p.isVar) "var" else "val"
-                        val recv = p.receiverParameterType?.let { "${formatKmType(it)}." }.orEmpty()
-                        "$kw $recv${p.name}: ${formatKmType(p.returnType)}"
-                    }
-                    val funcs = km.functions.take(180).map { f ->
-                        val suspendKw = if (f.isSuspend) "suspend " else ""
-                        val recv = f.receiverParameterType?.let { "${formatKmType(it)}." }.orEmpty()
-                        val params = f.valueParameters.joinToString(", ") { vp ->
-                            "${vp.name}: ${formatKmType(vp.type)}"
-                        }
-                        val ret = formatKmType(f.returnType)
-                        "${suspendKw}fun $recv${f.name}($params): $ret"
-                    }
                     DecodedKotlin(
                         kindLabel = "File Facade (top-level declarations, mv=${mv.joinToString(".")})",
-                        headerLine = "/* Top-level Kotlin file facade */",
-                        properties = props,
+                        headerLine = "// Top-level Kotlin file facade",
+                        properties = km.properties.take(150).map { p ->
+                            val kw = if (p.isVar) "var" else "val"
+                            val recv = p.receiverParameterType?.let { "${formatKmType(it)}." }.orEmpty()
+                            "$kw $recv${p.name}: ${formatKmType(p.returnType)}"
+                        },
+                        functions = km.functions.take(220).map { f ->
+                            val suspendKw = if (f.isSuspend) "suspend " else ""
+                            val recv = f.receiverParameterType?.let { "${formatKmType(it)}." }.orEmpty()
+                            val params = f.valueParameters.joinToString(", ") { vp ->
+                                "${vp.name}: ${formatKmType(vp.type)}"
+                            }
+                            val ret = formatKmType(f.returnType)
+                            "${suspendKw}fun $recv${f.name}($params): $ret"
+                        },
+                        companionObject = null,
+                        supertypes = emptyList()
+                    )
+                }
+
+                is KotlinClassMetadata.MultiFileClassPart -> {
+                    val km = meta.kmPackage
+                    DecodedKotlin(
+                        kindLabel = "Multi-File Class Part (facade=${meta.facadeClassName})",
+                        headerLine = "// Part of multi-file facade: ${meta.facadeClassName}",
+                        properties = km.properties.take(150).map { p ->
+                            "${if (p.isVar) "var" else "val"} ${p.name}: ${formatKmType(p.returnType)}"
+                        },
+                        functions = km.functions.take(220).map { f ->
+                            val suspendKw = if (f.isSuspend) "suspend " else ""
+                            val params = f.valueParameters.joinToString(", ") { "${it.name}: ${formatKmType(it.type)}" }
+                            "${suspendKw}fun ${f.name}($params): ${formatKmType(f.returnType)}"
+                        },
+                        companionObject = null,
+                        supertypes = emptyList()
+                    )
+                }
+
+                is KotlinClassMetadata.SyntheticClass -> {
+                    val lambda = meta.kmLambda
+                    val funcs = if (lambda != null) {
+                        val f = lambda.function
+                        val params = f.valueParameters.joinToString(", ") { "${it.name}: ${formatKmType(it.type)}" }
+                        listOf("${if (f.isSuspend) "suspend " else ""}fun ${f.name}($params): ${formatKmType(f.returnType)}")
+                    } else {
+                        emptyList()
+                    }
+                    DecodedKotlin(
+                        kindLabel = "Synthetic Class (lambda / suspend state machine)",
+                        headerLine = "// Synthetic compiler-generated Kotlin class",
+                        properties = emptyList(),
                         functions = funcs,
                         companionObject = null,
                         supertypes = emptyList()
                     )
                 }
 
-                else -> null
+                is KotlinClassMetadata.MultiFileClassFacade -> {
+                    DecodedKotlin(
+                        kindLabel = "Multi-File Class Facade",
+                        headerLine = "// Facade combining parts: ${meta.partClassNames.joinToString()}",
+                        properties = emptyList(),
+                        functions = emptyList(),
+                        companionObject = null,
+                        supertypes = emptyList()
+                    )
+                }
+
+                is KotlinClassMetadata.Unknown -> null
             }
         }.getOrNull()
     }
@@ -281,60 +355,75 @@ class KotlinBackend(
         return "$base$args$q"
     }
 
-    private fun buildDecodedKotlinView(
+    private fun buildCombinedKotlinOutput(
         pkg: String,
         simple: String,
-        decoded: DecodedKotlin,
-        classDef: ClassDef,
-        kmFallback: SourceMetadataAnalyzer.KotlinClassMetadata?
+        binaryName: String,
+        parsedMeta: DecodedKotlin?,
+        kmFallback: SourceMetadataAnalyzer.KotlinClassMetadata?,
+        classDef: ClassDef?,
+        jadxCode: String?,
+        jadxDex: String?
     ): String = buildString {
         appendLine("// =====================================================================")
-        appendLine("// ByteLab KotlinBackend — @kotlin.Metadata DECODED DECLARATIONS")
-        appendLine("// Recovered via kotlinx-metadata-jvm (${decoded.kindLabel})")
-        appendLine("// NOT verbatim original .kt source. Method bodies live in Java/Smali.")
+        appendLine("// ByteLab KotlinBackend — @kotlin.Metadata SIGNATURES + DECOMPILED LOGIC")
+        if (parsedMeta != null) {
+            appendLine("// Metadata   : kotlinx-metadata-jvm (${parsedMeta.kindLabel})")
+        }
+        appendLine("// Bytecode   : ${if (jadxCode != null) "JADX 1.5.6 ($jadxDex)" else "Dalvik opcode pseudocode"}")
+        appendLine("// Note       : Reconstructed from compiled DEX — not verbatim original .kt")
         appendLine("// =====================================================================")
         if (kmFallback?.isComposeAnnotated == true) {
-            appendLine("// Compose compiler metadata detected on class/methods.")
+            appendLine("// Compose    : @Composable / @StabilityInferred compiler markers present")
         }
         appendLine()
-        if (pkg.isNotEmpty()) {
-            appendLine("package $pkg")
-            appendLine()
+
+        if (parsedMeta != null) {
+            if (pkg.isNotEmpty()) {
+                appendLine("package $pkg")
+                appendLine()
+            }
+            appendLine("${parsedMeta.headerLine} {")
+            parsedMeta.companionObject?.let {
+                appendLine("    companion object $it")
+            }
+            if (parsedMeta.properties.isNotEmpty()) {
+                appendLine("    // Properties (${parsedMeta.properties.size})")
+                parsedMeta.properties.forEach { appendLine("    $it") }
+            }
+            if (parsedMeta.functions.isNotEmpty()) {
+                appendLine("    // Kotlin Functions (${parsedMeta.functions.size})")
+                parsedMeta.functions.forEach { appendLine("    $it") }
+            }
+            appendLine("}")
+        } else if (classDef != null) {
+            append(buildDexOutlineSummary(pkg, simple, classDef, kmFallback))
         }
-        appendLine("${decoded.headerLine} {")
-        decoded.companionObject?.let {
-            appendLine()
-            appendLine("    companion object $it // detected in @kotlin.Metadata")
-        }
-        if (decoded.properties.isNotEmpty()) {
-            appendLine()
-            appendLine("    // --- Properties (${decoded.properties.size}) ---")
-            decoded.properties.forEach { appendLine("    $it") }
-        }
-        if (decoded.functions.isNotEmpty()) {
-            appendLine()
-            appendLine("    // --- Functions (${decoded.functions.size}) ---")
-            decoded.functions.forEach { appendLine("    $it") }
-        }
-        appendLine("}")
+
         appendLine()
-        appendLine("// DEX backing totals for $simple: ${classDef.fields.count()} fields, ${classDef.methods.count()} methods")
+        appendLine("// ---------------------------------------------------------------------")
+        if (jadxCode != null) {
+            appendLine("// DECOMPILED IMPLEMENTATION BODY (JADX 1.5.6)")
+            appendLine("// ---------------------------------------------------------------------")
+            appendLine(jadxCode)
+        } else if (classDef != null) {
+            appendLine("// DALVIK OPCODE-RECONSTRUCTED IMPLEMENTATION BODY")
+            appendLine("// ---------------------------------------------------------------------")
+            appendLine(DexPseudocodeDecompiler.reconstructClass(classDef, binaryName))
+        }
     }
 
-    private fun buildDexOutlineView(
+    private fun buildDexOutlineSummary(
         pkg: String,
         simple: String,
         classDef: ClassDef,
         km: SourceMetadataAnalyzer.KotlinClassMetadata?
     ): String = buildString {
-        appendLine("// ByteLab KotlinBackend — METADATA-ORIENTED OUTLINE (not original .kt)")
         if (km != null) {
             appendLine("// @kotlin.Metadata(mv=[${km.metadataVersion}], k=${km.kind} /* ${km.kindLabel} */)")
         }
-        appendLine()
         if (pkg.isNotEmpty()) {
-            appendLine("package $pkg")
-            appendLine()
+            appendLine("package $pkg\n")
         }
         val kind = when {
             (classDef.accessFlags and 0x200) != 0 -> "interface"
@@ -343,11 +432,11 @@ class KotlinBackend(
             else -> "class"
         }
         appendLine("$kind $simple {")
-        classDef.fields.take(100).forEach { f ->
+        classDef.fields.take(80).forEach { f ->
             val kw = if ((f.accessFlags and 0x10) != 0) "val" else "var"
             appendLine("    $kw ${f.name}: ${prettyKotlinType(f.type)}")
         }
-        classDef.methods.take(150).forEach { m ->
+        classDef.methods.take(120).forEach { m ->
             val isComposable = m.annotations.any { it.type == "Landroidx/compose/runtime/Composable;" }
             val isSuspend = m.parameterTypes.any { it.toString().contains("kotlin/coroutines/Continuation") }
             val ann = if (isComposable) "    @Composable\n" else ""
@@ -356,8 +445,7 @@ class KotlinBackend(
                 .filterNot { it.type.contains("Continuation") }
                 .mapIndexed { idx, p -> "${p.name ?: "p$idx"}: ${prettyKotlinType(p.type)}" }
                 .joinToString(", ")
-            val ops = m.implementation?.instructions?.count() ?: 0
-            appendLine("${ann}    ${susp}fun ${m.name}($params): ${prettyKotlinType(m.returnType)}  /* $ops ops */")
+            appendLine("${ann}    ${susp}fun ${m.name}($params): ${prettyKotlinType(m.returnType)}")
         }
         appendLine("}")
     }

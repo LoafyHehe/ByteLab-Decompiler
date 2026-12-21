@@ -70,27 +70,59 @@ class ByteLabRepository(
         }
 
         dao.deleteSymbolsForProject(bundle.projectId)
-        val symbols = ArrayList<SymbolEntity>(minOf(bundle.dexClasses.size + fileNodes.size, 2500))
+        val symbols = ArrayList<SymbolEntity>(minOf(bundle.dexClasses.size + fileNodes.size + extraSymbols.size, 8000))
+
+        // Build O(1) lookup indexes to avoid O(N^2) scans on multi-DEX projects
+        val nodesBySimple = HashMap<String, MutableList<ReconstructedNode>>(fileNodes.size)
+        val folderPathByPackage = HashMap<String, String>()
+        for (node in fileNodes) {
+            if (node.kind == NodeKind.DEX_CLASS) {
+                val simpleKey = node.displayName.removeSuffix(".kt.meta").removeSuffix(".java")
+                nodesBySimple.getOrPut(simpleKey) { ArrayList(1) }.add(node)
+            }
+        }
+        for (folder in bundle.nodes) {
+            if (folder.kind == NodeKind.FOLDER) {
+                // Support both compacted dotted segments (App Source/com.foo.bar) and slash segments (com/foo/bar)
+                val seg = folder.displayName
+                if (seg.contains('.')) {
+                    folderPathByPackage[seg] = folder.virtualPath
+                }
+                val slashAsDot = folder.virtualPath
+                    .removePrefix("App Source/")
+                    .removePrefix("Libraries & Framework/")
+                    .removePrefix("app/src/main/kotlin_reconstructed/")
+                    .removePrefix("app/src/main/java_decompiled/")
+                    .removePrefix("decompiled/framework/")
+                    .replace('/', '.')
+                folderPathByPackage.putIfAbsent(slashAsDot, folder.virtualPath)
+            }
+        }
+
         val pkgsAdded = HashSet<String>()
         for (cls in bundle.dexClasses) {
+            val candidates = nodesBySimple[cls.simpleName]
+            val pkgSlash = cls.packageName.replace('.', '/')
+            val matchingNode = candidates?.firstOrNull { candidate ->
+                candidate.parentPath.endsWith(cls.packageName) ||
+                    candidate.virtualPath.contains(pkgSlash) ||
+                    candidate.virtualPath.contains(cls.packageName)
+            }
             if (pkgsAdded.add(cls.packageName)) {
+                val pkgFolderPath = matchingNode?.parentPath
+                    ?: folderPathByPackage[cls.packageName].orEmpty()
                 symbols.add(
                     SymbolEntity(
                         projectId = bundle.projectId,
                         name = cls.packageName.substringAfterLast('.'),
                         qualifiedName = cls.packageName,
                         symbolKind = "PACKAGE",
-                        virtualPath = "",
+                        virtualPath = pkgFolderPath,
                         dexEntryName = cls.dexEntryName,
                         provenance = SourceProvenance.RECONSTRUCTED_METADATA.name,
                         tags = "package ${cls.packageName}"
                     )
                 )
-            }
-            val matchingNode = fileNodes.firstOrNull {
-                it.kind == NodeKind.DEX_CLASS &&
-                    (it.displayName == "${cls.simpleName}.kt.meta" || it.displayName == "${cls.simpleName}.java") &&
-                    it.virtualPath.contains(cls.packageName.replace('.', '/'))
             }
             symbols.add(
                 SymbolEntity(
@@ -132,7 +164,7 @@ class ByteLabRepository(
             )
         }
         if (extraSymbols.isNotEmpty()) {
-            symbols.addAll(extraSymbols.take(1500))
+            symbols.addAll(extraSymbols.take(3500))
         }
         symbols.chunked(250).forEach { chunk ->
             dao.insertSymbols(chunk)
@@ -172,6 +204,12 @@ class ByteLabRepository(
         withContext(Dispatchers.IO) {
             if (node.kind != NodeKind.DEX_CLASS) return@withContext null
             val stripped = node.virtualPath
+                .removePrefix("App Source (Flutter)/")
+                .removePrefix("App Source (JS)/")
+                .removePrefix("App Source/")
+                .removePrefix("Libraries & Framework/")
+                .removePrefix("Unity Assets/")
+                .removePrefix("Godot Project/")
                 .removePrefix("app/src/main/kotlin_reconstructed/")
                 .removePrefix("app/src/main/java_decompiled/")
                 .removePrefix("decompiled/framework/")

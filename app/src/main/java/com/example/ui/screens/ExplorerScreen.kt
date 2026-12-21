@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.Description
@@ -52,8 +58,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +85,7 @@ import com.example.core.engine.ReconstructedNode
 import com.example.data.ProjectEntity
 import com.example.ui.components.CxFolderIcon
 import com.example.ui.components.CxTopBar
+import com.example.ui.components.bounceClick
 import com.example.ui.components.formatBytes
 import com.example.ui.components.provenanceAccent
 import com.example.ui.theme.CxTileCobalt
@@ -87,7 +97,7 @@ import com.example.ui.viewmodel.ExplorerFilter
 /**
  * CX File Explorer-inspired folder browser:
  * flat light-gray top bar with filter dropdown, breadcrumb row + confidence pill,
- * and edge-to-edge white list (or 3-column grid) with warm golden-yellow folder icons.
+ * inline quick filter, and edge-to-edge white list (or 3-column grid) with spring interactions.
  */
 @Composable
 fun ExplorerScreen(
@@ -108,6 +118,7 @@ fun ExplorerScreen(
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenCorpusMemory: () -> Unit,
+    onDeepSearch: (String) -> Unit = { onOpenSearch() },
     modifier: Modifier = Modifier
 ) {
     BackHandler {
@@ -121,6 +132,15 @@ fun ExplorerScreen(
     var isGridView by remember { mutableStateOf(false) }
     var filterMenuOpen by remember { mutableStateOf(false) }
     var overflowOpen by remember { mutableStateOf(false) }
+    var inlineFilter by remember(currentFolderPath, activeFilter) { mutableStateOf("") }
+    val visibleNodes = remember(nodes, inlineFilter) {
+        val q = inlineFilter.trim()
+        if (q.isEmpty()) nodes
+        else nodes.filter {
+            it.displayName.contains(q, ignoreCase = true) ||
+                it.summary.contains(q, ignoreCase = true)
+        }
+    }
 
     val topTitle = when {
         activeProject == null -> "Explorer"
@@ -283,6 +303,7 @@ fun ExplorerScreen(
                     contentDescription = "Home",
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(20.dp)
                         .clickable { onBackHome() }
                 )
@@ -297,6 +318,7 @@ fun ExplorerScreen(
                     contentDescription = "Root",
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(18.dp)
                         .clickable { onFilterSelected(ExplorerFilter.ALL) }
                 )
@@ -330,7 +352,9 @@ fun ExplorerScreen(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.clickable { onFolderClick(target) }
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onFolderClick(target) }
                         )
                     }
                 }
@@ -363,6 +387,79 @@ fun ExplorerScreen(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
+        // Inline quick filter bar for current folder / filter view + 1-tap Deep Search jump
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = inlineFilter,
+                onValueChange = { inlineFilter = it },
+                placeholder = {
+                    Text(
+                        text = if (currentFolderPath.isEmpty()) "Filter folders & files…" else "Filter ${currentFolderPath.substringAfterLast('/')}…",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (inlineFilter.isNotEmpty()) {
+                        IconButton(onClick = { inlineFilter = "" }) {
+                            Icon(Icons.Rounded.Clear, contentDescription = "Clear filter", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                textStyle = MaterialTheme.typography.bodySmall,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("explorer_inline_filter")
+            )
+            if (inlineFilter.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .bounceClick(pressedScale = 0.93f) { onDeepSearch(inlineFilter.trim()) }
+                        .testTag("explorer_deep_search_button")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "All APK",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
         if (isExporting) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             Text(
@@ -373,54 +470,69 @@ fun ExplorerScreen(
             )
         }
 
-        if (isLoading) {
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(40.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(28.dp))
-            }
-        } else if (nodes.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No entries match this filter.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else if (isGridView) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                items(nodes, key = { it.virtualPath }) { node ->
-                    ExplorerGridTile(
-                        node = node,
-                        fileSizeUnit = fileSizeUnit,
-                        onClick = {
-                            if (node.kind == NodeKind.FOLDER) onFolderClick(node.virtualPath)
-                            else onFileClick(node)
-                        }
-                    )
+        AnimatedContent(
+            targetState = isLoading to isGridView,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+            label = "explorer_view_mode",
+            modifier = Modifier.fillMaxSize()
+        ) { (loadingState, gridState) ->
+            when {
+                loadingState -> {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    }
                 }
-            }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(nodes, key = { it.virtualPath }) { node ->
-                    ExplorerNodeRow(
-                        node = node,
-                        fileSizeUnit = fileSizeUnit,
-                        onClick = {
-                            if (node.kind == NodeKind.FOLDER) onFolderClick(node.virtualPath)
-                            else onFileClick(node)
+                visibleNodes.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (inlineFilter.isNotBlank()) "No items matching \"$inlineFilter\" in this folder. Tap \"All APK\" to search everywhere." else "No entries match this filter.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+                gridState -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(visibleNodes, key = { it.virtualPath }) { node ->
+                            ExplorerGridTile(
+                                node = node,
+                                fileSizeUnit = fileSizeUnit,
+                                modifier = Modifier.animateItem(),
+                                onClick = {
+                                    if (node.kind == NodeKind.FOLDER) onFolderClick(node.virtualPath)
+                                    else onFileClick(node)
+                                }
+                            )
                         }
-                    )
+                    }
+                }
+                else -> {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(visibleNodes, key = { it.virtualPath }) { node ->
+                            ExplorerNodeRow(
+                                node = node,
+                                fileSizeUnit = fileSizeUnit,
+                                modifier = Modifier.animateItem(),
+                                onClick = {
+                                    if (node.kind == NodeKind.FOLDER) onFolderClick(node.virtualPath)
+                                    else onFileClick(node)
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -444,14 +556,15 @@ private fun folderGlyphFor(name: String): ImageVector? {
 private fun ExplorerNodeRow(
     node: ReconstructedNode,
     fileSizeUnit: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val (provColor, _) = provenanceAccent(node.provenance)
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag("node_row_${node.displayName}")
-            .clickable(onClick = onClick)
+            .bounceClick(pressedScale = 0.96f, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
@@ -504,7 +617,7 @@ private fun ExplorerNodeRow(
                 )
                 Spacer(modifier = Modifier.height(1.dp))
                 val subtitle = if (node.kind == NodeKind.FOLDER) {
-                    "Directory"
+                    node.summary.ifBlank { "Directory" }
                 } else {
                     "${formatBytes(node.sizeBytes, fileSizeUnit)} • ${node.provenance.shortLabel}"
                 }
@@ -537,14 +650,15 @@ private fun ExplorerNodeRow(
 private fun ExplorerGridTile(
     node: ReconstructedNode,
     fileSizeUnit: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .testTag("node_grid_${node.displayName}")
-            .clickable(onClick = onClick)
+            .bounceClick(pressedScale = 0.92f, onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

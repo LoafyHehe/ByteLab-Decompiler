@@ -28,6 +28,7 @@ import com.example.BuildConfig
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.security.SecurityManager
 import com.example.ui.components.CxTopBar
+import com.example.ui.components.bounceClick
 
 /**
  * CX File Explorer-inspired flat Settings screen with blue section headers and hairline dividers.
@@ -148,7 +149,7 @@ private fun SettingsRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag)
-            .clickable(onClick = onClick)
+            .bounceClick(pressedScale = 0.97f, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
         Text(
@@ -179,7 +180,7 @@ private fun SettingsCheckboxRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag)
-            .clickable { onCheckedChange(!checked) }
+            .bounceClick(pressedScale = 0.97f) { onCheckedChange(!checked) }
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween

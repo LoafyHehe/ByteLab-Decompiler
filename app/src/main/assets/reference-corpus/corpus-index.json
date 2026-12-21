@@ -65,9 +65,9 @@
       "frameworkHint": "Kotlin Android",
       "compileStatus": "Source Fixture Ready (CI Gradle target)",
       "language": "Kotlin",
-      "expectedDirectories": ["app/src/main/kotlin_reconstructed", "app/src/main/res", "app/src/main/AndroidManifest.xml"],
+      "expectedDirectories": ["App Source", "Resources", "AndroidManifest.xml"],
       "sampleHighlights": ["Data classes", "Interfaces & inheritance", "Extension functions", "Coroutines", "Resource references"],
-      "provenanceExpectation": "Metadata-oriented Kotlin declarations from @kotlin.Metadata + Java/Smali bytecode for bodies."
+      "provenanceExpectation": "Combined @kotlin.Metadata signatures + JADX/Dalvik decompiled method bodies."
     },
     {
       "id": "java-native",
@@ -75,9 +75,9 @@
       "frameworkHint": "Java Android",
       "compileStatus": "Source Fixture Ready (CI Gradle target)",
       "language": "Java",
-      "expectedDirectories": ["app/src/main/java_decompiled", "app/src/main/res", "app/src/main/AndroidManifest.xml"],
+      "expectedDirectories": ["App Source", "Resources", "AndroidManifest.xml"],
       "sampleHighlights": ["Multiple packages", "Interfaces & inheritance", "Nested classes", "Fields & methods"],
-      "provenanceExpectation": "Decompiled Java via JADX with Smali fallback; comments/locals stripped at compile time."
+      "provenanceExpectation": "Decompiled Java via JADX with Dalvik pseudocode fallback; comments stripped at compile time."
     },
     {
       "id": "jetpack-compose",
@@ -85,9 +85,9 @@
       "frameworkHint": "Jetpack Compose",
       "compileStatus": "Source Fixture Ready (CI Gradle target)",
       "language": "Kotlin + Compose",
-      "expectedDirectories": ["app/src/main/kotlin_reconstructed", "app/src/main/res", "app/src/main/AndroidManifest.xml"],
+      "expectedDirectories": ["App Source", "Resources", "AndroidManifest.xml"],
       "sampleHighlights": ["Multiple @Composable screens", "Navigation", "ViewModel StateFlow", "Material 3", "Theme tokens"],
-      "provenanceExpectation": "Compose compiler markers, @StabilityInferred metadata, Kotlin signatures, and JADX/Smali bodies."
+      "provenanceExpectation": "Compose compiler markers, @StabilityInferred metadata, Kotlin signatures, and JADX/Dalvik bodies."
     },
     {
       "id": "flutter",
@@ -95,7 +95,7 @@
       "frameworkHint": "Flutter",
       "compileStatus": "Source Fixture Ready (CI Flutter optional)",
       "language": "Dart (AOT)",
-      "expectedDirectories": ["flutter_reconstructed", "app/src/main/jniLibs", "app/src/main/AndroidManifest.xml"],
+      "expectedDirectories": ["App Source (Flutter)", "Native Libraries", "AndroidManifest.xml"],
       "sampleHighlights": ["Multiple widgets", "Navigation routes", "Assets & pubspec.yaml", "Dart AOT snapshot markers"],
       "provenanceExpectation": "Original Dart source unavailable in AOT libapp.so; assets, manifests, and ELF symbols exposed."
     },
@@ -105,7 +105,7 @@
       "frameworkHint": "React Native",
       "compileStatus": "Source Fixture Ready (CI Node optional)",
       "language": "JS / TS / Hermes",
-      "expectedDirectories": ["app/src/main/assets", "app/src/main/jniLibs", "app/src/main/AndroidManifest.xml"],
+      "expectedDirectories": ["Assets", "Native Libraries", "AndroidManifest.xml"],
       "sampleHighlights": ["Components", "Navigation", "Native Android bridge", "Bundled JS / Hermes header"],
       "provenanceExpectation": "Exposes JS bundles (flagged minified/transformed) or Hermes HBC binary metadata."
     },
@@ -115,7 +115,7 @@
       "frameworkHint": "Unity",
       "compileStatus": "Not Compiled (requires Unity license)",
       "language": "C# (IL2CPP / Mono)",
-      "expectedDirectories": ["Assets_reconstructed", "app/src/main/jniLibs", "app/src/main/AndroidManifest.xml"],
+      "expectedDirectories": ["Unity Assets", "Native Libraries", "AndroidManifest.xml"],
       "sampleHighlights": ["C# MonoBehaviour script", "Scene metadata", "Prefab YAML", "ProjectSettings"],
       "provenanceExpectation": "Distinguishes IL2CPP metadata headers from Mono managed CIL assemblies honestly."
     },
@@ -125,7 +125,7 @@
       "frameworkHint": "Godot",
       "compileStatus": "Source Fixture Ready (CI Godot optional)",
       "language": "GDScript / PCK",
-      "expectedDirectories": ["godot_project", "app/src/main/jniLibs"],
+      "expectedDirectories": ["Godot Project", "Native Libraries"],
       "sampleHighlights": ["GDScript controller", "Scene (.tscn)", "Resource (.tres)", "project.godot"],
       "provenanceExpectation": "Recovers plain-text config/scripts where packaged; parses GDPC PCK version & resource index."
     },
@@ -135,7 +135,7 @@
       "frameworkHint": "Native C++",
       "compileStatus": "Source Fixture Ready (CI NDK/CMake target)",
       "language": "C / C++ (ELF)",
-      "expectedDirectories": ["app/src/main/jniLibs"],
+      "expectedDirectories": ["Native Libraries"],
       "sampleHighlights": ["JNI_OnLoad", "C++ header & source", "CMakeLists.txt", "ELF DT_NEEDED dependencies"],
       "provenanceExpectation": "ELF architecture, symbols, JNI entrypoints, and debug flags; no fabricated C++ bodies."
     }
