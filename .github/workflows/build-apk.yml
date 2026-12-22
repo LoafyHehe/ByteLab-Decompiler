@@ -392,7 +392,14 @@ jobs:
           cargo build --release --locked --bin bytelab-cli
 
       - name: Run Desktop Kotlin unit tests & prepare jpackage libs
-        run: .\gradlew.bat :desktop:test :desktop:prepareJpackageInput --stacktrace
+        shell: pwsh
+        run: |
+          if (Test-Path ".\gradlew.bat") {
+            .\gradlew.bat :desktop:test :desktop:prepareJpackageInput --stacktrace
+          } else {
+            & "$env:JAVA_HOME\bin\java.exe" -Xmx64m -Xms64m "-Dorg.gradle.appname=gradlew" -jar gradle\wrapper\gradle-wrapper.jar :desktop:test :desktop:prepareJpackageInput --stacktrace
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Generate Windows app icon (.ico)
         shell: pwsh
@@ -415,26 +422,25 @@ jobs:
           if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-          $iconArgs = @()
+          $jpackageArgs = @(
+            "--type", "app-image",
+            "--name", "ByteLab",
+            "--app-version", "1.0.0",
+            "--vendor", "ByteLab Contributors",
+            "--input", $inputDir,
+            "--dest", $outDir,
+            "--main-jar", "desktop.jar",
+            "--main-class", "com.example.desktop.ByteLabDesktopMainKt",
+            "--java-options", "-Xmx1536m",
+            "--java-options", "-Dsun.java2d.d3d=false",
+            "--java-options", "-Dsun.java2d.noddraw=true",
+            "--java-options", "-Djava.library.path=`$APPDIR"
+          )
           if (Test-Path "desktop\build\bytelab.ico") {
-            $iconArgs = @("--icon", "desktop\build\bytelab.ico")
+            $jpackageArgs += @("--icon", "desktop\build\bytelab.ico")
           }
 
-          & jpackage `
-            --type app-image `
-            --name ByteLab `
-            --app-version "1.0.0" `
-            --vendor "ByteLab Contributors" `
-            --input $inputDir `
-            --dest $outDir `
-            --main-jar desktop.jar `
-            --main-class com.example.desktop.ByteLabDesktopMainKt `
-            --java-options "-Xmx1536m" `
-            --java-options "-Dsun.java2d.d3d=false" `
-            --java-options "-Dsun.java2d.noddraw=true" `
-            --java-options "-Djava.library.path=`$APPDIR" `
-            @iconArgs
-
+          & "$env:JAVA_HOME\bin\jpackage.exe" @jpackageArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           Copy-Item "native-rust\target\release\bytelab_core.dll" -Destination "$outDir\ByteLab\bytelab_core.dll" -Force
