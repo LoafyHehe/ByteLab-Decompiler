@@ -678,11 +678,18 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 ExplorerFilter.METADATA -> repo.getNodesByProvenance(pid, SourceProvenance.RECONSTRUCTED_METADATA)
                 ExplorerFilter.NATIVE -> repo.getNodesByKinds(
                     pid,
-                    listOf(NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY, NodeKind.DOTNET_ASSEMBLY)
+                    listOf(
+                        NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY,
+                        NodeKind.DOTNET_ASSEMBLY, NodeKind.CPP_UNIT, NodeKind.CPP_HEADER,
+                        NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE
+                    )
                 )
                 ExplorerFilter.ASSETS -> repo.getNodesByKinds(
                     pid,
-                    listOf(NodeKind.ASSET, NodeKind.FLUTTER_AOT, NodeKind.GODOT_PCK, NodeKind.JS_BUNDLE, NodeKind.PLIST)
+                    listOf(
+                        NodeKind.ASSET, NodeKind.FLUTTER_AOT, NodeKind.GODOT_PCK,
+                        NodeKind.JS_BUNDLE, NodeKind.PLIST, NodeKind.FLASH_SWF, NodeKind.ELECTRON_FILE
+                    )
                 )
             }
             _explorerNodes.value = result

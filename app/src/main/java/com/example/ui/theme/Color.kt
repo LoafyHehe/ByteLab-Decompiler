@@ -30,6 +30,7 @@ val CxTileTeal = Color(0xFF00897B)
 val CxTileCrimson = Color(0xFFD32F2F)
 val CxTileCobalt = Color(0xFF2E5EA8)
 val CxTileAmber = Color(0xFFF5A623)
+val CxTileEmerald = Color(0xFF059669)
 
 // Dark Workbench Palette (Optional toggle in Settings)
 val ObsidianCanvas = Color(0xFF0A0F1A)

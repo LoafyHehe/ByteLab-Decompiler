@@ -281,6 +281,7 @@ dependencies {
   implementation(libs.kotlin.metadata.jvm)
   implementation(libs.shizuku.api)
   implementation(libs.shizuku.provider)
+  implementation(libs.cfr)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

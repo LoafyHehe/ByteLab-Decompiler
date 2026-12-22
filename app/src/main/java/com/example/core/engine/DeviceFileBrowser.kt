@@ -573,11 +573,15 @@ class DeviceFileBrowser(private val context: Context) {
         private const val PREFS_NAME = "bytelab_device_mounts"
         private const val KEY_MOUNTED_TREES = "mounted_trees_json"
 
-        private val APK_EXTS = setOf("apk", "apks", "xapk", "aab", "dex")
-        private val DOTNET_EXTS = setOf("dll", "exe", "winmd")
+        private val APK_EXTS = setOf("apk", "apks", "xapk", "apkm", "aab", "aar", "dex")
+        private val DOTNET_EXTS = setOf("dll", "exe", "winmd", "fs", "fsi", "fsx", "vb")
         private val IOS_EXTS = setOf("ipa", "dylib", "mobileprovision", "plist")
-        private val ARCHIVE_EXTS = setOf("zip", "jar", "so", "pck")
-        private val BINARY_EXTENSIONS = APK_EXTS + DOTNET_EXTS + setOf("ipa", "dylib", "zip", "jar", "so", "pck")
+        private val ARCHIVE_EXTS = setOf(
+            "zip", "jar", "war", "ear", "class", "so", "pck",
+            "py", "pyc", "pyo", "lua", "luac", "lub", "swf", "asar",
+            "cpp", "cc", "c", "hpp", "h", "rs", "go"
+        )
+        private val BINARY_EXTENSIONS = APK_EXTS + DOTNET_EXTS + IOS_EXTS + ARCHIVE_EXTS
 
         fun isInspectableBinary(name: String): Boolean {
             val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
@@ -597,19 +601,33 @@ class DeviceFileBrowser(private val context: Context) {
 
         fun categoryBadgeFor(name: String): String? {
             return when (name.substringAfterLast('.', "").lowercase(Locale.US)) {
-                "apk", "apks", "xapk" -> "APK"
+                "apk", "apks", "xapk", "apkm" -> "APK"
                 "aab" -> "AAB"
+                "aar" -> "AAR"
                 "dex" -> "DEX"
                 "dll" -> "DLL"
                 "exe" -> "EXE"
                 "winmd" -> "WINMD"
+                "fs", "fsi", "fsx" -> "F#"
+                "vb" -> "VB"
+                "class" -> "CLASS"
+                "jar" -> "JAR"
+                "war" -> "WAR"
+                "ear" -> "EAR"
+                "py", "pyc", "pyo" -> "PY"
+                "lua", "luac", "lub" -> "LUA"
+                "swf" -> "SWF"
+                "asar" -> "ASAR"
+                "rs" -> "RUST"
+                "go" -> "GO"
+                "cpp", "cc", "c", "hpp", "h" -> "C++"
                 "ipa" -> "IPA"
                 "dylib" -> "DYLIB"
                 "plist" -> "PLIST"
                 "mobileprovision" -> "PROV"
                 "so" -> "ELF"
                 "pck" -> "PCK"
-                "zip", "jar" -> "ZIP"
+                "zip" -> "ZIP"
                 else -> null
             }
         }

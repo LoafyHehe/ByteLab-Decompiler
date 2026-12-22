@@ -47,6 +47,7 @@ slf4jAndroid = "1.7.36"
 kotlinxSerializationJson = "1.8.1"
 kotlinMetadataJvm = "2.1.20"
 shizuku = "13.1.5"
+cfr = "0.152"
 
 
 [libraries]
@@ -111,6 +112,7 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlin-metadata-jvm = { group = "org.jetbrains.kotlin", name = "kotlin-metadata-jvm", version.ref = "kotlinMetadataJvm" }
 shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
 shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
+cfr = { group = "org.benf", name = "cfr", version.ref = "cfr" }
 
 
 [plugins]

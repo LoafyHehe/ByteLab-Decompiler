@@ -192,8 +192,9 @@ class SourceReconstructionEngine(
                 var manifestInfo: AxmlDecoder.ManifestInfo? = null
                 val diagnostics = ArrayList<String>()
                 if (signals.hasManifest && isZip) {
+                    val mfPath = if (entries.any { it.path == "AndroidManifest.xml" }) "AndroidManifest.xml" else "base/manifest/AndroidManifest.xml"
                     runCatching {
-                        val mfRead = archiveReader.readEntryBounded(localFile, "AndroidManifest.xml", 128 * 1024)
+                        val mfRead = archiveReader.readEntryBounded(localFile, mfPath, 128 * 1024)
                         val xml = AxmlDecoder.decode(mfRead.bytes)
                         manifestInfo = AxmlDecoder.extractManifestSummary(xml)
                     }.onFailure { err ->
@@ -282,56 +283,320 @@ class SourceReconstructionEngine(
                             diagnostics.add("DEX index warning (${dexEntry.path}): ${err.message ?: err::class.simpleName}")
                         }
                     }
+                } else if (isZip && signals.nestedApkEntries.isNotEmpty()) {
+                    // Split-APK bundle (.xapk, .apks, .apkm): unpack base/split APKs and index their DEX files
+                    onProgress(AnalysisProgress.Working("Unpacking Split APKs", "Scanning nested APK modules…", 0.38f))
+                    val extraction = JvmClassIndexer.extractNestedApksIfNeeded(
+                        bundleFile = localFile,
+                        entries = entries,
+                        cacheDir = tempDexDir,
+                        archiveReader = archiveReader,
+                        isCancelled = { !jobContext.isActive }
+                    )
+                    for ((idx, nestedApk) in extraction.nestedApkFiles.withIndex()) {
+                        jobContext.ensureActive()
+                        runCatching {
+                            val subEntries = archiveReader.listEntriesLazily(nestedApk)
+                            if (manifestInfo == null && subEntries.any { it.path == "AndroidManifest.xml" }) {
+                                val mfRead = archiveReader.readEntryBounded(nestedApk, "AndroidManifest.xml", 128 * 1024)
+                                manifestInfo = AxmlDecoder.extractManifestSummary(AxmlDecoder.decode(mfRead.bytes))
+                            }
+                            subEntries.filter { !it.isDirectory && it.path.matches(Regex("""^classes\d*\.dex$""")) }
+                                .take(8)
+                                .forEach { subDex ->
+                                    val dexKey = "${nestedApk.name}_${subDex.path}"
+                                    val outDex = File(tempDexDir, dexKey)
+                                    archiveReader.extractEntryToFileBounded(
+                                        archiveFile = nestedApk,
+                                        entryPath = subDex.path,
+                                        destinationFile = outDex,
+                                        isCancelled = { !jobContext.isActive }
+                                    )
+                                    val remainingHints = (MAX_TOTAL_MEMBER_HINTS - collectedMemberHints.size).coerceAtLeast(0)
+                                    val summary = dexParser.indexDexFile(
+                                        dexFile = outDex,
+                                        dexEntryName = dexKey,
+                                        maxClasses = MAX_CLASSES_PER_DEX_BUDGET,
+                                        maxMemberHints = minOf(MAX_MEMBER_HINTS_PER_DEX, remainingHints),
+                                        onClassBatch = ::acceptClassBatch,
+                                        onStringSample = { if (stringSamples.size < 400) stringSamples.addAll(it.take(80)) },
+                                        onMemberHints = { hints ->
+                                            if (collectedMemberHints.size < MAX_TOTAL_MEMBER_HINTS) {
+                                                collectedMemberHints.addAll(hints.take(MAX_TOTAL_MEMBER_HINTS - collectedMemberHints.size))
+                                            }
+                                        }
+                                    )
+                                    dexSummaries.add(summary)
+                                }
+                        }.onFailure { err ->
+                            diagnostics.add("Nested APK warning (${extraction.nestedArchivePaths.getOrNull(idx)}): ${err.message}")
+                        }
+                    }
                 }
                 dexParser.releaseCachedDex()
 
-                // Inspect .NET C# DLL/EXE & Native PE binaries (standalone or archive-packaged)
-                val dotNetAssemblies = ArrayList<ProjectStructureReconstructor.DotNetAssemblyTreeInput>()
-                if (!isZip && (dotNetParser.isPeFile(localFile) ||
-                        localFile.name.endsWith(".dll", ignoreCase = true) ||
-                        localFile.name.endsWith(".exe", ignoreCase = true))
-                ) {
-                    onProgress(AnalysisProgress.Working("Parsing PE / CLR", "Inspecting ${localFile.name}…", 0.58f))
-                    runCatching {
-                        val peRes = dotNetParser.parseBoundedFile(localFile)
-                        if (peRes.isValidPe) {
-                            dotNetAssemblies.add(
-                                ProjectStructureReconstructor.DotNetAssemblyTreeInput(
-                                    archivePath = localFile.name,
-                                    fileSizeBytes = fileSize,
-                                    inspection = peRes
-                                )
-                            )
-                            stringSamples.addAll(peRes.printableStrings.take(60))
+                // JVM Bytecode (.class, .jar, .war, .ear, .aar classes.jar)
+                val jvmClasses = ArrayList<JvmClassIndexer.JvmClassInfo>()
+                val lowerName = localFile.name.lowercase()
+                if (!isZip && (lowerName.endsWith(".class") || runCatching {
+                        localFile.inputStream().use { inp ->
+                            val b = ByteArray(4)
+                            inp.read(b) == 4 && JvmClassIndexer.isClassFile(b)
                         }
-                    }.onFailure { err ->
-                        diagnostics.add("PE parse warning: ${err.message ?: err::class.simpleName}")
+                    }.getOrDefault(false))
+                ) {
+                    onProgress(AnalysisProgress.Working("Indexing JVM Class", "Parsing ${localFile.name}…", 0.54f))
+                    runCatching {
+                        val bytes = localFile.readBytes()
+                        JvmClassIndexer.parseClassMetadata(bytes, localFile.name, fileSize)?.let { jvmClasses.add(it) }
                     }
-                } else if (isZip && signals.peAssemblies.isNotEmpty() && signals.dexEntries.isEmpty()) {
-                    // Standalone ZIP containing .dll / .exe files
-                    signals.peAssemblies.take(12).forEach { peEntry ->
+                } else if (isZip && (signals.jvmClassEntries.isNotEmpty() || signals.nestedJarEntries.isNotEmpty()) && signals.dexEntries.isEmpty()) {
+                    onProgress(AnalysisProgress.Working("Indexing JVM Bytecode", "Scanning .class / .jar entries…", 0.54f))
+                    runCatching {
+                        jvmClasses.addAll(JvmClassIndexer.indexJvmArchive(localFile, entries, archiveReader))
+                    }.onFailure { err ->
+                        diagnostics.add("JVM archive index warning: ${err.message ?: err::class.simpleName}")
+                    }
+                }
+                jvmClasses.take(2000).forEach { jCls ->
+                    val root = if (jCls.isFrameworkCode) "Libraries & Framework/JVM" else "App Source (Java)"
+                    val pkgPath = jCls.packageName.ifBlank { "default_package" }
+                    platformSymbols.add(
+                        PlatformSymbolHint(
+                            name = jCls.simpleName,
+                            qualifiedName = jCls.binaryName,
+                            kind = "JVM_CLASS",
+                            virtualPath = "$root/$pkgPath/${jCls.simpleName}.java",
+                            sourcePath = jCls.rawPath,
+                            provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                            tags = "java jvm class ${jCls.packageName} ${jCls.javaVersionLabel}"
+                        )
+                    )
+                }
+
+                // Standalone Python / Lua / Flash SWF / Electron ASAR
+                var pythonCount = signals.pythonEntries.size
+                var pythonVersionLabel: String? = null
+                var luaCount = signals.luaEntries.size
+                var luaVersionLabel: String? = null
+                val swfInputs = ArrayList<ProjectStructureReconstructor.SwfTreeInput>()
+                var asarInput: ProjectStructureReconstructor.AsarTreeInput? = null
+                var mutableEntries = entries
+
+                if (!isZip) {
+                    when {
+                        lowerName.endsWith(".pyc") || lowerName.endsWith(".pyo") -> {
+                            pythonCount = 1
+                            runCatching {
+                                val b = localFile.inputStream().use { inp ->
+                                    val arr = ByteArray(64)
+                                    val n = inp.read(arr).coerceAtLeast(0)
+                                    arr.copyOf(n)
+                                }
+                                pythonVersionLabel = PythonBytecodeParser.parsePyc(b).pythonVersion
+                            }
+                        }
+                        lowerName.endsWith(".py") -> pythonCount = 1
+                        lowerName.endsWith(".luac") || lowerName.endsWith(".lub") -> {
+                            luaCount = 1
+                            runCatching {
+                                val b = localFile.inputStream().use { inp ->
+                                    val arr = ByteArray(64)
+                                    val n = inp.read(arr).coerceAtLeast(0)
+                                    arr.copyOf(n)
+                                }
+                                luaVersionLabel = LuaBytecodeParser.parseLuaBytecode(b).versionLabel
+                            }
+                        }
+                        lowerName.endsWith(".lua") -> luaCount = 1
+                        lowerName.endsWith(".swf") -> {
+                            onProgress(AnalysisProgress.Working("Parsing Flash SWF", "Extracting ABC tags & media…", 0.56f))
+                            runCatching {
+                                val swfRes = SwfParser.parseSwf(localFile.readBytes())
+                                if (swfRes.isValidSwf) {
+                                    swfInputs += ProjectStructureReconstructor.SwfTreeInput(localFile.name, swfRes)
+                                }
+                            }
+                        }
+                        lowerName.endsWith(".asar") || AsarArchiveParser.isAsarFile(localFile) -> {
+                            onProgress(AnalysisProgress.Working("Unpacking Electron ASAR", "Reading Chromium Pickle header…", 0.56f))
+                            val asarRes = AsarArchiveParser.parseAsar(localFile)
+                            if (asarRes.isValidAsar) {
+                                asarInput = ProjectStructureReconstructor.AsarTreeInput(asarRes)
+                                val asarMeta = asarRes.entries.map { ae ->
+                                    ArchiveEntryMeta(ae.path, ae.size, ae.size, 0L, 0, isDirectory = false)
+                                }
+                                pythonCount += asarMeta.count { it.path.endsWith(".py", true) || it.path.endsWith(".pyc", true) }
+                                luaCount += asarMeta.count { it.path.endsWith(".lua", true) || it.path.endsWith(".luac", true) }
+                            }
+                        }
+                    }
+                } else if (signals.swfEntries.isNotEmpty()) {
+                    signals.swfEntries.take(4).forEach { swfEntry ->
                         runCatching {
-                            val bytes = archiveReader.readEntryBounded(localFile, peEntry.path, DotNetPeParser.MAX_PE_INSPECT_BYTES).bytes
-                            val peRes = dotNetParser.parseBytes(bytes)
-                            if (peRes.isValidPe) {
-                                dotNetAssemblies.add(
-                                    ProjectStructureReconstructor.DotNetAssemblyTreeInput(
-                                        archivePath = peEntry.path,
-                                        fileSizeBytes = peEntry.uncompressedSize.coerceAtLeast(bytes.size.toLong()),
-                                        inspection = peRes
-                                    )
-                                )
+                            val bytes = archiveReader.readEntryBounded(localFile, swfEntry.path, 8 * 1024 * 1024).bytes
+                            val res = SwfParser.parseSwf(bytes)
+                            if (res.isValidSwf) {
+                                swfInputs += ProjectStructureReconstructor.SwfTreeInput(swfEntry.path, res)
                             }
                         }
                     }
                 }
 
-                // Index C# classes & methods into searchable platform symbols
+                // Sample embedded .pyc/.luac versions inside archives
+                if (isZip && pythonVersionLabel == null) {
+                    val pycEntry = signals.pythonEntries.firstOrNull { it.path.endsWith(".pyc", true) || it.path.endsWith(".pyo", true) }
+                    if (pycEntry != null) {
+                        runCatching {
+                            val head = archiveReader.readEntryBounded(localFile, pycEntry.path, 64).bytes
+                            pythonVersionLabel = PythonBytecodeParser.parsePyc(head).pythonVersion
+                        }
+                    }
+                }
+                if (isZip && luaVersionLabel == null) {
+                    val luacEntry = signals.luaEntries.firstOrNull { it.path.endsWith(".luac", true) || it.path.endsWith(".lub", true) }
+                    if (luacEntry != null) {
+                        runCatching {
+                            val head = archiveReader.readEntryBounded(localFile, luacEntry.path, 64).bytes
+                            luaVersionLabel = LuaBytecodeParser.parseLuaBytecode(head).versionLabel
+                        }
+                    }
+                }
+
+                // Inspect .NET (C#/F#/VB) DLL/EXE & Native Windows PE (Go/Rust/C++) binaries
+                val dotNetAssemblies = ArrayList<ProjectStructureReconstructor.DotNetAssemblyTreeInput>()
+                val nativePeInputs = ArrayList<ProjectStructureReconstructor.NativePeTreeInput>()
+                val peByteBlobs = ArrayList<Triple<String, Long, ByteArray>>()
+
+                if (!isZip && (dotNetParser.isPeFile(localFile) ||
+                        lowerName.endsWith(".dll") ||
+                        lowerName.endsWith(".exe"))
+                ) {
+                    onProgress(AnalysisProgress.Working("Parsing PE / CLR", "Inspecting ${localFile.name}…", 0.58f))
+                    runCatching {
+                        val len = fileSize.coerceAtMost(DotNetPeParser.MAX_PE_INSPECT_BYTES.toLong()).toInt()
+                        val bytes = localFile.inputStream().use { inp ->
+                            val b = ByteArray(len)
+                            var off = 0
+                            while (off < len) {
+                                val r = inp.read(b, off, len - off)
+                                if (r <= 0) break
+                                off += r
+                            }
+                            if (off == len) b else b.copyOf(off)
+                        }
+                        peByteBlobs += Triple(localFile.name, fileSize, bytes)
+                    }.onFailure { err ->
+                        diagnostics.add("PE read warning: ${err.message ?: err::class.simpleName}")
+                    }
+                } else if (isZip && signals.peAssemblies.isNotEmpty() && signals.dexEntries.isEmpty()) {
+                    signals.peAssemblies.take(12).forEach { peEntry ->
+                        runCatching {
+                            val bytes = archiveReader.readEntryBounded(localFile, peEntry.path, DotNetPeParser.MAX_PE_INSPECT_BYTES).bytes
+                            peByteBlobs += Triple(peEntry.path, peEntry.uncompressedSize.coerceAtLeast(bytes.size.toLong()), bytes)
+                        }
+                    }
+                }
+
+                val dotNetDialectLabels = ArrayList<String>()
+                for ((pePath, peSize, peBytes) in peByteBlobs) {
+                    runCatching {
+                        val dotRes = dotNetParser.parseBytes(peBytes)
+                        if (dotRes.isValidPe && dotRes.isManagedDotNet) {
+                            dotNetAssemblies.add(
+                                ProjectStructureReconstructor.DotNetAssemblyTreeInput(
+                                    archivePath = pePath,
+                                    fileSizeBytes = peSize,
+                                    inspection = dotRes
+                                )
+                            )
+                            val dialect = DotNetDialectReconstructor.detectLanguage(dotRes)
+                            dotNetDialectLabels += dialect.label
+                            stringSamples.addAll(dotRes.printableStrings.take(60))
+                        } else if (dotRes.isValidPe) {
+                            val peInfo = com.example.core.engine.pe.PeBinaryAnalyzer.analyze(peBytes)
+                            if (peInfo != null) {
+                                val pdbInfo = loadCompanionPdbForEngine(localFile, isZip, entries, pePath, peInfo)
+                                val goAnalysis = com.example.core.engine.pe.GoAndRustPeAnalyzer.analyzeGo(peBytes, peInfo)
+                                val rustAnalysis = com.example.core.engine.pe.GoAndRustPeAnalyzer.analyzeRust(peInfo, pdbInfo)
+                                val rtti = com.example.core.engine.pe.CppSymbolDemangler.recoverRttiClasses(peBytes, peInfo)
+                                val funcs = com.example.core.engine.pe.CppControlFlowLifter.discoverFunctions(peBytes, peInfo, pdbInfo, goAnalysis)
+                                nativePeInputs += ProjectStructureReconstructor.NativePeTreeInput(
+                                    archivePath = pePath,
+                                    fileSizeBytes = peSize,
+                                    peInfo = peInfo,
+                                    pdbInfo = pdbInfo,
+                                    goAnalysis = goAnalysis,
+                                    rustAnalysis = rustAnalysis,
+                                    rttiClasses = rtti,
+                                    discoveredFunctionCount = funcs.size
+                                )
+                                stringSamples.addAll(peInfo.stringsByRva.values.take(60))
+
+                                // Index recovered native/Go/Rust symbols for Search
+                                val binName = pePath.substringAfterLast('/')
+                                val targetPath = when {
+                                    goAnalysis.isGoBinary -> "${binName}.go"
+                                    rustAnalysis.isRustBinary -> "${binName}.rs"
+                                    else -> "${binName}.cpp"
+                                }
+                                val kindStr = when {
+                                    goAnalysis.isGoBinary -> "GO_FUNC"
+                                    rustAnalysis.isRustBinary -> "RUST_FN"
+                                    else -> "CPP_FUNC"
+                                }
+                                val symProv = if (pdbInfo != null || goAnalysis.functions.isNotEmpty()) {
+                                    SourceProvenance.DECOMPILED_REPRESENTATION
+                                } else {
+                                    SourceProvenance.GENERATED_APPROXIMATION
+                                }
+                                funcs.take(400).forEach { fn ->
+                                    if (platformSymbols.size < 2500) {
+                                        platformSymbols.add(
+                                            PlatformSymbolHint(
+                                                name = fn.name.substringBefore('(').substringAfterLast("::").substringAfterLast('.'),
+                                                qualifiedName = fn.name,
+                                                kind = kindStr,
+                                                virtualPath = targetPath,
+                                                sourcePath = pePath,
+                                                provenance = symProv,
+                                                tags = "pe native ${peInfo.machineLabel} $pePath"
+                                            )
+                                        )
+                                    }
+                                }
+                                rtti.take(80).forEach { cls ->
+                                    platformSymbols.add(
+                                        PlatformSymbolHint(
+                                            name = cls.className.substringAfterLast("::"),
+                                            qualifiedName = cls.className,
+                                            kind = "CPP_CLASS",
+                                            virtualPath = "C_C++ Recovered/${binName.substringBeforeLast('.')}.hpp",
+                                            sourcePath = pePath,
+                                            provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                                            tags = "cpp rtti class ${cls.rttiScheme}"
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }.onFailure { err ->
+                        diagnostics.add("PE parse warning ($pePath): ${err.message ?: err::class.simpleName}")
+                    }
+                }
+
+                // Index .NET (C#/F#/VB) classes & methods into searchable platform symbols
                 dotNetAssemblies.forEach { asm ->
+                    val dialect = DotNetDialectReconstructor.detectLanguage(asm.inspection)
+                    val rootFolder = when (dialect) {
+                        DotNetDialectReconstructor.DotNetLanguage.FSHARP -> "App Source (F#)"
+                        DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC -> "App Source (VB)"
+                        DotNetDialectReconstructor.DotNetLanguage.CSHARP -> "App Source (C#)"
+                    }
                     asm.inspection.types.take(500).forEach { t ->
                         val nsPath = if (t.namespace.isBlank()) "Global" else t.namespace
                         val safeSimple = t.name.replace(Regex("""[<>`:/*?\\]"""), "_")
-                        val vPath = "App Source (C#)/$nsPath/$safeSimple.cs"
+                        val vPath = "$rootFolder/$nsPath/$safeSimple.${dialect.extension}"
                         platformSymbols.add(
                             PlatformSymbolHint(
                                 name = t.name,
@@ -340,7 +605,7 @@ class SourceReconstructionEngine(
                                 virtualPath = vPath,
                                 sourcePath = asm.archivePath,
                                 provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
-                                tags = "csharp dotnet class ${t.namespace} ${asm.archivePath}"
+                                tags = "${dialect.label} dotnet class ${t.namespace} ${asm.archivePath}"
                             )
                         )
                         t.methods.take(16).forEach { m ->
@@ -353,11 +618,30 @@ class SourceReconstructionEngine(
                                         virtualPath = vPath,
                                         sourcePath = asm.archivePath,
                                         provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
-                                        tags = "csharp method ${t.name} ${m.returnType}"
+                                        tags = "${dialect.label} method ${t.name} ${m.returnType}"
                                     )
                                 )
                             }
                         }
+                    }
+                }
+
+                // Index Flash ActionScript classes & Electron/Python/Lua files into platformSymbols
+                swfInputs.forEach { swf ->
+                    swf.parseResult.abcScripts.take(250).forEach { abc ->
+                        val safePkg = abc.packageName.replace('.', '/').ifBlank { "default" }
+                        val safeCls = abc.className.replace(Regex("""[^A-Za-z0-9_$-]"""), "_")
+                        platformSymbols.add(
+                            PlatformSymbolHint(
+                                name = abc.className,
+                                qualifiedName = if (abc.packageName.isBlank()) abc.className else "${abc.packageName}.${abc.className}",
+                                kind = "ACTIONSCRIPT",
+                                virtualPath = "Flash (SWF)/Scripts/$safePkg/$safeCls.as",
+                                sourcePath = swf.archivePath,
+                                provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                                tags = "flash swf actionscript as3"
+                            )
+                        )
                     }
                 }
 
@@ -466,9 +750,13 @@ class SourceReconstructionEngine(
                 }
 
                 val managedDotNetCount = dotNetAssemblies.count { it.inspection.isManagedDotNet }
-                val nativePeCount = dotNetAssemblies.count { !it.inspection.isManagedDotNet }
+                val nativePeCount = nativePeInputs.size
+                val goBinaryCount = nativePeInputs.count { it.goAnalysis.isGoBinary }
+                val rustBinaryCount = nativePeInputs.count { it.rustAnalysis.isRustBinary }
                 val iosSwiftCount = iosInput?.machO?.swiftSymbols?.size ?: 0
                 val iosObjcCount = iosInput?.machO?.objcClasses?.size ?: 0
+                val flashScriptCount = swfInputs.sumOf { it.parseResult.abcScripts.size + it.parseResult.as12Scripts.size }
+                val fileExt = localFile.extension.lowercase()
 
                 onProgress(AnalysisProgress.Working("Detecting Stack", "Running language & framework fingerprints…", 0.78f))
                 val langResult = languageDetector.detect(
@@ -478,7 +766,17 @@ class SourceReconstructionEngine(
                     managedDotNetCount = managedDotNetCount,
                     nativePeCount = nativePeCount,
                     iosSwiftCount = iosSwiftCount,
-                    iosObjcCount = iosObjcCount
+                    iosObjcCount = iosObjcCount,
+                    jvmClassCount = jvmClasses.size,
+                    pythonCount = pythonCount,
+                    pythonVersionLabel = pythonVersionLabel,
+                    luaCount = luaCount,
+                    luaVersionLabel = luaVersionLabel,
+                    dotNetDialectLabels = dotNetDialectLabels,
+                    flashScriptCount = flashScriptCount,
+                    isAsar = asarInput != null,
+                    goBinaryCount = goBinaryCount,
+                    rustBinaryCount = rustBinaryCount
                 )
                 val fwResult = frameworkDetector.detect(
                     signals = signals,
@@ -487,28 +785,45 @@ class SourceReconstructionEngine(
                     managedDotNetCount = managedDotNetCount,
                     nativePeCount = nativePeCount,
                     iosLinkedDylibs = iosInput?.machO?.linkedDylibs.orEmpty(),
-                    isIosMachO = iosInput?.machO?.isValidMachO == true
+                    isIosMachO = iosInput?.machO?.isValidMachO == true,
+                    jvmClassCount = jvmClasses.size,
+                    pythonCount = pythonCount,
+                    luaCount = luaCount,
+                    dotNetDialectLabels = dotNetDialectLabels,
+                    isSwf = swfInputs.isNotEmpty(),
+                    isAsar = asarInput != null,
+                    electronVersion = asarInput?.parseResult?.electronVersion,
+                    goBinaryCount = goBinaryCount,
+                    rustBinaryCount = rustBinaryCount,
+                    fileExt = fileExt
                 )
 
                 onProgress(AnalysisProgress.Working("Reconstructing Tree", "Building developer-oriented layout…", 0.88f))
                 val nodes = structureReconstructor.reconstruct(
                     projectId = projectId,
-                    entries = entries,
+                    entries = mutableEntries,
                     dexClasses = allClasses,
                     signals = signals,
                     framework = fwResult,
                     dotNetAssemblies = dotNetAssemblies,
-                    iosInput = iosInput
+                    iosInput = iosInput,
+                    jvmClasses = jvmClasses,
+                    nativePeInputs = nativePeInputs,
+                    swfInputs = swfInputs,
+                    asarInput = asarInput
                 )
 
                 val confidence = confidenceAnalyzer.evaluate(signals, fwResult, dexSummaries, nodes)
                 val pkgName = manifestInfo?.packageName
                     ?: iosInput?.plistInfo?.bundleId?.takeIf { it.isNotBlank() }
+                    ?: asarInput?.parseResult?.packageName?.takeIf { it.isNotBlank() }
                     ?: dotNetAssemblies.firstOrNull { it.inspection.isManagedDotNet }?.inspection?.assemblyName?.takeIf { it.isNotBlank() }
                     ?: allClasses.firstOrNull { !it.isFrameworkCode }?.packageName
+                    ?: jvmClasses.firstOrNull { !it.isFrameworkCode }?.packageName?.takeIf { it.isNotBlank() }
                     ?: localFile.nameWithoutExtension
                 val verName = manifestInfo?.versionName
                     ?: iosInput?.plistInfo?.shortVersion?.takeIf { it.isNotBlank() }
+                    ?: asarInput?.parseResult?.packageVersion?.takeIf { it.isNotBlank() }
                     ?: dotNetAssemblies.firstOrNull { it.inspection.isManagedDotNet }?.inspection?.assemblyVersion?.takeIf { it.isNotBlank() }
                     ?: "—"
 
@@ -680,6 +995,36 @@ class SourceReconstructionEngine(
         val corpusVersion: String,
         val evidence: List<String>
     )
+
+    private fun loadCompanionPdbForEngine(
+        workspaceFile: File,
+        isZip: Boolean,
+        entries: List<ArchiveEntryMeta>,
+        pePath: String,
+        peInfo: com.example.core.engine.pe.PeBinaryAnalyzer.PeBinaryInfo
+    ): com.example.core.engine.pe.PdbReader.PdbInfo? {
+        val candidates = buildList {
+            peInfo.debugPdb?.pdbPath?.takeIf { it.isNotBlank() }?.let { add(it.replace('\\', '/').substringAfterLast('/')) }
+            add("${pePath.substringBeforeLast('.').substringAfterLast('/')}.pdb")
+        }.distinct()
+
+        return if (isZip) {
+            val pdbEntry = entries.firstOrNull { entry ->
+                !entry.isDirectory && entry.path.endsWith(".pdb", ignoreCase = true) &&
+                    candidates.any { cand -> entry.path.endsWith(cand, ignoreCase = true) }
+            } ?: entries.firstOrNull { !it.isDirectory && it.path.endsWith(".pdb", ignoreCase = true) }
+            if (pdbEntry != null) {
+                val read = archiveReader.readEntryBounded(workspaceFile, pdbEntry.path, 12 * 1024 * 1024)
+                com.example.core.engine.pe.PdbReader.parse(read.bytes, peInfo)
+            } else null
+        } else {
+            val parent = workspaceFile.parentFile ?: return null
+            val pdbFile = candidates.firstNotNullOfOrNull { name ->
+                File(parent, name).takeIf { it.exists() && it.isFile && it.length() <= 16L * 1024 * 1024 }
+            } ?: return null
+            com.example.core.engine.pe.PdbReader.parse(pdbFile.readBytes(), peInfo)
+        }
+    }
 
     companion object {
         private const val MAX_DEX_FILES_INDEXED = 24

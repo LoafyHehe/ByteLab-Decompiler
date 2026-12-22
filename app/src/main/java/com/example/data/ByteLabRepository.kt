@@ -145,10 +145,12 @@ class ByteLabRepository(
         for (node in fileNodes) {
             if (node.kind == NodeKind.DEX_CLASS) continue
             val sKind = when (node.kind) {
-                NodeKind.DOTNET_CLASS -> "CLASS"
+                NodeKind.DOTNET_CLASS, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB, NodeKind.JVM_CLASS -> "CLASS"
+                NodeKind.CPP_UNIT, NodeKind.CPP_HEADER, NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE -> "SOURCE"
+                NodeKind.PYTHON_MODULE, NodeKind.LUA_SCRIPT, NodeKind.ACTIONSCRIPT -> "SCRIPT"
                 NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> "NATIVE_LIB"
                 NodeKind.IOS_SYMBOL -> "CLASS"
-                NodeKind.ASSET, NodeKind.FLUTTER_AOT -> "ASSET"
+                NodeKind.ELECTRON_FILE, NodeKind.ASSET, NodeKind.FLUTTER_AOT, NodeKind.FLASH_SWF -> "ASSET"
                 NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.RESOURCE_TABLE, NodeKind.PLIST -> "RESOURCE"
                 else -> "FILE"
             }

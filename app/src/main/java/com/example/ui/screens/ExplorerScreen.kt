@@ -88,8 +88,10 @@ import com.example.ui.components.CxTopBar
 import com.example.ui.components.bounceClick
 import com.example.ui.components.formatBytes
 import com.example.ui.components.provenanceAccent
+import com.example.ui.theme.CxTileAmber
 import com.example.ui.theme.CxTileCobalt
 import com.example.ui.theme.CxTileCrimson
+import com.example.ui.theme.CxTileEmerald
 import com.example.ui.theme.CxTilePurple
 import com.example.ui.theme.CxTileTeal
 import com.example.ui.viewmodel.ExplorerFilter
@@ -579,20 +581,30 @@ private fun ExplorerNodeRow(
                 )
             } else {
                 val icon = when (node.kind) {
-                    NodeKind.DEX_CLASS, NodeKind.DOTNET_CLASS, NodeKind.IOS_SYMBOL -> Icons.Rounded.Code
+                    NodeKind.DEX_CLASS, NodeKind.DOTNET_CLASS, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB,
+                    NodeKind.JVM_CLASS, NodeKind.PYTHON_MODULE, NodeKind.LUA_SCRIPT, NodeKind.ACTIONSCRIPT,
+                    NodeKind.CPP_UNIT, NodeKind.CPP_HEADER, NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE,
+                    NodeKind.IOS_SYMBOL, NodeKind.SCRIPT_SOURCE -> Icons.Rounded.Code
                     NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.PLIST -> Icons.Rounded.Description
                     NodeKind.NATIVE_LIB, NodeKind.DOTNET_ASSEMBLY, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> Icons.Rounded.Memory
                     NodeKind.GRADLE_META, NodeKind.UNITY_META -> Icons.Rounded.DataObject
                     NodeKind.RESOURCE_TABLE -> Icons.Rounded.Security
+                    NodeKind.FLASH_SWF, NodeKind.ELECTRON_FILE -> Icons.Rounded.Archive
                     else -> Icons.AutoMirrored.Rounded.InsertDriveFile
                 }
                 val tint = when (node.kind) {
                     NodeKind.DEX_CLASS -> if (node.summary.contains("@Metadata") || node.summary.contains("Kotlin")) CxTilePurple else CxTileTeal
-                    NodeKind.DOTNET_CLASS -> CxTilePurple
+                    NodeKind.DOTNET_CLASS, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB -> CxTilePurple
+                    NodeKind.JVM_CLASS -> CxTileTeal
+                    NodeKind.PYTHON_MODULE -> CxTileCobalt
+                    NodeKind.LUA_SCRIPT -> CxTileCobalt
+                    NodeKind.ACTIONSCRIPT, NodeKind.FLASH_SWF -> CxTileAmber
+                    NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE, NodeKind.CPP_UNIT, NodeKind.CPP_HEADER -> CxTileCrimson
                     NodeKind.IOS_SYMBOL -> CxTileCobalt
                     NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> CxTileCrimson
                     NodeKind.DOTNET_ASSEMBLY -> CxTileTeal
                     NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.PLIST -> CxTileCobalt
+                    NodeKind.ELECTRON_FILE -> CxTileEmerald
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Box(
@@ -674,15 +686,24 @@ private fun ExplorerGridTile(
             Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = when (node.kind) {
-                        NodeKind.DEX_CLASS, NodeKind.DOTNET_CLASS, NodeKind.IOS_SYMBOL -> Icons.Rounded.Code
+                        NodeKind.DEX_CLASS, NodeKind.DOTNET_CLASS, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB,
+                        NodeKind.JVM_CLASS, NodeKind.PYTHON_MODULE, NodeKind.LUA_SCRIPT, NodeKind.ACTIONSCRIPT,
+                        NodeKind.CPP_UNIT, NodeKind.CPP_HEADER, NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE,
+                        NodeKind.IOS_SYMBOL, NodeKind.SCRIPT_SOURCE -> Icons.Rounded.Code
                         NodeKind.NATIVE_LIB, NodeKind.DOTNET_ASSEMBLY, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> Icons.Rounded.Memory
                         NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.PLIST -> Icons.Rounded.Description
+                        NodeKind.FLASH_SWF, NodeKind.ELECTRON_FILE -> Icons.Rounded.Archive
                         else -> Icons.AutoMirrored.Rounded.InsertDriveFile
                     },
                     contentDescription = node.kind.label,
                     tint = when (node.kind) {
-                        NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> CxTileCrimson
-                        NodeKind.DOTNET_CLASS -> CxTilePurple
+                        NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY,
+                        NodeKind.CPP_UNIT, NodeKind.CPP_HEADER, NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE -> CxTileCrimson
+                        NodeKind.DOTNET_CLASS, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB -> CxTilePurple
+                        NodeKind.JVM_CLASS -> CxTileTeal
+                        NodeKind.PYTHON_MODULE, NodeKind.LUA_SCRIPT -> CxTileCobalt
+                        NodeKind.FLASH_SWF, NodeKind.ACTIONSCRIPT -> CxTileAmber
+                        NodeKind.ELECTRON_FILE -> CxTileEmerald
                         else -> CxTileCobalt
                     },
                     modifier = Modifier.size(34.dp)

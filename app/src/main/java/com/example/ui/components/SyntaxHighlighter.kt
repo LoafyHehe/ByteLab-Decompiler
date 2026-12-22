@@ -32,7 +32,21 @@ object SyntaxHighlighter {
         "int", "long", "uint", "ulong", "float", "double", "byte", "char", "void",
         "fun", "suspend", "val", "var", "return", "if", "else", "when", "for",
         "while", "try", "catch", "finally", "extends", "implements", "new", "extern",
-        "func", "const", "let", "export", "default", "function", "override", "companion"
+        "func", "const", "let", "export", "default", "function", "override", "companion",
+        // Python
+        "def", "elif", "lambda", "pass", "yield", "raise", "with", "from", "None", "True", "False",
+        // Lua
+        "local", "then", "end", "nil", "repeat", "until",
+        // Visual Basic
+        "Sub", "Function", "Dim", "As", "Imports", "Namespace", "Module", "Structure", "Inherits", "Shared", "ByVal", "ByRef", "Nothing",
+        // Rust
+        "fn", "mut", "pub", "impl", "crate", "trait", "type", "match", "mod", "use", "self", "Self", "unsafe", "where",
+        // Go
+        "go", "select", "chan",
+        // C / C++ / Modern
+        "template", "typename", "constexpr", "nullptr", "sizeof", "decltype", "explicit", "friend", "inline", "auto",
+        // F#
+        "mutable", "member", "inherit", "rec"
     )
 
     private val smaliDirectives = setOf(
@@ -49,7 +63,10 @@ object SyntaxHighlighter {
         val numberColor = if (darkTheme) Color(0xFFFDA4AF) else CxTileCrimson
 
         val trimmed = line.trimStart()
-        if (trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith("<!--") || trimmed.startsWith("/*") || trimmed.startsWith("*")) {
+        if (trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith(";") ||
+            trimmed.startsWith("'") || trimmed.startsWith("--") ||
+            trimmed.startsWith("<!--") || trimmed.startsWith("/*") || trimmed.startsWith("*")
+        ) {
             return AnnotatedString(line, spanStyle = SpanStyle(color = commentColor))
         }
         return buildAnnotatedString {

@@ -14,7 +14,17 @@ class FrameworkDetector(
         managedDotNetCount: Int = 0,
         nativePeCount: Int = 0,
         iosLinkedDylibs: List<String> = emptyList(),
-        isIosMachO: Boolean = false
+        isIosMachO: Boolean = false,
+        jvmClassCount: Int = 0,
+        pythonCount: Int = 0,
+        luaCount: Int = 0,
+        dotNetDialectLabels: List<String> = emptyList(),
+        isSwf: Boolean = false,
+        isAsar: Boolean = false,
+        electronVersion: String? = null,
+        goBinaryCount: Int = 0,
+        rustBinaryCount: Int = 0,
+        fileExt: String = ""
     ): FrameworkDetectionResult {
         val scores = LinkedHashMap<String, Float>()
         val evidence = ArrayList<String>()
@@ -24,9 +34,61 @@ class FrameworkDetector(
         val kotlinClasses = dexSummaries.sumOf { it.kotlinAnnotatedCount }
         val hasComposeString = stringSamples.any { it.contains("androidx.compose") || it.contains("androidx/compose") }
 
+        if (isAsar) {
+            val label = if (!electronVersion.isNullOrBlank()) "Electron (v$electronVersion)" else "Electron App (.asar)"
+            scores[label] = 0.98f
+            evidence.add("Electron ASAR Chromium Pickle archive detected")
+        }
+
+        if (isSwf || signals.swfEntries.isNotEmpty()) {
+            scores["Adobe Flash (SWF / ActionScript)"] = 0.97f
+            evidence.add("Flash SWF container & ActionScript bytecode tags detected")
+        }
+
+        if (jvmClassCount > 0 && dexSummaries.isEmpty()) {
+            val label = when {
+                signals.isWar || fileExt == "war" -> "Java Web Archive (WAR)"
+                signals.isEar || fileExt == "ear" -> "Java Enterprise (EAR)"
+                signals.isAar || fileExt == "aar" -> "Android Library (AAR)"
+                fileExt == "class" -> "JVM Class Bytecode"
+                else -> "Java Archive (JAR)"
+            }
+            scores[label] = 0.97f
+            evidence.add("$jvmClassCount JVM bytecode class(es) indexed for CFR decompilation")
+        }
+
+        if (signals.nestedApkEntries.isNotEmpty()) {
+            scores["Split Android Bundle (${fileExt.uppercase().ifBlank { "XAPK" }})"] = 0.96f
+            evidence.add("${signals.nestedApkEntries.size} split/base APK(s) discovered inside bundle")
+        } else if (signals.isAab || fileExt == "aab") {
+            scores["Android App Bundle (AAB)"] = 0.96f
+            evidence.add("AAB module layout (base/dex/) detected")
+        }
+
+        if (pythonCount > 0) {
+            scores["Python Runtime / Bytecode"] = 0.96f
+            evidence.add("$pythonCount Python script/bytecode module(s) detected")
+        }
+
+        if (luaCount > 0) {
+            scores["Lua VM / Bytecode"] = 0.95f
+            evidence.add("$luaCount Lua script/chunk module(s) detected")
+        }
+
         if (managedDotNetCount > 0 && dexSummaries.isEmpty()) {
-            scores[".NET / C# Assembly"] = 0.98f
-            evidence.add("Managed CLI/.NET BSJB metadata header verified")
+            val label = when {
+                dotNetDialectLabels.any { it.contains("F#") } -> ".NET / F# Assembly"
+                dotNetDialectLabels.any { it.contains("Visual Basic") } -> ".NET / Visual Basic Assembly"
+                else -> ".NET / C# Assembly"
+            }
+            scores[label] = 0.98f
+            evidence.add("Managed CLI/.NET BSJB metadata header verified ($label)")
+        } else if (goBinaryCount > 0 && dexSummaries.isEmpty()) {
+            scores["Compiled Go Binary (PE)"] = 0.96f
+            evidence.add("Go buildinfo / .gopclntab function table verified")
+        } else if (rustBinaryCount > 0 && dexSummaries.isEmpty()) {
+            scores["Compiled Rust Binary (PE)"] = 0.95f
+            evidence.add("Rust panic / Cargo crate / symbol metadata verified")
         } else if (nativePeCount > 0 && dexSummaries.isEmpty()) {
             scores["Native Windows PE (C/C++)"] = 0.94f
             evidence.add("Unmanaged PE32/PE32+ binary without .NET CLR header")

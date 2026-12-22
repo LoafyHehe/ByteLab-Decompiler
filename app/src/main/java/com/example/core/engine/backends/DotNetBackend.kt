@@ -2,6 +2,7 @@ package com.example.core.engine.backends
 
 import com.example.core.engine.BackendType
 import com.example.core.engine.DexClassSummary
+import com.example.core.engine.DotNetDialectReconstructor
 import com.example.core.engine.DotNetPeParser
 import com.example.core.engine.NodeKind
 import com.example.core.engine.ReconstructedNode
@@ -12,25 +13,26 @@ import com.example.core.engine.StreamingArchiveReader
 import java.io.File
 
 /**
- * Specialized .NET / C# PE (DLL & EXE) reconstruction backend.
- * - For managed .NET assemblies: decompiles individual C# classes (TypeDefs + CIL bodies)
- *   or presents assembly metadata streams & references.
- * - For unmanaged native PE binaries (C/C++): inspects PE headers, sections, imports, and
- *   exports without fabricating C++ bodies.
+ * Specialized .NET (C#, F#, Visual Basic) PE (DLL & EXE) and source reconstruction backend.
+ * - For managed .NET assemblies: decompiles individual types (TypeDefs + CIL bodies) into
+ *   C#, F#, or Visual Basic based on detected runtime references and requested backend.
+ * - For original `.fs` / `.fsi` / `.fsx` / `.vb` source files: returns verbatim source.
  */
 class DotNetBackend(
     private val archiveReader: StreamingArchiveReader,
-    private val peParser: DotNetPeParser = DotNetPeParser()
-) : ReconstructionBackend {
-
+    private val peParser: DotNetPeParser = DotNetPeParser(),
     override val type: BackendType = BackendType.DOTNET
+) : ReconstructionBackend {
 
     override fun supports(node: ReconstructedNode): Boolean =
         node.kind == NodeKind.DOTNET_CLASS ||
+            node.kind == NodeKind.DOTNET_FSHARP ||
+            node.kind == NodeKind.DOTNET_VB ||
             node.kind == NodeKind.DOTNET_ASSEMBLY ||
             node.kind == NodeKind.PE_NATIVE ||
             node.rawArchivePath?.endsWith(".dll", ignoreCase = true) == true ||
-            node.rawArchivePath?.endsWith(".exe", ignoreCase = true) == true
+            node.rawArchivePath?.endsWith(".exe", ignoreCase = true) == true ||
+            node.rawArchivePath?.let(::isFSharpOrVbSource) == true
 
     override suspend fun reconstruct(
         workspaceArchive: File,
@@ -42,6 +44,24 @@ class DotNetBackend(
         val beforeKb = ResourceManager.measureUsedHeapKb()
         val rawPath = node.rawArchivePath ?: workspaceArchive.name
 
+        if (isFSharpOrVbSource(rawPath) && node.kind != NodeKind.DOTNET_CLASS && node.kind != NodeKind.DOTNET_ASSEMBLY) {
+            val bytes = readPeBytesBounded(workspaceArchive, rawPath)
+            val text = if (bytes.isNotEmpty()) String(bytes, Charsets.UTF_8) else "// Unable to read source $rawPath"
+            val langLabel = if (rawPath.lowercase().endsWith(".vb")) "Visual Basic" else "F#"
+            return ReconstructionOutput(
+                backend = type,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = text,
+                provenance = SourceProvenance.ORIGINAL_SOURCE,
+                confidence = 0.99f,
+                metadataNotes = listOf("Original $langLabel source file embedded in archive/file."),
+                availableBackends = listOf(type, BackendType.RAW_INFO),
+                durationMs = System.currentTimeMillis() - startMs,
+                peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
+            )
+        }
+
         val bytes = readPeBytesBounded(workspaceArchive, rawPath)
         if (bytes.isEmpty()) {
             return ReconstructionOutput(
@@ -51,17 +71,36 @@ class DotNetBackend(
                 content = "// Unable to read PE bytes from $rawPath",
                 provenance = SourceProvenance.GENERATED_APPROXIMATION,
                 confidence = 0.2f,
-                availableBackends = listOf(BackendType.DOTNET, BackendType.RAW_INFO),
+                availableBackends = listOf(type, BackendType.RAW_INFO),
                 isFallbackStub = true,
                 durationMs = System.currentTimeMillis() - startMs
             )
         }
 
         val parsed = peParser.parseBytes(bytes)
+        val detectedDialect = DotNetDialectReconstructor.detectLanguage(parsed)
+        val effectiveBackend = when (type) {
+            BackendType.FSHARP -> DotNetDialectReconstructor.DotNetLanguage.FSHARP
+            BackendType.VISUAL_BASIC -> DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC
+            else -> when (node.kind) {
+                NodeKind.DOTNET_FSHARP -> DotNetDialectReconstructor.DotNetLanguage.FSHARP
+                NodeKind.DOTNET_VB -> DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC
+                else -> if (type == BackendType.DOTNET && parsed.isManagedDotNet) detectedDialect else DotNetDialectReconstructor.DotNetLanguage.CSHARP
+            }
+        }
 
-        if (node.kind == NodeKind.DOTNET_CLASS) {
+        if (node.kind == NodeKind.DOTNET_CLASS || node.kind == NodeKind.DOTNET_FSHARP || node.kind == NodeKind.DOTNET_VB) {
             val typeFullName = extractTypeFullName(node)
-            val content = peParser.decompileTypeToCSharp(bytes, typeFullName)
+            val content = when (effectiveBackend) {
+                DotNetDialectReconstructor.DotNetLanguage.FSHARP ->
+                    DotNetDialectReconstructor.renderTypeAsFSharp(peParser, bytes, parsed, typeFullName)
+                DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC ->
+                    DotNetDialectReconstructor.renderTypeAsVisualBasic(peParser, bytes, parsed, typeFullName)
+                DotNetDialectReconstructor.DotNetLanguage.CSHARP ->
+                    peParser.decompileTypeToCSharp(bytes, typeFullName)
+                else ->
+                    peParser.decompileTypeToCSharp(bytes, typeFullName)
+            }
             return ReconstructionOutput(
                 backend = type,
                 title = node.displayName,
@@ -74,20 +113,25 @@ class DotNetBackend(
                 },
                 confidence = if (parsed.isManagedDotNet) 0.88f else 0.35f,
                 metadataNotes = listOf(
-                    "Reconstructed from .NET #~ TypeDef/MethodDef tables & CIL evaluation stack (${parsed.clrVersion})."
+                    "Reconstructed from .NET #~ TypeDef/MethodDef tables & CIL evaluation stack (${parsed.clrVersion}) as ${effectiveBackend.label}."
                 ),
-                availableBackends = listOf(BackendType.DOTNET, BackendType.RAW_INFO),
+                availableBackends = listOf(BackendType.DOTNET, BackendType.FSHARP, BackendType.VISUAL_BASIC, BackendType.RAW_INFO).distinct(),
                 durationMs = System.currentTimeMillis() - startMs,
                 peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
             )
         }
 
         val overview = peParser.renderPeOverview(bytes, parsed, label = rawPath)
+        val dialectBanner = if (parsed.isManagedDotNet) {
+            "// Detected .NET Language Dialect: ${detectedDialect.label}\n\n"
+        } else {
+            ""
+        }
         return ReconstructionOutput(
             backend = type,
             title = node.displayName,
             virtualPath = node.virtualPath,
-            content = overview,
+            content = dialectBanner + overview,
             provenance = if (parsed.isManagedDotNet) {
                 SourceProvenance.RECONSTRUCTED_METADATA
             } else {
@@ -95,11 +139,15 @@ class DotNetBackend(
             },
             confidence = if (parsed.isManagedDotNet) 0.86f else 0.72f,
             metadataNotes = if (parsed.isManagedDotNet) {
-                listOf("Managed .NET CLR assembly (${parsed.types.size} types discovered).")
+                listOf("Managed ${detectedDialect.label} CLR assembly (${parsed.types.size} types discovered).")
             } else {
-                listOf("Unmanaged native PE (C/C++) binary: headers, sections, imports & exports only.")
+                listOf("Unmanaged native PE binary: headers, sections, imports & exports.")
             },
-            availableBackends = listOf(BackendType.DOTNET, BackendType.RAW_INFO),
+            availableBackends = if (parsed.isManagedDotNet) {
+                listOf(BackendType.DOTNET, BackendType.FSHARP, BackendType.VISUAL_BASIC, BackendType.RAW_INFO).distinct()
+            } else {
+                listOf(BackendType.CPP_DECOMPILER, BackendType.GO_BINARY, BackendType.RUST_BINARY, BackendType.RAW_INFO)
+            },
             durationMs = System.currentTimeMillis() - startMs,
             peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
         )
@@ -130,7 +178,16 @@ class DotNetBackend(
         if (summaryHint.isNotEmpty() && !summaryHint.contains(' ')) return summaryHint
         return node.virtualPath
             .removePrefix("App Source (C#)/")
+            .removePrefix("App Source (F#)/")
+            .removePrefix("App Source (VB)/")
             .replace('/', '.')
             .removeSuffix(".cs")
+            .removeSuffix(".fs")
+            .removeSuffix(".vb")
+    }
+
+    private fun isFSharpOrVbSource(path: String): Boolean {
+        val lower = path.lowercase()
+        return lower.endsWith(".fs") || lower.endsWith(".fsi") || lower.endsWith(".fsx") || lower.endsWith(".vb")
     }
 }

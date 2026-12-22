@@ -13,7 +13,17 @@ class LanguageDetector {
         managedDotNetCount: Int = 0,
         nativePeCount: Int = 0,
         iosSwiftCount: Int = 0,
-        iosObjcCount: Int = 0
+        iosObjcCount: Int = 0,
+        jvmClassCount: Int = 0,
+        pythonCount: Int = 0,
+        pythonVersionLabel: String? = null,
+        luaCount: Int = 0,
+        luaVersionLabel: String? = null,
+        dotNetDialectLabels: List<String> = emptyList(),
+        flashScriptCount: Int = 0,
+        isAsar: Boolean = false,
+        goBinaryCount: Int = 0,
+        rustBinaryCount: Int = 0
     ): LanguageDetectionResult {
         val scores = LinkedHashMap<String, Float>()
         val evidence = ArrayList<String>()
@@ -34,14 +44,63 @@ class LanguageDetector {
             evidence.add("${dexSummaries.size} DEX file(s) with $totalClasses indexed class defs")
         }
 
-        if (managedDotNetCount > 0) {
+        if (jvmClassCount > 0) {
+            scores["Java (JVM Bytecode)"] = 0.96f
+            evidence.add("$jvmClassCount JVM .class file(s) parsed (CFR bytecode decompiler)")
+        }
+
+        if (pythonCount > 0) {
+            val label = pythonVersionLabel?.let { "Python ($it)" } ?: "Python"
+            scores[label] = 0.96f
+            evidence.add("$pythonCount Python script/bytecode module(s) detected${pythonVersionLabel?.let { " ($it)" } ?: ""}")
+        }
+
+        if (luaCount > 0) {
+            val label = luaVersionLabel?.let { "Lua ($it)" } ?: "Lua"
+            scores[label] = 0.95f
+            evidence.add("$luaCount Lua script/bytecode chunk(s) detected${luaVersionLabel?.let { " ($it)" } ?: ""}")
+        }
+
+        if (signals.fsharpSources.isNotEmpty() || dotNetDialectLabels.any { it.contains("F#", ignoreCase = true) }) {
+            scores["F# (.NET)"] = 0.97f
+            evidence.add("F# source or FSharp.Core .NET assembly detected")
+        }
+        if (signals.vbSources.isNotEmpty() || dotNetDialectLabels.any { it.contains("Visual Basic", ignoreCase = true) }) {
+            scores["Visual Basic (.NET)"] = 0.97f
+            evidence.add("Visual Basic source or Microsoft.VisualBasic .NET assembly detected")
+        }
+
+        if (managedDotNetCount > 0 &&
+            dotNetDialectLabels.none { it.contains("F#") || it.contains("Visual Basic") }
+        ) {
             scores["C# (.NET IL)"] = 0.97f
             evidence.add("$managedDotNetCount managed .NET CLR assembly / BSJB metadata table(s) parsed")
         }
 
-        if (nativePeCount > 0) {
+        if (goBinaryCount > 0) {
+            scores["Go (Windows PE)"] = 0.95f
+            evidence.add("$goBinaryCount compiled Go PE binary with .gopclntab / buildinfo detected")
+        }
+
+        if (rustBinaryCount > 0) {
+            scores["Rust (Windows PE)"] = 0.94f
+            evidence.add("$rustBinaryCount compiled Rust PE binary with panic/crate/symbol metadata detected")
+        }
+
+        val pureCppPeCount = (nativePeCount - goBinaryCount - rustBinaryCount).coerceAtLeast(0)
+        if (pureCppPeCount > 0) {
             scores["C / C++ (Windows PE)"] = if (managedDotNetCount > 0) 0.45f else 0.92f
-            evidence.add("$nativePeCount unmanaged Windows PE binary (no CLR header — native machine code)")
+            evidence.add("$pureCppPeCount unmanaged Windows PE binary (PE/PDB/RTTI/x86 CFG lifter)")
+        }
+
+        if (flashScriptCount > 0 || signals.swfEntries.isNotEmpty()) {
+            scores["ActionScript (Flash SWF)"] = 0.96f
+            evidence.add("Flash SWF container inspected ($flashScriptCount ActionScript / ABC tags)")
+        }
+
+        if (isAsar) {
+            scores["JavaScript / TypeScript (Electron)"] = 0.95f
+            evidence.add("Electron ASAR archive unpacked")
         }
 
         if (signals.isIosIpa || iosSwiftCount > 0 || iosObjcCount > 0) {
@@ -87,7 +146,18 @@ class LanguageDetector {
         }
 
         if (scores.isEmpty() && signals.originalTextSources.isNotEmpty()) {
-            scores["Plain-text Source"] = 0.95f
+            val firstLower = signals.originalTextSources.first().path.lowercase()
+            val guessed = when {
+                firstLower.endsWith(".rs") -> "Rust"
+                firstLower.endsWith(".go") -> "Go"
+                firstLower.endsWith(".cpp") || firstLower.endsWith(".c") || firstLower.endsWith(".hpp") || firstLower.endsWith(".h") -> "C / C++"
+                firstLower.endsWith(".py") -> "Python"
+                firstLower.endsWith(".lua") -> "Lua"
+                firstLower.endsWith(".fs") || firstLower.endsWith(".fsx") -> "F#"
+                firstLower.endsWith(".vb") -> "Visual Basic"
+                else -> "Plain-text Source"
+            }
+            scores[guessed] = 0.95f
             evidence.add("${signals.originalTextSources.size} embedded source file(s)")
         }
 

@@ -103,13 +103,53 @@ class SourceMetadataAnalyzer {
      * Collects structural summary indicators from an archive's entry table.
      */
     fun summarizeArchive(entries: List<ArchiveEntryMeta>): ArchiveSignals {
-        val dexEntries = entries.filter { !it.isDirectory && it.path.matches(Regex("""^classes\d*\.dex$""")) }
+        // Matches root classes.dex (APK), base/dex/classes.dex (AAB), feature/dex/classes.dex
+        val dexEntries = entries.filter {
+            !it.isDirectory && it.path.matches(Regex("""^(?:.*/)?classes\d*\.dex$"""))
+        }
+        val nestedApkEntries = entries.filter {
+            !it.isDirectory && it.path.endsWith(".apk", ignoreCase = true)
+        }
+        val nestedJarEntries = entries.filter {
+            !it.isDirectory && it.path.endsWith(".jar", ignoreCase = true)
+        }
+        val jvmClassEntries = entries.filter {
+            !it.isDirectory && it.path.endsWith(".class", ignoreCase = true)
+        }
+        val pythonEntries = entries.filter {
+            !it.isDirectory && (it.path.endsWith(".py", ignoreCase = true) ||
+                it.path.endsWith(".pyc", ignoreCase = true) ||
+                it.path.endsWith(".pyo", ignoreCase = true))
+        }
+        val luaEntries = entries.filter {
+            !it.isDirectory && (it.path.endsWith(".lua", ignoreCase = true) ||
+                it.path.endsWith(".luac", ignoreCase = true) ||
+                it.path.endsWith(".lub", ignoreCase = true))
+        }
+        val fsharpSources = entries.filter {
+            !it.isDirectory && (it.path.endsWith(".fs", ignoreCase = true) ||
+                it.path.endsWith(".fsi", ignoreCase = true) ||
+                it.path.endsWith(".fsx", ignoreCase = true))
+        }
+        val vbSources = entries.filter {
+            !it.isDirectory && it.path.endsWith(".vb", ignoreCase = true)
+        }
+        val swfEntries = entries.filter {
+            !it.isDirectory && it.path.endsWith(".swf", ignoreCase = true)
+        }
+        val isAar = entries.any { it.path == "classes.jar" } && entries.any { it.path == "AndroidManifest.xml" }
+        val isAab = entries.any { it.path.startsWith("base/dex/") || it.path == "BundleConfig.pb" }
+        val isWar = entries.any { it.path.startsWith("WEB-INF/") }
+        val isEar = entries.any { it.path.startsWith("META-INF/application.xml") }
+
         val nativeLibs = entries.filter { !it.isDirectory && it.path.endsWith(".so", ignoreCase = true) }
-        val xmlRes = entries.filter { !it.isDirectory && it.path.startsWith("res/") && it.path.endsWith(".xml", ignoreCase = true) }
-        val assets = entries.filter { !it.isDirectory && it.path.startsWith("assets/") }
+        val xmlRes = entries.filter {
+            !it.isDirectory && (it.path.startsWith("res/") || it.path.contains("/res/")) && it.path.endsWith(".xml", ignoreCase = true)
+        }
+        val assets = entries.filter { !it.isDirectory && (it.path.startsWith("assets/") || it.path.contains("/assets/")) }
         val originalTextSources = entries.filter { !it.isDirectory && isLikelyOriginalSource(it.path) }
         val hasManifest = entries.any { it.path == "AndroidManifest.xml" || it.path.endsWith("/AndroidManifest.xml") }
-        val hasArsc = entries.any { it.path == "resources.arsc" }
+        val hasArsc = entries.any { it.path == "resources.arsc" || it.path.endsWith("/resources.arsc") || it.path.endsWith(".pb") }
         val hasFlutterAot = entries.any {
             it.path.contains("libflutter.so") ||
                 it.path.contains("libapp.so") ||
@@ -188,7 +228,19 @@ class SourceMetadataAnalyzer {
             ipaAppDir = appDirPrefix,
             plistEntries = plistEntries,
             iosFrameworks = iosFrameworks,
-            mobileProvisionEntries = mobileProvisionEntries
+            mobileProvisionEntries = mobileProvisionEntries,
+            nestedApkEntries = nestedApkEntries,
+            nestedJarEntries = nestedJarEntries,
+            jvmClassEntries = jvmClassEntries,
+            pythonEntries = pythonEntries,
+            luaEntries = luaEntries,
+            fsharpSources = fsharpSources,
+            vbSources = vbSources,
+            swfEntries = swfEntries,
+            isAar = isAar,
+            isAab = isAab,
+            isWar = isWar,
+            isEar = isEar
         )
     }
 
@@ -214,13 +266,26 @@ class SourceMetadataAnalyzer {
         val ipaAppDir: String? = null,
         val plistEntries: List<ArchiveEntryMeta> = emptyList(),
         val iosFrameworks: List<String> = emptyList(),
-        val mobileProvisionEntries: List<ArchiveEntryMeta> = emptyList()
+        val mobileProvisionEntries: List<ArchiveEntryMeta> = emptyList(),
+        val nestedApkEntries: List<ArchiveEntryMeta> = emptyList(),
+        val nestedJarEntries: List<ArchiveEntryMeta> = emptyList(),
+        val jvmClassEntries: List<ArchiveEntryMeta> = emptyList(),
+        val pythonEntries: List<ArchiveEntryMeta> = emptyList(),
+        val luaEntries: List<ArchiveEntryMeta> = emptyList(),
+        val fsharpSources: List<ArchiveEntryMeta> = emptyList(),
+        val vbSources: List<ArchiveEntryMeta> = emptyList(),
+        val swfEntries: List<ArchiveEntryMeta> = emptyList(),
+        val isAar: Boolean = false,
+        val isAab: Boolean = false,
+        val isWar: Boolean = false,
+        val isEar: Boolean = false
     )
 
     companion object {
         private val originalSourceExts = setOf(
-            ".kt", ".java", ".kts", ".dart", ".ts", ".tsx", ".cs", ".swift", ".m", ".mm",
-            ".gd", ".cpp", ".hpp", ".h", ".c", ".glsl", ".gdshader", ".md", ".pro", ".properties"
+            ".kt", ".java", ".kts", ".dart", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".html", ".htm", ".css", ".json",
+            ".cs", ".fs", ".fsi", ".fsx", ".vb", ".py", ".lua", ".as", ".swift", ".m", ".mm",
+            ".gd", ".cpp", ".cc", ".hpp", ".h", ".c", ".rs", ".go", ".glsl", ".gdshader", ".md", ".pro", ".properties", ".yaml", ".yml"
         )
 
         fun isLikelyOriginalSource(path: String): Boolean {

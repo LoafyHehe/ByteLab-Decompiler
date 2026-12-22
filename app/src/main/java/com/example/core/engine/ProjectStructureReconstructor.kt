@@ -33,6 +33,26 @@ class ProjectStructureReconstructor(
         val plistInfo: PlistDecoder.PlistSummary?
     )
 
+    data class NativePeTreeInput(
+        val archivePath: String,
+        val fileSizeBytes: Long,
+        val peInfo: com.example.core.engine.pe.PeBinaryAnalyzer.PeBinaryInfo,
+        val pdbInfo: com.example.core.engine.pe.PdbReader.PdbInfo?,
+        val goAnalysis: com.example.core.engine.pe.GoAndRustPeAnalyzer.GoAnalysis,
+        val rustAnalysis: com.example.core.engine.pe.GoAndRustPeAnalyzer.RustAnalysis,
+        val rttiClasses: List<com.example.core.engine.pe.CppSymbolDemangler.RttiClassInfo>,
+        val discoveredFunctionCount: Int
+    )
+
+    data class SwfTreeInput(
+        val archivePath: String,
+        val parseResult: SwfParser.SwfParseResult
+    )
+
+    data class AsarTreeInput(
+        val parseResult: AsarArchiveParser.AsarParseResult
+    )
+
     fun reconstruct(
         projectId: String,
         entries: List<ArchiveEntryMeta>,
@@ -40,7 +60,11 @@ class ProjectStructureReconstructor(
         signals: SourceMetadataAnalyzer.ArchiveSignals,
         framework: FrameworkDetectionResult,
         dotNetAssemblies: List<DotNetAssemblyTreeInput> = emptyList(),
-        iosInput: IosInspectionTreeInput? = null
+        iosInput: IosInspectionTreeInput? = null,
+        jvmClasses: List<JvmClassIndexer.JvmClassInfo> = emptyList(),
+        nativePeInputs: List<NativePeTreeInput> = emptyList(),
+        swfInputs: List<SwfTreeInput> = emptyList(),
+        asarInput: AsarTreeInput? = null
     ): List<ReconstructedNode> {
         val nodes = LinkedHashMap<String, ReconstructedNode>()
 
@@ -75,7 +99,9 @@ class ProjectStructureReconstructor(
         }
 
         // 1. Root-level quick-access project summary
-        val totalDotNetTypes = dotNetAssemblies.sumOf { it.inspection.types.size }
+        val totalDotNetTypes = dotNetAssemblies.count { it.inspection.isManagedDotNet }.let {
+            if (it > 0) dotNetAssemblies.sumOf { a -> a.inspection.types.size } else 0
+        }
         addFile(
             ReconstructedNode(
                 projectId = projectId,
@@ -92,7 +118,11 @@ class ProjectStructureReconstructor(
                 summary = buildString {
                     append("Detected ${framework.primaryFramework}")
                     if (dexClasses.isNotEmpty()) append(" • ${dexClasses.size} DEX classes")
-                    if (totalDotNetTypes > 0) append(" • $totalDotNetTypes C# types")
+                    if (jvmClasses.isNotEmpty()) append(" • ${jvmClasses.size} JVM classes")
+                    if (totalDotNetTypes > 0) append(" • $totalDotNetTypes .NET types")
+                    if (nativePeInputs.isNotEmpty()) append(" • ${nativePeInputs.sumOf { it.discoveredFunctionCount }} PE functions")
+                    if (swfInputs.isNotEmpty()) append(" • ${swfInputs.sumOf { it.parseResult.abcScripts.size + it.parseResult.as12Scripts.size }} Flash scripts")
+                    if (asarInput != null) append(" • ${asarInput.parseResult.entries.size} ASAR entries")
                     iosInput?.machO?.let { append(" • ${it.objcClasses.size + it.swiftSymbols.size} iOS symbols") }
                 }
             )
@@ -103,14 +133,15 @@ class ProjectStructureReconstructor(
         for (entry in entries) {
             if (entry.isDirectory) continue
             when {
-                entry.path == "AndroidManifest.xml" -> {
+                entry.path == "AndroidManifest.xml" || entry.path == "base/manifest/AndroidManifest.xml" -> {
+                    val vName = if (entry.path == "AndroidManifest.xml") "AndroidManifest.xml" else "base/AndroidManifest.xml"
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
-                            virtualPath = "AndroidManifest.xml",
+                            virtualPath = vName,
                             rawArchivePath = entry.path,
                             displayName = "AndroidManifest.xml",
-                            parentPath = "",
+                            parentPath = vName.substringBeforeLast('/', ""),
                             kind = NodeKind.MANIFEST,
                             provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
                             recommendedBackend = BackendType.RAW_INFO,
@@ -118,6 +149,26 @@ class ProjectStructureReconstructor(
                             confidence = 0.94f,
                             isFrameworkGenerated = false,
                             summary = "Decoded from binary AXML"
+                        )
+                    )
+                }
+
+                entry.path.endsWith(".apk", ignoreCase = true) -> {
+                    val name = entry.path.substringAfterLast('/')
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = "Split APKs/$name",
+                            rawArchivePath = entry.path,
+                            displayName = name,
+                            parentPath = "Split APKs",
+                            kind = NodeKind.ASSET,
+                            provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                            recommendedBackend = BackendType.RAW_INFO,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = 0.92f,
+                            isFrameworkGenerated = false,
+                            summary = "Nested split/base APK inside bundle"
                         )
                     )
                 }
@@ -225,8 +276,8 @@ class ProjectStructureReconstructor(
                     )
                 }
 
-                entry.path.startsWith("res/") && entry.path.endsWith(".xml") -> {
-                    val rel = entry.path.removePrefix("res/")
+                (entry.path.startsWith("res/") || entry.path.startsWith("base/res/")) && entry.path.endsWith(".xml") -> {
+                    val rel = entry.path.removePrefix("base/").removePrefix("res/")
                     val vPath = "Resources/$rel"
                     addFile(
                         ReconstructedNode(
@@ -242,6 +293,96 @@ class ProjectStructureReconstructor(
                             confidence = 0.88f,
                             isFrameworkGenerated = false,
                             summary = "Binary XML resource"
+                        )
+                    )
+                }
+
+                entry.path.endsWith(".py", ignoreCase = true) ||
+                    entry.path.endsWith(".pyc", ignoreCase = true) ||
+                    entry.path.endsWith(".pyo", ignoreCase = true) -> {
+                    val isBytecode = !entry.path.endsWith(".py", ignoreCase = true)
+                    val rel = entry.path.trimStart('/')
+                    val vPath = "Python Scripts/$rel"
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = vPath,
+                            rawArchivePath = entry.path,
+                            displayName = entry.path.substringAfterLast('/'),
+                            parentPath = vPath.substringBeforeLast('/'),
+                            kind = NodeKind.PYTHON_MODULE,
+                            provenance = if (isBytecode) SourceProvenance.DECOMPILED_REPRESENTATION else SourceProvenance.ORIGINAL_SOURCE,
+                            recommendedBackend = BackendType.PYTHON,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = if (isBytecode) 0.86f else 1.0f,
+                            isFrameworkGenerated = false,
+                            summary = if (isBytecode) "Compiled Python bytecode (.pyc/.pyo)" else "Original Python source"
+                        )
+                    )
+                }
+
+                entry.path.endsWith(".lua", ignoreCase = true) ||
+                    entry.path.endsWith(".luac", ignoreCase = true) ||
+                    entry.path.endsWith(".lub", ignoreCase = true) -> {
+                    val isBytecode = !entry.path.endsWith(".lua", ignoreCase = true)
+                    val rel = entry.path.trimStart('/')
+                    val vPath = "Lua Scripts/$rel"
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = vPath,
+                            rawArchivePath = entry.path,
+                            displayName = entry.path.substringAfterLast('/'),
+                            parentPath = vPath.substringBeforeLast('/'),
+                            kind = NodeKind.LUA_SCRIPT,
+                            provenance = if (isBytecode) SourceProvenance.DECOMPILED_REPRESENTATION else SourceProvenance.ORIGINAL_SOURCE,
+                            recommendedBackend = BackendType.LUA,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = if (isBytecode) 0.85f else 1.0f,
+                            isFrameworkGenerated = false,
+                            summary = if (isBytecode) "Compiled Lua bytecode (.luac/.lub)" else "Original Lua source"
+                        )
+                    )
+                }
+
+                entry.path.endsWith(".fs", ignoreCase = true) ||
+                    entry.path.endsWith(".fsi", ignoreCase = true) ||
+                    entry.path.endsWith(".fsx", ignoreCase = true) -> {
+                    val vPath = "App Source (F#)/${entry.path.trimStart('/')}"
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = vPath,
+                            rawArchivePath = entry.path,
+                            displayName = entry.path.substringAfterLast('/'),
+                            parentPath = vPath.substringBeforeLast('/'),
+                            kind = NodeKind.DOTNET_FSHARP,
+                            provenance = SourceProvenance.ORIGINAL_SOURCE,
+                            recommendedBackend = BackendType.FSHARP,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = 1.0f,
+                            isFrameworkGenerated = false,
+                            summary = "Original F# source"
+                        )
+                    )
+                }
+
+                entry.path.endsWith(".vb", ignoreCase = true) -> {
+                    val vPath = "App Source (VB)/${entry.path.trimStart('/')}"
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = vPath,
+                            rawArchivePath = entry.path,
+                            displayName = entry.path.substringAfterLast('/'),
+                            parentPath = vPath.substringBeforeLast('/'),
+                            kind = NodeKind.DOTNET_VB,
+                            provenance = SourceProvenance.ORIGINAL_SOURCE,
+                            recommendedBackend = BackendType.VISUAL_BASIC,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = 1.0f,
+                            isFrameworkGenerated = false,
+                            summary = "Original Visual Basic source"
                         )
                     )
                 }
@@ -345,6 +486,10 @@ class ProjectStructureReconstructor(
                         entry.path.endsWith(".gd") -> BackendType.GODOT
                         entry.path.endsWith(".js") || entry.path.endsWith(".ts") || entry.path.endsWith(".tsx") -> BackendType.REACT_NATIVE
                         entry.path.endsWith(".cs") -> BackendType.DOTNET
+                        entry.path.endsWith(".rs") -> BackendType.RUST_BINARY
+                        entry.path.endsWith(".go") -> BackendType.GO_BINARY
+                        entry.path.endsWith(".cpp") || entry.path.endsWith(".cc") || entry.path.endsWith(".c") ||
+                            entry.path.endsWith(".h") || entry.path.endsWith(".hpp") -> BackendType.CPP_DECOMPILER
                         entry.path.endsWith(".swift") || entry.path.endsWith(".m") || entry.path.endsWith(".mm") -> BackendType.IOS_MACH_O
                         entry.path.endsWith(".dart") -> BackendType.FLUTTER
                         else -> BackendType.RAW_INFO
@@ -395,10 +540,50 @@ class ProjectStructureReconstructor(
             }
         }
 
-        // 2b. Reconstruct .NET / PE assemblies & individual C# classes
+        // 2a. Reconstruct JVM bytecode classes (.jar, .war, .ear, .aar, .class)
+        for (jCls in jvmClasses.take(MAX_TREE_CLASSES)) {
+            val root = if (jCls.isFrameworkCode) "Libraries & Framework/JVM" else "App Source (Java)"
+            val pkgPath = jCls.packageName.ifBlank { "default_package" }
+            val vPath = "$root/$pkgPath/${jCls.simpleName}.java"
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = vPath,
+                    rawArchivePath = jCls.rawPath,
+                    displayName = "${jCls.simpleName}.java",
+                    parentPath = "$root/$pkgPath",
+                    kind = NodeKind.JVM_CLASS,
+                    provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                    recommendedBackend = BackendType.JVM_BYTECODE,
+                    sizeBytes = jCls.estimatedSize.coerceAtLeast(64L),
+                    confidence = 0.92f,
+                    isFrameworkGenerated = jCls.isFrameworkCode,
+                    summary = "${jCls.javaVersionLabel} • ${jCls.methodCount}m ${jCls.fieldCount}f"
+                )
+            )
+        }
+
+        // 2b. Reconstruct .NET CLR (C#, F#, VB) assemblies & types
         for (asm in dotNetAssemblies) {
             val ins = asm.inspection
+            if (!ins.isManagedDotNet) continue
+            val dialect = DotNetDialectReconstructor.detectLanguage(ins)
             val asmName = asm.archivePath.substringAfterLast('/')
+            val preferredBackend = when (dialect) {
+                DotNetDialectReconstructor.DotNetLanguage.FSHARP -> BackendType.FSHARP
+                DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC -> BackendType.VISUAL_BASIC
+                DotNetDialectReconstructor.DotNetLanguage.CSHARP -> BackendType.DOTNET
+            }
+            val typeKind = when (dialect) {
+                DotNetDialectReconstructor.DotNetLanguage.FSHARP -> NodeKind.DOTNET_FSHARP
+                DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC -> NodeKind.DOTNET_VB
+                DotNetDialectReconstructor.DotNetLanguage.CSHARP -> NodeKind.DOTNET_CLASS
+            }
+            val rootFolder = when (dialect) {
+                DotNetDialectReconstructor.DotNetLanguage.FSHARP -> "App Source (F#)"
+                DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC -> "App Source (VB)"
+                DotNetDialectReconstructor.DotNetLanguage.CSHARP -> "App Source (C#)"
+            }
             addFile(
                 ReconstructedNode(
                     projectId = projectId,
@@ -406,33 +591,29 @@ class ProjectStructureReconstructor(
                     rawArchivePath = asm.archivePath,
                     displayName = asmName,
                     parentPath = "",
-                    kind = if (ins.isManagedDotNet) NodeKind.DOTNET_ASSEMBLY else NodeKind.PE_NATIVE,
-                    provenance = if (ins.isManagedDotNet) SourceProvenance.RECONSTRUCTED_METADATA else SourceProvenance.GENERATED_APPROXIMATION,
-                    recommendedBackend = BackendType.DOTNET,
+                    kind = NodeKind.DOTNET_ASSEMBLY,
+                    provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                    recommendedBackend = preferredBackend,
                     sizeBytes = asm.fileSizeBytes,
-                    confidence = if (ins.isManagedDotNet) 0.92f else 0.74f,
+                    confidence = 0.92f,
                     isFrameworkGenerated = false,
-                    summary = if (ins.isManagedDotNet) {
-                        "${ins.clrVersion} • ${ins.types.size} C# types"
-                    } else {
-                        "Native ${ins.machineLabel} PE (unmanaged C/C++ — symbols & imports only)"
-                    }
+                    summary = "${dialect.label} • ${ins.clrVersion} • ${ins.types.size} types"
                 )
             )
             for (t in ins.types.take(MAX_DOTNET_TYPES)) {
                 val nsPath = if (t.namespace.isBlank()) "Global" else t.namespace
                 val safeSimple = t.name.replace(Regex("""[<>`:/*?\\]"""), "_")
-                val vPath = "App Source (C#)/$nsPath/$safeSimple.cs"
+                val vPath = "$rootFolder/$nsPath/$safeSimple.${dialect.extension}"
                 addFile(
                     ReconstructedNode(
                         projectId = projectId,
                         virtualPath = vPath,
                         rawArchivePath = asm.archivePath,
-                        displayName = "$safeSimple.cs",
-                        parentPath = "App Source (C#)/$nsPath",
-                        kind = NodeKind.DOTNET_CLASS,
+                        displayName = "$safeSimple.${dialect.extension}",
+                        parentPath = "$rootFolder/$nsPath",
+                        kind = typeKind,
                         provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
-                        recommendedBackend = BackendType.DOTNET,
+                        recommendedBackend = preferredBackend,
                         sizeBytes = (t.methods.size * 128L + t.fields.size * 32L).coerceAtLeast(128L),
                         confidence = 0.88f,
                         isFrameworkGenerated = false,
@@ -440,6 +621,279 @@ class ProjectStructureReconstructor(
                     )
                 )
             }
+        }
+
+        // 2b-native. Unmanaged Windows PE (C/C++, Go, Rust) reconstructed source & headers
+        for (peIn in nativePeInputs) {
+            val binName = peIn.archivePath.substringAfterLast('/')
+            val hasSymbols = peIn.pdbInfo != null || peIn.goAnalysis.functions.isNotEmpty()
+            val prov = if (hasSymbols) SourceProvenance.DECOMPILED_REPRESENTATION else SourceProvenance.GENERATED_APPROXIMATION
+
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = peIn.archivePath,
+                    rawArchivePath = peIn.archivePath,
+                    displayName = binName,
+                    parentPath = peIn.archivePath.substringBeforeLast('/', ""),
+                    kind = NodeKind.PE_NATIVE,
+                    provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                    recommendedBackend = BackendType.RAW_INFO,
+                    sizeBytes = peIn.fileSizeBytes,
+                    confidence = 0.95f,
+                    isFrameworkGenerated = false,
+                    summary = "Windows PE Native Binary (${peIn.peInfo.machineLabel})"
+                )
+            )
+
+            when {
+                peIn.goAnalysis.isGoBinary -> {
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = "${binName}.go",
+                            rawArchivePath = peIn.archivePath,
+                            displayName = "${binName}.go",
+                            parentPath = "",
+                            kind = NodeKind.GO_PACKAGE,
+                            provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                            recommendedBackend = BackendType.GO_BINARY,
+                            sizeBytes = peIn.fileSizeBytes,
+                            confidence = 0.86f,
+                            isFrameworkGenerated = false,
+                            summary = "Go ${peIn.goAnalysis.goVersion ?: "PE"} • ${peIn.goAnalysis.functions.size} pclntab functions"
+                        )
+                    )
+                    peIn.goAnalysis.functions
+                        .map { it.packageName }
+                        .distinct()
+                        .take(80)
+                        .forEach { pkg ->
+                            val cleanPkg = pkg.replace(Regex("""[^A-Za-z0-9_./-]"""), "_")
+                            val vPath = "Go Packages/$cleanPkg/package.go"
+                            addFile(
+                                ReconstructedNode(
+                                    projectId = projectId,
+                                    virtualPath = vPath,
+                                    rawArchivePath = peIn.archivePath,
+                                    displayName = "package.go",
+                                    parentPath = "Go Packages/$cleanPkg",
+                                    kind = NodeKind.GO_PACKAGE,
+                                    provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                                    recommendedBackend = BackendType.GO_BINARY,
+                                    sizeBytes = 512L,
+                                    confidence = 0.84f,
+                                    isFrameworkGenerated = pkg.startsWith("runtime") || pkg.startsWith("internal/") || pkg.startsWith("sync"),
+                                    summary = "Go package $pkg"
+                                )
+                            )
+                        }
+                }
+                peIn.rustAnalysis.isRustBinary -> {
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = "${binName}.rs",
+                            rawArchivePath = peIn.archivePath,
+                            displayName = "${binName}.rs",
+                            parentPath = "",
+                            kind = NodeKind.RUST_CRATE,
+                            provenance = prov,
+                            recommendedBackend = BackendType.RUST_BINARY,
+                            sizeBytes = peIn.fileSizeBytes,
+                            confidence = if (hasSymbols) 0.84f else 0.74f,
+                            isFrameworkGenerated = false,
+                            summary = "Rust PE • ${peIn.rustAnalysis.crates.size} crates • ${peIn.discoveredFunctionCount} functions"
+                        )
+                    )
+                    peIn.rustAnalysis.crates.take(80).forEach { crateName ->
+                        val safe = crateName.replace(Regex("""[^A-Za-z0-9_.-]"""), "_")
+                        val vPath = "Rust Crates/$safe/lib.rs"
+                        addFile(
+                            ReconstructedNode(
+                                projectId = projectId,
+                                virtualPath = vPath,
+                                rawArchivePath = peIn.archivePath,
+                                displayName = "lib.rs",
+                                parentPath = "Rust Crates/$safe",
+                                kind = NodeKind.RUST_CRATE,
+                                provenance = prov,
+                                recommendedBackend = BackendType.RUST_BINARY,
+                                sizeBytes = 512L,
+                                confidence = 0.76f,
+                                isFrameworkGenerated = crateName in listOf("core", "alloc", "std", "compiler_builtins"),
+                                summary = "Recovered Rust crate ($crateName)"
+                            )
+                        )
+                    }
+                }
+                else -> {
+                    val base = binName.substringBeforeLast('.')
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = "${binName}.cpp",
+                            rawArchivePath = peIn.archivePath,
+                            displayName = "${binName}.cpp",
+                            parentPath = "",
+                            kind = NodeKind.CPP_UNIT,
+                            provenance = prov,
+                            recommendedBackend = BackendType.CPP_DECOMPILER,
+                            sizeBytes = peIn.fileSizeBytes,
+                            confidence = if (peIn.pdbInfo != null) 0.86f else 0.62f,
+                            isFrameworkGenerated = false,
+                            summary = "Native ${peIn.peInfo.machineLabel} PE • ${peIn.discoveredFunctionCount} functions • ${peIn.rttiClasses.size} RTTI classes"
+                        )
+                    )
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = "C_C++ Recovered/${base}.hpp",
+                            rawArchivePath = peIn.archivePath,
+                            displayName = "${base}.hpp",
+                            parentPath = "C_C++ Recovered",
+                            kind = NodeKind.CPP_HEADER,
+                            provenance = if (peIn.pdbInfo != null) SourceProvenance.DECOMPILED_REPRESENTATION else SourceProvenance.RECONSTRUCTED_METADATA,
+                            recommendedBackend = BackendType.CPP_DECOMPILER,
+                            sizeBytes = 512L,
+                            confidence = if (peIn.pdbInfo != null) 0.88f else 0.72f,
+                            isFrameworkGenerated = false,
+                            summary = "Recovered C/C++ types & function prototypes"
+                        )
+                    )
+                    peIn.rttiClasses.take(60).forEach { rtti ->
+                        val safe = rtti.className.replace("::", "/").replace(Regex("""[^A-Za-z0-9_./-]"""), "_")
+                        val vPath = "C_C++ Recovered/Classes/$safe.hpp"
+                        addFile(
+                            ReconstructedNode(
+                                projectId = projectId,
+                                virtualPath = vPath,
+                                rawArchivePath = peIn.archivePath,
+                                displayName = "${safe.substringAfterLast('/')}.hpp",
+                                parentPath = vPath.substringBeforeLast('/'),
+                                kind = NodeKind.CPP_HEADER,
+                                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                                recommendedBackend = BackendType.CPP_DECOMPILER,
+                                sizeBytes = 256L,
+                                confidence = 0.78f,
+                                isFrameworkGenerated = false,
+                                summary = "${rtti.rttiScheme} class (${rtti.className})"
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2b-swf. Adobe Flash `.swf` ActionScript scripts & embedded assets
+        for (swf in swfInputs) {
+            val res = swf.parseResult
+            val isZipNested = entries.size > 1
+            val prefix = if (isZipNested) "${swf.archivePath}::" else ""
+            val swfName = swf.archivePath.substringAfterLast('/')
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = "Flash (SWF)/$swfName",
+                    rawArchivePath = swf.archivePath,
+                    displayName = swfName,
+                    parentPath = "Flash (SWF)",
+                    kind = NodeKind.FLASH_SWF,
+                    provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                    recommendedBackend = BackendType.FLASH,
+                    sizeBytes = res.uncompressedLength.toLong().coerceAtLeast(128L),
+                    confidence = 0.92f,
+                    isFrameworkGenerated = false,
+                    summary = "SWF v${res.version} • ${res.abcScripts.size} AS3 / ${res.as12Scripts.size} AS1-2 • ${res.embeddedAssets.size} assets"
+                )
+            )
+            res.abcScripts.forEach { abc ->
+                val fq = if (abc.packageName.isBlank()) abc.className else "${abc.packageName}.${abc.className}"
+                val safePkg = abc.packageName.replace('.', '/').ifBlank { "default" }
+                val safeCls = abc.className.replace(Regex("""[^A-Za-z0-9_$-]"""), "_")
+                val vPath = "Flash (SWF)/Scripts/$safePkg/$safeCls.as"
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = vPath,
+                        rawArchivePath = "${prefix}swf_script:$fq",
+                        displayName = "$safeCls.as",
+                        parentPath = "Flash (SWF)/Scripts/$safePkg",
+                        kind = NodeKind.ACTIONSCRIPT,
+                        provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                        recommendedBackend = BackendType.FLASH,
+                        sizeBytes = abc.sourceCode.length.toLong().coerceAtLeast(64L),
+                        confidence = 0.88f,
+                        isFrameworkGenerated = false,
+                        summary = "AS3 ABC Class (${abc.methods.size} methods)"
+                    )
+                )
+            }
+            res.as12Scripts.forEach { (name, code) ->
+                val safeName = name.replace(Regex("""[^A-Za-z0-9_.-]"""), "_")
+                val vPath = "Flash (SWF)/Scripts/$safeName.as"
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = vPath,
+                        rawArchivePath = "${prefix}swf_script:$name",
+                        displayName = "$safeName.as",
+                        parentPath = "Flash (SWF)/Scripts",
+                        kind = NodeKind.ACTIONSCRIPT,
+                        provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                        recommendedBackend = BackendType.FLASH,
+                        sizeBytes = code.length.toLong().coerceAtLeast(64L),
+                        confidence = 0.84f,
+                        isFrameworkGenerated = false,
+                        summary = "ActionScript 1/2 DoAction script"
+                    )
+                )
+            }
+            res.embeddedAssets.forEach { asset ->
+                val vPath = "Flash (SWF)/Assets/${asset.fileName}"
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = vPath,
+                        rawArchivePath = "${prefix}swf_asset:${asset.fileName}",
+                        displayName = asset.fileName,
+                        parentPath = "Flash (SWF)/Assets",
+                        kind = NodeKind.ASSET,
+                        provenance = SourceProvenance.ORIGINAL_SOURCE,
+                        recommendedBackend = BackendType.FLASH,
+                        sizeBytes = asset.data.size.toLong().coerceAtLeast(1L),
+                        confidence = 0.95f,
+                        isFrameworkGenerated = false,
+                        summary = "${asset.tagName} (#${asset.characterId})"
+                    )
+                )
+            }
+        }
+
+        // 2b-asar. Electron `.asar` virtual directory tree
+        asarInput?.parseResult?.entries?.forEach { entry ->
+            val cleanRel = entry.path.trimStart('/')
+            val vPath = "Electron App/$cleanRel"
+            val isTextLike = SourceMetadataAnalyzer.isLikelyOriginalSource(cleanRel) ||
+                cleanRel.endsWith(".min.js", ignoreCase = true) ||
+                cleanRel.endsWith(".cjs", ignoreCase = true) ||
+                cleanRel.endsWith(".mjs", ignoreCase = true)
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = vPath,
+                    rawArchivePath = entry.path,
+                    displayName = cleanRel.substringAfterLast('/'),
+                    parentPath = vPath.substringBeforeLast('/'),
+                    kind = NodeKind.ELECTRON_FILE,
+                    provenance = if (isTextLike) SourceProvenance.ORIGINAL_SOURCE else SourceProvenance.GENERATED_APPROXIMATION,
+                    recommendedBackend = BackendType.ELECTRON,
+                    sizeBytes = entry.size.coerceAtLeast(0L),
+                    confidence = if (isTextLike) 0.99f else 0.72f,
+                    isFrameworkGenerated = cleanRel.startsWith("node_modules/"),
+                    summary = if (entry.unpacked) "Electron unpacked resource" else "Electron ASAR entry"
+                )
+            )
         }
 
         // 2c. Reconstruct iOS Mach-O classes & Swift symbols into browsable stubs

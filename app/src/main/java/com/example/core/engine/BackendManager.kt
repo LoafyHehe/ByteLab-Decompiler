@@ -1,12 +1,18 @@
 package com.example.core.engine
 
 import com.example.core.engine.backends.DotNetBackend
+import com.example.core.engine.backends.ElectronBackend
+import com.example.core.engine.backends.FlashBackend
 import com.example.core.engine.backends.FlutterBackend
 import com.example.core.engine.backends.GodotBackend
 import com.example.core.engine.backends.IosBackend
 import com.example.core.engine.backends.JavaBackend
+import com.example.core.engine.backends.JvmBytecodeBackend
 import com.example.core.engine.backends.KotlinBackend
+import com.example.core.engine.backends.LuaBackend
 import com.example.core.engine.backends.NativeCppBackend
+import com.example.core.engine.backends.NativePeDecompilerBackend
+import com.example.core.engine.backends.PythonBackend
 import com.example.core.engine.backends.ReactNativeBackend
 import com.example.core.engine.backends.ReconstructionBackend
 import com.example.core.engine.backends.SmaliBackend
@@ -26,7 +32,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Coordinates all 10 specialized reconstruction backends plus the raw/AXML/hex fallback inspector.
+ * Coordinates all specialized reconstruction backends plus the raw/AXML/hex fallback inspector.
  * Respects CacheManager and ResourceManager permits so only bounded heavy work runs at once.
  */
 class BackendManager(
@@ -44,8 +50,18 @@ class BackendManager(
     private val unityBackend = UnityBackend(archiveReader, nativeCppBackend)
     private val reactNativeBackend = ReactNativeBackend(archiveReader)
     private val godotBackend = GodotBackend(archiveReader)
-    private val dotNetBackend = DotNetBackend(archiveReader)
+    private val dotNetBackend = DotNetBackend(archiveReader, type = BackendType.DOTNET)
+    private val fsharpBackend = DotNetBackend(archiveReader, type = BackendType.FSHARP)
+    private val vbBackend = DotNetBackend(archiveReader, type = BackendType.VISUAL_BASIC)
     private val iosBackend = IosBackend(archiveReader)
+    private val jvmBytecodeBackend = JvmBytecodeBackend(archiveReader)
+    private val pythonBackend = PythonBackend(archiveReader)
+    private val luaBackend = LuaBackend(archiveReader)
+    private val flashBackend = FlashBackend(archiveReader)
+    private val electronBackend = ElectronBackend()
+    private val cppPeBackend = NativePeDecompilerBackend(archiveReader, BackendType.CPP_DECOMPILER)
+    private val goPeBackend = NativePeDecompilerBackend(archiveReader, BackendType.GO_BINARY)
+    private val rustPeBackend = NativePeDecompilerBackend(archiveReader, BackendType.RUST_BINARY)
 
     private val backends: Map<BackendType, ReconstructionBackend> = mapOf(
         BackendType.JAVA to javaBackend,
@@ -57,7 +73,17 @@ class BackendManager(
         BackendType.REACT_NATIVE to reactNativeBackend,
         BackendType.GODOT to godotBackend,
         BackendType.DOTNET to dotNetBackend,
-        BackendType.IOS_MACH_O to iosBackend
+        BackendType.FSHARP to fsharpBackend,
+        BackendType.VISUAL_BASIC to vbBackend,
+        BackendType.IOS_MACH_O to iosBackend,
+        BackendType.JVM_BYTECODE to jvmBytecodeBackend,
+        BackendType.PYTHON to pythonBackend,
+        BackendType.LUA to luaBackend,
+        BackendType.FLASH to flashBackend,
+        BackendType.ELECTRON to electronBackend,
+        BackendType.CPP_DECOMPILER to cppPeBackend,
+        BackendType.GO_BINARY to goPeBackend,
+        BackendType.RUST_BINARY to rustPeBackend
     )
 
     private val fallbackStubKeys = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -148,7 +174,13 @@ class BackendManager(
         val rawPath = node.rawArchivePath
         val isZip = archiveReader.isZipArchive(workspaceArchive)
         if (!isZip && workspaceArchive.exists() && workspaceArchive.isFile &&
-            (node.kind == NodeKind.DOTNET_ASSEMBLY || node.kind == NodeKind.PE_NATIVE || node.kind == NodeKind.IOS_BINARY)
+            (node.kind == NodeKind.DOTNET_ASSEMBLY ||
+                node.kind == NodeKind.PE_NATIVE ||
+                node.kind == NodeKind.IOS_BINARY ||
+                node.kind == NodeKind.CPP_UNIT ||
+                node.kind == NodeKind.GO_PACKAGE ||
+                node.kind == NodeKind.RUST_CRATE ||
+                node.kind == NodeKind.FLASH_SWF)
         ) {
             val previewLen = workspaceArchive.length().coerceAtMost(2048L).toInt()
             val bytes = ByteArray(previewLen)
@@ -310,31 +342,60 @@ class BackendManager(
                 add(BackendType.SMALI)
                 add(BackendType.RAW_INFO)
             }
+            NodeKind.JVM_CLASS -> listOf(BackendType.JVM_BYTECODE, BackendType.RAW_INFO)
+            NodeKind.PYTHON_MODULE -> listOf(BackendType.PYTHON, BackendType.RAW_INFO)
+            NodeKind.LUA_SCRIPT -> listOf(BackendType.LUA, BackendType.RAW_INFO)
+            NodeKind.DOTNET_CLASS, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB, NodeKind.DOTNET_ASSEMBLY ->
+                listOf(BackendType.DOTNET, BackendType.FSHARP, BackendType.VISUAL_BASIC, BackendType.RAW_INFO)
+            NodeKind.PE_NATIVE, NodeKind.CPP_UNIT, NodeKind.CPP_HEADER, NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE ->
+                listOf(BackendType.CPP_DECOMPILER, BackendType.GO_BINARY, BackendType.RUST_BINARY, BackendType.RAW_INFO)
+            NodeKind.FLASH_SWF, NodeKind.ACTIONSCRIPT ->
+                listOf(BackendType.FLASH, BackendType.RAW_INFO)
+            NodeKind.ELECTRON_FILE ->
+                listOf(BackendType.ELECTRON, BackendType.RAW_INFO)
             NodeKind.NATIVE_LIB -> listOf(BackendType.NATIVE_CPP, BackendType.RAW_INFO)
             NodeKind.FLUTTER_AOT -> listOf(BackendType.FLUTTER, BackendType.NATIVE_CPP, BackendType.RAW_INFO)
             NodeKind.UNITY_META -> listOf(BackendType.UNITY, BackendType.DOTNET, BackendType.NATIVE_CPP, BackendType.RAW_INFO)
             NodeKind.JS_BUNDLE -> listOf(BackendType.REACT_NATIVE, BackendType.RAW_INFO)
             NodeKind.GODOT_PCK -> listOf(BackendType.GODOT, BackendType.RAW_INFO)
-            NodeKind.DOTNET_CLASS, NodeKind.DOTNET_ASSEMBLY, NodeKind.PE_NATIVE ->
-                listOf(BackendType.DOTNET, BackendType.RAW_INFO)
             NodeKind.IOS_BINARY, NodeKind.IOS_SYMBOL, NodeKind.PLIST ->
                 listOf(BackendType.IOS_MACH_O, BackendType.RAW_INFO)
-            else -> listOf(BackendType.RAW_INFO)
+            else -> listOf(node.recommendedBackend, BackendType.RAW_INFO).distinct()
         }
     }
 
     private fun provenanceFor(node: ReconstructedNode, backend: BackendType): SourceProvenance = when {
         node.provenance == SourceProvenance.ORIGINAL_SOURCE -> SourceProvenance.ORIGINAL_SOURCE
-        backend == BackendType.JAVA || backend == BackendType.SMALI -> SourceProvenance.DECOMPILED_REPRESENTATION
-        backend == BackendType.KOTLIN -> SourceProvenance.RECONSTRUCTED_METADATA
-        backend == BackendType.NATIVE_CPP || backend == BackendType.FLUTTER -> SourceProvenance.GENERATED_APPROXIMATION
-        backend == BackendType.DOTNET -> if (node.kind == NodeKind.DOTNET_CLASS) {
+        backend == BackendType.JAVA || backend == BackendType.SMALI || backend == BackendType.JVM_BYTECODE ->
             SourceProvenance.DECOMPILED_REPRESENTATION
-        } else if (node.kind == NodeKind.PE_NATIVE) {
-            SourceProvenance.GENERATED_APPROXIMATION
+        backend == BackendType.KOTLIN -> SourceProvenance.RECONSTRUCTED_METADATA
+        backend == BackendType.PYTHON -> if (node.rawArchivePath?.endsWith(".py", ignoreCase = true) == true) {
+            SourceProvenance.ORIGINAL_SOURCE
+        } else {
+            SourceProvenance.DECOMPILED_REPRESENTATION
+        }
+        backend == BackendType.LUA -> if (node.rawArchivePath?.endsWith(".lua", ignoreCase = true) == true) {
+            SourceProvenance.ORIGINAL_SOURCE
+        } else {
+            SourceProvenance.DECOMPILED_REPRESENTATION
+        }
+        backend == BackendType.FLASH -> if (node.kind == NodeKind.ACTIONSCRIPT) {
+            SourceProvenance.DECOMPILED_REPRESENTATION
         } else {
             SourceProvenance.RECONSTRUCTED_METADATA
         }
+        backend == BackendType.ELECTRON -> node.provenance
+        backend == BackendType.NATIVE_CPP || backend == BackendType.FLUTTER -> SourceProvenance.GENERATED_APPROXIMATION
+        backend == BackendType.CPP_DECOMPILER || backend == BackendType.GO_BINARY || backend == BackendType.RUST_BINARY ->
+            node.provenance
+        backend == BackendType.DOTNET || backend == BackendType.FSHARP || backend == BackendType.VISUAL_BASIC ->
+            if (node.kind == NodeKind.DOTNET_CLASS || node.kind == NodeKind.DOTNET_FSHARP || node.kind == NodeKind.DOTNET_VB) {
+                SourceProvenance.DECOMPILED_REPRESENTATION
+            } else if (node.kind == NodeKind.PE_NATIVE) {
+                SourceProvenance.GENERATED_APPROXIMATION
+            } else {
+                SourceProvenance.RECONSTRUCTED_METADATA
+            }
         backend == BackendType.IOS_MACH_O -> if (node.kind == NodeKind.PLIST) {
             SourceProvenance.RECONSTRUCTED_METADATA
         } else if (node.kind == NodeKind.IOS_SYMBOL) {
