@@ -5,7 +5,7 @@
     <string name="nav_search">Search</string>
     <string name="nav_corpus">Corpus</string>
 
-    <string name="action_open_archive">Open APK / Archive</string>
+    <string name="action_open_archive">Open File / Archive</string>
     <string name="action_inspect_self">Inspect ByteLab APK</string>
     <string name="action_export_zip">Export Project ZIP</string>
     <string name="action_clear_caches">Clear Caches</string>
@@ -16,10 +16,10 @@
     <string name="action_back">Back</string>
     <string name="action_delete_project">Remove Project</string>
 
-    <string name="hero_subtitle">Multi-backend source reconstruction engine</string>
+    <string name="hero_subtitle">Multi-platform source reconstruction &amp; file explorer</string>
     <string name="recent_projects_title">Recent Workspaces</string>
-    <string name="empty_projects_title">No archive loaded yet</string>
-    <string name="empty_projects_tip">Open any APK, AAB, DEX, ZIP, SO, or PCK using the system document picker — or inspect ByteLab\'s own APK to explore real multidex Compose output immediately.</string>
+    <string name="empty_projects_title">No workspace loaded yet</string>
+    <string name="empty_projects_tip">Browse your device directly from Files or Downloads to open any APK, AAB, DEX, C# .NET DLL/EXE, iOS IPA, ZIP, SO, or PCK.</string>
     <string name="empty_search_tip">Search classes, packages, methods, JNI symbols, strings, or resources indexed in SQLite FTS4.</string>
     <string name="empty_explorer_tip">Open an archive from Workbench to inspect its reconstructed developer project tree.</string>
 

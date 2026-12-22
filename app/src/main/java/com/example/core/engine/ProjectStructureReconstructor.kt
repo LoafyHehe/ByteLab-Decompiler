@@ -20,12 +20,27 @@ class ProjectStructureReconstructor(
         val classes = ArrayList<DexClassSummary>()
     }
 
+    data class DotNetAssemblyTreeInput(
+        val archivePath: String,
+        val fileSizeBytes: Long,
+        val inspection: DotNetPeParser.PeInspectionResult
+    )
+
+    data class IosInspectionTreeInput(
+        val mainBinaryArchivePath: String?,
+        val mainBinarySize: Long,
+        val machO: IosBinaryParser.MachOInspectionResult?,
+        val plistInfo: PlistDecoder.PlistSummary?
+    )
+
     fun reconstruct(
         projectId: String,
         entries: List<ArchiveEntryMeta>,
         dexClasses: List<DexClassSummary>,
         signals: SourceMetadataAnalyzer.ArchiveSignals,
-        framework: FrameworkDetectionResult
+        framework: FrameworkDetectionResult,
+        dotNetAssemblies: List<DotNetAssemblyTreeInput> = emptyList(),
+        iosInput: IosInspectionTreeInput? = null
     ): List<ReconstructedNode> {
         val nodes = LinkedHashMap<String, ReconstructedNode>()
 
@@ -60,6 +75,7 @@ class ProjectStructureReconstructor(
         }
 
         // 1. Root-level quick-access project summary
+        val totalDotNetTypes = dotNetAssemblies.sumOf { it.inspection.types.size }
         addFile(
             ReconstructedNode(
                 projectId = projectId,
@@ -73,11 +89,17 @@ class ProjectStructureReconstructor(
                 sizeBytes = 0L,
                 confidence = 0.92f,
                 isFrameworkGenerated = false,
-                summary = "Detected ${framework.primaryFramework} • ${dexClasses.size} indexed classes"
+                summary = buildString {
+                    append("Detected ${framework.primaryFramework}")
+                    if (dexClasses.isNotEmpty()) append(" • ${dexClasses.size} DEX classes")
+                    if (totalDotNetTypes > 0) append(" • $totalDotNetTypes C# types")
+                    iosInput?.machO?.let { append(" • ${it.objcClasses.size + it.swiftSymbols.size} iOS symbols") }
+                }
             )
         )
 
-        // 2. AndroidManifest.xml, resources, native libs, and assets in clean top-level buckets
+        // 2. Archive entries (APK, AAB, IPA, ZIP, or standalone binary)
+        val appPrefix = signals.ipaAppDir
         for (entry in entries) {
             if (entry.isDirectory) continue
             when {
@@ -115,6 +137,90 @@ class ProjectStructureReconstructor(
                             confidence = 0.72f,
                             isFrameworkGenerated = false,
                             summary = "Compiled resource table header"
+                        )
+                    )
+                }
+
+                appPrefix != null && entry.path == "${appPrefix}Info.plist" -> {
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = "Info.plist",
+                            rawArchivePath = entry.path,
+                            displayName = "Info.plist",
+                            parentPath = "",
+                            kind = NodeKind.PLIST,
+                            provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                            recommendedBackend = BackendType.IOS_MACH_O,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = 0.95f,
+                            isFrameworkGenerated = false,
+                            summary = iosInput?.plistInfo?.let {
+                                "${it.bundleId.ifBlank { "iOS Bundle" }} (${it.shortVersion.ifBlank { it.version }})"
+                            } ?: "iOS App Info.plist"
+                        )
+                    )
+                }
+
+                entry.path.endsWith(".plist", ignoreCase = true) || entry.path.endsWith(".mobileprovision", ignoreCase = true) -> {
+                    val rel = if (appPrefix != null) entry.path.removePrefix(appPrefix) else entry.path
+                    val vPath = "iOS Config/$rel"
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = vPath,
+                            rawArchivePath = entry.path,
+                            displayName = entry.path.substringAfterLast('/'),
+                            parentPath = vPath.substringBeforeLast('/'),
+                            kind = NodeKind.PLIST,
+                            provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                            recommendedBackend = BackendType.IOS_MACH_O,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = 0.92f,
+                            isFrameworkGenerated = false,
+                            summary = if (entry.path.endsWith(".mobileprovision")) "Provisioning profile & entitlements" else "Apple property list"
+                        )
+                    )
+                }
+
+                entry.path == iosInput?.mainBinaryArchivePath -> {
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = entry.path.substringAfterLast('/'),
+                            rawArchivePath = entry.path,
+                            displayName = entry.path.substringAfterLast('/'),
+                            parentPath = "",
+                            kind = NodeKind.IOS_BINARY,
+                            provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                            recommendedBackend = BackendType.IOS_MACH_O,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = 0.86f,
+                            isFrameworkGenerated = false,
+                            summary = iosInput.machO?.let { "${it.activeArchitecture} • ${it.fileTypeLabel}" } ?: "iOS Mach-O executable"
+                        )
+                    )
+                }
+
+                appPrefix != null && (entry.path.contains(".framework/") || entry.path.endsWith(".dylib", ignoreCase = true)) -> {
+                    val rel = entry.path.removePrefix(appPrefix)
+                    val isCode = !entry.path.contains(".") || entry.path.endsWith(".dylib", ignoreCase = true) ||
+                        entry.path.substringAfterLast('/') == entry.path.substringBefore(".framework/").substringAfterLast('/')
+                    val vPath = "iOS Frameworks/$rel"
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = vPath,
+                            rawArchivePath = entry.path,
+                            displayName = entry.path.substringAfterLast('/'),
+                            parentPath = vPath.substringBeforeLast('/'),
+                            kind = if (isCode) NodeKind.IOS_BINARY else NodeKind.ASSET,
+                            provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                            recommendedBackend = if (isCode) BackendType.IOS_MACH_O else BackendType.RAW_INFO,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = 0.82f,
+                            isFrameworkGenerated = true,
+                            summary = "iOS framework artifact"
                         )
                     )
                 }
@@ -169,8 +275,8 @@ class ProjectStructureReconstructor(
                     )
                 }
 
-                entry.path.endsWith(".bundle") || entry.path.endsWith("index.android.bundle") -> {
-                    val rel = entry.path.removePrefix("assets/")
+                entry.path.endsWith(".bundle") || entry.path.endsWith("index.android.bundle") || entry.path.endsWith("main.jsbundle") -> {
+                    val rel = entry.path.removePrefix("assets/").let { if (appPrefix != null) it.removePrefix(appPrefix) else it }
                     val vPath = "Assets/$rel"
                     addFile(
                         ReconstructedNode(
@@ -222,11 +328,11 @@ class ProjectStructureReconstructor(
                             parentPath = "Unity Assets",
                             kind = NodeKind.UNITY_META,
                             provenance = SourceProvenance.RECONSTRUCTED_METADATA,
-                            recommendedBackend = BackendType.UNITY,
+                            recommendedBackend = if (entry.path.endsWith(".dll", ignoreCase = true)) BackendType.DOTNET else BackendType.UNITY,
                             sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
-                            confidence = 0.80f,
+                            confidence = 0.84f,
                             isFrameworkGenerated = false,
-                            summary = "Unity assembly / metadata artifact"
+                            summary = if (entry.path.endsWith(".dll", ignoreCase = true)) "Managed .NET Unity DLL" else "Unity metadata artifact"
                         )
                     )
                 }
@@ -238,7 +344,8 @@ class ProjectStructureReconstructor(
                         entry.path.endsWith(".java") -> BackendType.JAVA
                         entry.path.endsWith(".gd") -> BackendType.GODOT
                         entry.path.endsWith(".js") || entry.path.endsWith(".ts") || entry.path.endsWith(".tsx") -> BackendType.REACT_NATIVE
-                        entry.path.endsWith(".cs") -> BackendType.UNITY
+                        entry.path.endsWith(".cs") -> BackendType.DOTNET
+                        entry.path.endsWith(".swift") || entry.path.endsWith(".m") || entry.path.endsWith(".mm") -> BackendType.IOS_MACH_O
                         entry.path.endsWith(".dart") -> BackendType.FLUTTER
                         else -> BackendType.RAW_INFO
                     }
@@ -260,10 +367,14 @@ class ProjectStructureReconstructor(
                     )
                 }
 
-                entry.path.startsWith("assets/") -> {
+                entry.path.startsWith("assets/") || (appPrefix != null && entry.path.startsWith(appPrefix)) -> {
                     val isFlutterAsset = entry.path.contains("flutter_assets/")
-                    val rel = entry.path.removePrefix("assets/")
-                    val vPath = if (isFlutterAsset) "App Source (Flutter)/$rel" else "Assets/$rel"
+                    val rel = if (appPrefix != null) entry.path.removePrefix(appPrefix) else entry.path.removePrefix("assets/")
+                    val vPath = when {
+                        isFlutterAsset -> "App Source (Flutter)/$rel"
+                        appPrefix != null -> "iOS Bundle Assets/$rel"
+                        else -> "Assets/$rel"
+                    }
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
@@ -281,6 +392,121 @@ class ProjectStructureReconstructor(
                         )
                     )
                 }
+            }
+        }
+
+        // 2b. Reconstruct .NET / PE assemblies & individual C# classes
+        for (asm in dotNetAssemblies) {
+            val ins = asm.inspection
+            val asmName = asm.archivePath.substringAfterLast('/')
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = asmName,
+                    rawArchivePath = asm.archivePath,
+                    displayName = asmName,
+                    parentPath = "",
+                    kind = if (ins.isManagedDotNet) NodeKind.DOTNET_ASSEMBLY else NodeKind.PE_NATIVE,
+                    provenance = if (ins.isManagedDotNet) SourceProvenance.RECONSTRUCTED_METADATA else SourceProvenance.GENERATED_APPROXIMATION,
+                    recommendedBackend = BackendType.DOTNET,
+                    sizeBytes = asm.fileSizeBytes,
+                    confidence = if (ins.isManagedDotNet) 0.92f else 0.74f,
+                    isFrameworkGenerated = false,
+                    summary = if (ins.isManagedDotNet) {
+                        "${ins.clrVersion} • ${ins.types.size} C# types"
+                    } else {
+                        "Native ${ins.machineLabel} PE (unmanaged C/C++ — symbols & imports only)"
+                    }
+                )
+            )
+            for (t in ins.types.take(MAX_DOTNET_TYPES)) {
+                val nsPath = if (t.namespace.isBlank()) "Global" else t.namespace
+                val safeSimple = t.name.replace(Regex("""[<>`:/*?\\]"""), "_")
+                val vPath = "App Source (C#)/$nsPath/$safeSimple.cs"
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = vPath,
+                        rawArchivePath = asm.archivePath,
+                        displayName = "$safeSimple.cs",
+                        parentPath = "App Source (C#)/$nsPath",
+                        kind = NodeKind.DOTNET_CLASS,
+                        provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                        recommendedBackend = BackendType.DOTNET,
+                        sizeBytes = (t.methods.size * 128L + t.fields.size * 32L).coerceAtLeast(128L),
+                        confidence = 0.88f,
+                        isFrameworkGenerated = false,
+                        summary = "${t.fullName} • ${t.methods.size}m ${t.fields.size}f"
+                    )
+                )
+            }
+        }
+
+        // 2c. Reconstruct iOS Mach-O classes & Swift symbols into browsable stubs
+        val machO = iosInput?.machO
+        if (machO != null && machO.isValidMachO) {
+            val binPath = iosInput.mainBinaryArchivePath ?: "MachOBinary"
+            if (!nodes.containsKey(binPath.substringAfterLast('/'))) {
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = binPath.substringAfterLast('/'),
+                        rawArchivePath = binPath,
+                        displayName = binPath.substringAfterLast('/'),
+                        parentPath = "",
+                        kind = NodeKind.IOS_BINARY,
+                        provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                        recommendedBackend = BackendType.IOS_MACH_O,
+                        sizeBytes = iosInput.mainBinarySize,
+                        confidence = 0.86f,
+                        isFrameworkGenerated = false,
+                        summary = "${machO.activeArchitecture} • ${machO.objcClasses.size} ObjC / ${machO.swiftSymbols.size} Swift"
+                    )
+                )
+            }
+            for (objcCls in machO.objcClasses.take(250)) {
+                val safeName = objcCls.replace(Regex("""[^A-Za-z0-9_.$]"""), "_")
+                val vPath = "iOS Classes (ObjC)/$safeName.h"
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = vPath,
+                        rawArchivePath = binPath,
+                        displayName = "$safeName.h",
+                        parentPath = "iOS Classes (ObjC)",
+                        kind = NodeKind.IOS_SYMBOL,
+                        provenance = SourceProvenance.GENERATED_APPROXIMATION,
+                        recommendedBackend = BackendType.IOS_MACH_O,
+                        sizeBytes = 256L,
+                        confidence = 0.72f,
+                        isFrameworkGenerated = false,
+                        summary = "Objective-C class symbol ($objcCls)"
+                    )
+                )
+            }
+            val swiftTypeNames = machO.swiftSymbols
+                .mapNotNull { sym -> sym.substringBefore("  [").split('.').firstOrNull()?.takeIf { it.isNotBlank() } }
+                .distinct()
+                .take(200)
+            for (swiftCls in swiftTypeNames) {
+                val safeName = swiftCls.replace(Regex("""[^A-Za-z0-9_.$]"""), "_")
+                val vPath = "iOS Modules (Swift)/$safeName.swift"
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = vPath,
+                        rawArchivePath = binPath,
+                        displayName = "$safeName.swift",
+                        parentPath = "iOS Modules (Swift)",
+                        kind = NodeKind.IOS_SYMBOL,
+                        provenance = SourceProvenance.GENERATED_APPROXIMATION,
+                        recommendedBackend = BackendType.IOS_MACH_O,
+                        sizeBytes = 256L,
+                        confidence = 0.74f,
+                        isFrameworkGenerated = false,
+                        summary = "Swift module / type symbol ($swiftCls)"
+                    )
+                )
             }
         }
 
@@ -412,5 +638,6 @@ class ProjectStructureReconstructor(
 
     companion object {
         private const val MAX_TREE_CLASSES = 6_000
+        private const val MAX_DOTNET_TYPES = 2_500
     }
 }

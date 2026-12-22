@@ -104,29 +104,63 @@ class SourceMetadataAnalyzer {
      */
     fun summarizeArchive(entries: List<ArchiveEntryMeta>): ArchiveSignals {
         val dexEntries = entries.filter { !it.isDirectory && it.path.matches(Regex("""^classes\d*\.dex$""")) }
-        val nativeLibs = entries.filter { !it.isDirectory && it.path.endsWith(".so") }
-        val xmlRes = entries.filter { !it.isDirectory && it.path.startsWith("res/") && it.path.endsWith(".xml") }
+        val nativeLibs = entries.filter { !it.isDirectory && it.path.endsWith(".so", ignoreCase = true) }
+        val xmlRes = entries.filter { !it.isDirectory && it.path.startsWith("res/") && it.path.endsWith(".xml", ignoreCase = true) }
         val assets = entries.filter { !it.isDirectory && it.path.startsWith("assets/") }
         val originalTextSources = entries.filter { !it.isDirectory && isLikelyOriginalSource(it.path) }
         val hasManifest = entries.any { it.path == "AndroidManifest.xml" || it.path.endsWith("/AndroidManifest.xml") }
         val hasArsc = entries.any { it.path == "resources.arsc" }
-        val hasFlutterAot = entries.any { it.path.contains("libflutter.so") || it.path.contains("libapp.so") || it.path.contains("flutter_assets/") }
-        val hasUnityIl2Cpp = entries.any { it.path.contains("libil2cpp.so") || it.path.contains("global-metadata.dat") }
+        val hasFlutterAot = entries.any {
+            it.path.contains("libflutter.so") ||
+                it.path.contains("libapp.so") ||
+                it.path.contains("flutter_assets/") ||
+                it.path.contains("Flutter.framework/") ||
+                it.path.contains("App.framework/")
+        }
+        val hasUnityIl2Cpp = entries.any {
+            it.path.contains("libil2cpp.so") ||
+                it.path.contains("global-metadata.dat") ||
+                it.path.contains("UnityFramework.framework/")
+        }
         val hasUnityMono = entries.any { it.path.contains("libmono") || it.path.contains("assets/bin/Data/Managed/") }
         val hasReactNative = entries.any {
             it.path.contains("index.android.bundle") ||
+                it.path.contains("main.jsbundle") ||
                 it.path.contains("libhermes.so") ||
                 it.path.contains("libreactnative") ||
-                it.path.contains("libjsc.so")
+                it.path.contains("libjsc.so") ||
+                it.path.contains("hermes.framework/")
         }
         val hasGodot = entries.any {
             it.path.contains("libgodot_android.so") ||
-                it.path.endsWith(".pck") ||
+                it.path.endsWith(".pck", ignoreCase = true) ||
                 it.path.contains("project.godot")
         }
-        val hasHermes = entries.any { it.path.contains("libhermes.so") }
-        val jsBundles = entries.filter { !it.isDirectory && (it.path.endsWith(".bundle") || it.path.endsWith(".js")) }
-        val pckFiles = entries.filter { !it.isDirectory && it.path.endsWith(".pck") }
+        val hasHermes = entries.any { it.path.contains("libhermes.so") || it.path.contains("hermes.framework/") }
+        val jsBundles = entries.filter {
+            !it.isDirectory && (it.path.endsWith(".bundle", ignoreCase = true) ||
+                it.path.endsWith(".js", ignoreCase = true) ||
+                it.path.endsWith(".jsbundle", ignoreCase = true))
+        }
+        val pckFiles = entries.filter { !it.isDirectory && it.path.endsWith(".pck", ignoreCase = true) }
+        val peAssemblies = entries.filter {
+            !it.isDirectory && (it.path.endsWith(".dll", ignoreCase = true) || it.path.endsWith(".exe", ignoreCase = true))
+        }
+
+        // iOS IPA bundle signals: Payload/<AppName>.app/...
+        val appDirPrefix = entries.firstNotNullOfOrNull { entry ->
+            val match = Regex("""^(Payload/[^/]+\.app/)""").find(entry.path)
+            match?.groupValues?.get(1)
+        }
+        val isIosIpa = appDirPrefix != null ||
+            entries.any { it.path.endsWith(".mobileprovision", ignoreCase = true) || it.path.contains(".framework/") }
+        val plistEntries = entries.filter { !it.isDirectory && it.path.endsWith(".plist", ignoreCase = true) }
+        val mobileProvisionEntries = entries.filter { !it.isDirectory && it.path.endsWith(".mobileprovision", ignoreCase = true) }
+        val iosFrameworks = entries.mapNotNull { entry ->
+            val m = Regex("""Frameworks/([^/]+\.framework)/""").find(entry.path)
+            m?.groupValues?.get(1)
+        }.distinct().sorted()
+
         val abis = nativeLibs.mapNotNull { path ->
             val match = Regex("""lib/([^/]+)/""").find(path.path)
             match?.groupValues?.get(1)
@@ -148,7 +182,13 @@ class SourceMetadataAnalyzer {
             hasHermes = hasHermes,
             jsBundles = jsBundles,
             pckFiles = pckFiles,
-            abis = abis
+            abis = abis,
+            peAssemblies = peAssemblies,
+            isIosIpa = isIosIpa,
+            ipaAppDir = appDirPrefix,
+            plistEntries = plistEntries,
+            iosFrameworks = iosFrameworks,
+            mobileProvisionEntries = mobileProvisionEntries
         )
     }
 
@@ -168,12 +208,19 @@ class SourceMetadataAnalyzer {
         val hasHermes: Boolean,
         val jsBundles: List<ArchiveEntryMeta>,
         val pckFiles: List<ArchiveEntryMeta>,
-        val abis: List<String>
+        val abis: List<String>,
+        val peAssemblies: List<ArchiveEntryMeta> = emptyList(),
+        val isIosIpa: Boolean = false,
+        val ipaAppDir: String? = null,
+        val plistEntries: List<ArchiveEntryMeta> = emptyList(),
+        val iosFrameworks: List<String> = emptyList(),
+        val mobileProvisionEntries: List<ArchiveEntryMeta> = emptyList()
     )
 
     companion object {
         private val originalSourceExts = setOf(
-            ".kt", ".java", ".kts", ".dart", ".ts", ".tsx", ".cs", ".gd", ".cpp", ".hpp", ".h", ".c", ".glsl", ".gdshader", ".md", ".pro", ".properties"
+            ".kt", ".java", ".kts", ".dart", ".ts", ".tsx", ".cs", ".swift", ".m", ".mm",
+            ".gd", ".cpp", ".hpp", ".h", ".c", ".glsl", ".gdshader", ".md", ".pro", ".properties"
         )
 
         fun isLikelyOriginalSource(path: String): Boolean {

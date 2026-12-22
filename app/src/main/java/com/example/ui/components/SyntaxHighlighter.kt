@@ -27,7 +27,10 @@ object SyntaxHighlighter {
     private val keywords = setOf(
         "package", "import", "class", "interface", "object", "enum", "data", "open",
         "sealed", "abstract", "final", "static", "public", "private", "protected",
-        "fun", "suspend", "val", "var", "void", "return", "if", "else", "when", "for",
+        "internal", "readonly", "virtual", "namespace", "using", "struct", "protocol",
+        "extension", "guard", "defer", "async", "await", "throw", "string", "bool",
+        "int", "long", "uint", "ulong", "float", "double", "byte", "char", "void",
+        "fun", "suspend", "val", "var", "return", "if", "else", "when", "for",
         "while", "try", "catch", "finally", "extends", "implements", "new", "extern",
         "func", "const", "let", "export", "default", "function", "override", "companion"
     )

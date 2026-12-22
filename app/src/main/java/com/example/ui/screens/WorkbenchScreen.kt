@@ -48,10 +48,12 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PhoneIphone
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material.icons.rounded.Search
@@ -94,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.R
 import com.example.core.engine.AnalysisProgress
+import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.MemorySnapshot
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.security.SecurityManager
@@ -156,6 +159,9 @@ fun WorkbenchScreen(
     onClearCaches: () -> Unit,
     onSimulateTrim: () -> Unit,
     onExportActiveZip: () -> Unit,
+    onOpenDeviceExplorer: () -> Unit = onOpenDocumentClick,
+    onOpenDownloads: () -> Unit = onOpenDocumentClick,
+    onOpenDeviceCategory: (DeviceCategoryFilter) -> Unit = { onOpenDocumentClick() },
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
@@ -272,7 +278,7 @@ fun WorkbenchScreen(
                             )
                             1 -> HeroWorkspacePage(
                                 project = activeProject,
-                                onOpenClick = onOpenDocumentClick
+                                onOpenClick = onOpenDeviceExplorer
                             )
                             else -> HeroSecurityPage(
                                 securityReport = securityReport,
@@ -501,21 +507,44 @@ fun WorkbenchScreen(
                 ) {
                     when (tab) {
                     0 -> {
-                        // LOCAL — exact 2x3 CX circle icon layout
+                        // LOCAL — CX File Explorer 3x3 circular action grid
                         Row(modifier = Modifier.fillMaxWidth()) {
                             CxCircleActionTile(
-                                label = "Open APK",
-                                icon = Icons.Rounded.Smartphone,
+                                label = "Files",
+                                icon = Icons.Rounded.FolderOpen,
                                 circleColor = CxTileOrange,
+                                onClick = onOpenDeviceExplorer,
+                                modifier = Modifier.weight(1f).testTag("open_device_files_button")
+                            )
+                            CxCircleActionTile(
+                                label = "Downloads",
+                                icon = Icons.Rounded.Download,
+                                circleColor = CxTileSkyBlue,
+                                onClick = onOpenDownloads,
+                                modifier = Modifier.weight(1f).testTag("open_downloads_button")
+                            )
+                            CxCircleActionTile(
+                                label = "System Pick",
+                                icon = Icons.Rounded.Smartphone,
+                                circleColor = CxTileCobalt,
                                 onClick = onOpenDocumentClick,
                                 modifier = Modifier.weight(1f).testTag("open_archive_button")
                             )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth()) {
                             CxCircleActionTile(
-                                label = "Self APK",
-                                icon = Icons.Rounded.Shield,
+                                label = "DLL / EXE",
+                                icon = Icons.Rounded.Code,
                                 circleColor = CxTileIndigo,
-                                onClick = onInspectSelfClick,
-                                modifier = Modifier.weight(1f).testTag("inspect_self_button")
+                                onClick = { onOpenDeviceCategory(DeviceCategoryFilter.DOTNET_PE) },
+                                modifier = Modifier.weight(1f).testTag("open_dotnet_category_button")
+                            )
+                            CxCircleActionTile(
+                                label = "iOS IPA",
+                                icon = Icons.Rounded.PhoneIphone,
+                                circleColor = CxTilePurple,
+                                onClick = { onOpenDeviceCategory(DeviceCategoryFilter.IOS_IPA) },
+                                modifier = Modifier.weight(1f).testTag("open_ios_category_button")
                             )
                             CxCircleActionTile(
                                 label = "Explorer",
@@ -529,19 +558,16 @@ fun WorkbenchScreen(
                             CxCircleActionTile(
                                 label = "Search",
                                 icon = Icons.Rounded.Search,
-                                circleColor = CxTileSkyBlue,
+                                circleColor = CxTileTeal,
                                 onClick = onOpenSearch,
                                 modifier = Modifier.weight(1f).testTag("nav_search")
                             )
                             CxCircleActionTile(
-                                label = "Workspaces",
-                                icon = Icons.Rounded.Android,
+                                label = "Self APK",
+                                icon = Icons.Rounded.Shield,
                                 circleColor = CxTileLime,
-                                onClick = {
-                                    if (activeProject != null) onSelectProject(activeProject.projectId)
-                                    else onOpenDocumentClick()
-                                },
-                                modifier = Modifier.weight(1f)
+                                onClick = onInspectSelfClick,
+                                modifier = Modifier.weight(1f).testTag("inspect_self_button")
                             )
                             CxCircleActionTile(
                                 label = "Shizuku",
@@ -579,7 +605,7 @@ fun WorkbenchScreen(
                         }
                         Row(modifier = Modifier.fillMaxWidth()) {
                             CxCircleActionTile(
-                                label = "Native .so",
+                                label = "Native / Bin",
                                 icon = Icons.Rounded.Memory,
                                 circleColor = CxTileCobalt,
                                 onClick = { onOpenExplorer(ExplorerFilter.NATIVE) },
@@ -688,7 +714,7 @@ fun WorkbenchScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(onClick = onOpenDocumentClick)
+                            .clickable(onClick = onOpenDeviceExplorer)
                             .padding(horizontal = 24.dp, vertical = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -706,7 +732,7 @@ fun WorkbenchScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Tap Open APK above to inspect any APK, AAB, DEX, ZIP, SO, or PCK.",
+                            text = "Tap Files or Downloads above to open APK, AAB, DEX, C# .NET DLL/EXE, or iOS IPA files.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -856,7 +882,7 @@ private fun HeroWorkspacePage(
             HeroStatLine("Decompiled", project?.decompiledCount?.toString() ?: "0")
             HeroStatLine("Metadata", project?.metadataCount?.toString() ?: "0")
             Spacer(modifier = Modifier.height(2.dp))
-            HeroActionButton(text = "OPEN APK", onClick = onOpenClick)
+            HeroActionButton(text = "BROWSE FILES", onClick = onOpenClick)
         }
     }
 }

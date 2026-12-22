@@ -145,9 +145,11 @@ class ByteLabRepository(
         for (node in fileNodes) {
             if (node.kind == NodeKind.DEX_CLASS) continue
             val sKind = when (node.kind) {
-                NodeKind.NATIVE_LIB -> "NATIVE_LIB"
+                NodeKind.DOTNET_CLASS -> "CLASS"
+                NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> "NATIVE_LIB"
+                NodeKind.IOS_SYMBOL -> "CLASS"
                 NodeKind.ASSET, NodeKind.FLUTTER_AOT -> "ASSET"
-                NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.RESOURCE_TABLE -> "RESOURCE"
+                NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.RESOURCE_TABLE, NodeKind.PLIST -> "RESOURCE"
                 else -> "FILE"
             }
             symbols.add(

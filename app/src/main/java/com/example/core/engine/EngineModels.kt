@@ -39,6 +39,8 @@ enum class BackendType(val id: String, val displayName: String, val fileExtensio
     UNITY("unity", "Unity", "txt"),
     REACT_NATIVE("react_native", "React Native", "js"),
     GODOT("godot", "Godot", "gd"),
+    DOTNET("dotnet", "C# / .NET IL", "cs"),
+    IOS_MACH_O("ios_macho", "iOS / Mach-O", "swift"),
     RAW_INFO("raw", "Inspector / Hex", "txt")
 }
 
@@ -64,6 +66,12 @@ enum class NodeKind(val label: String) {
     UNITY_META("Unity Meta"),
     GODOT_PCK("Godot PCK"),
     GRADLE_META("Project Meta"),
+    DOTNET_ASSEMBLY(".NET PE"),
+    DOTNET_CLASS("C# Class"),
+    PE_NATIVE("Native PE"),
+    IOS_BINARY("Mach-O Binary"),
+    IOS_SYMBOL("iOS Class"),
+    PLIST("Info.plist"),
     UNKNOWN("Binary")
 }
 

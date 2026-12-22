@@ -11,7 +11,13 @@ import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.BackendType
 import com.example.core.engine.BenchmarkResult
 import com.example.core.engine.CorpusValidationReport
+import com.example.core.engine.DeviceCategoryFilter
+import com.example.core.engine.DeviceDirectoryListing
+import com.example.core.engine.DeviceFileBrowser
+import com.example.core.engine.DeviceFileEntry
+import com.example.core.engine.DeviceSortMode
 import com.example.core.engine.MemorySnapshot
+import com.example.core.engine.MountedTree
 import com.example.core.engine.NodeKind
 import com.example.core.engine.ReconstructedNode
 import com.example.core.engine.ReconstructionOutput
@@ -52,6 +58,29 @@ data class InspectorState(
     val error: String? = null
 )
 
+enum class DeviceBrowseMode {
+    LOCAL_DIR,
+    MOUNTED_TREE,
+    QUICK_SCAN
+}
+
+data class DeviceBrowserUiState(
+    val mode: DeviceBrowseMode = DeviceBrowseMode.LOCAL_DIR,
+    val listing: DeviceDirectoryListing = DeviceDirectoryListing(
+        title = "Internal Storage",
+        pathLabel = "",
+        breadcrumbs = emptyList(),
+        entries = emptyList()
+    ),
+    val categoryFilter: DeviceCategoryFilter = DeviceCategoryFilter.ALL,
+    val sortMode: DeviceSortMode = DeviceSortMode.NAME_ASC,
+    val searchQuery: String = "",
+    val mountedTrees: List<MountedTree> = emptyList(),
+    val isLoading: Boolean = false,
+    val previewTitle: String? = null,
+    val previewContent: String? = null
+)
+
 class ByteLabViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ByteLabApp
     private val engine = app.engine
@@ -61,6 +90,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     private val corpusManager = app.corpusManager
     private val securityManager = app.securityManager
     private val shizukuManager = app.shizukuManager
+    private val deviceBrowser = DeviceFileBrowser(application)
     private val workspacesRoot = WorkspacePaths.workspacesDir(application.filesDir)
 
     val projects: StateFlow<List<ProjectEntity>> = repo.projects
@@ -124,13 +154,25 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     private val _exportProgressText = MutableStateFlow("")
     val exportProgressText: StateFlow<String> = _exportProgressText.asStateFlow()
 
+    private var currentLocalDir: File = deviceBrowser.downloadsFolder().takeIf { it.exists() }
+        ?: deviceBrowser.internalStorageRoot()
+    private var currentTreeUri: Uri? = null
+    private var currentTreeDocId: String? = null
+    private var currentTreeBreadcrumbs: List<Pair<String, String>> = emptyList()
+    private var currentBrowseMode: DeviceBrowseMode = DeviceBrowseMode.LOCAL_DIR
+
+    private val _deviceBrowserState = MutableStateFlow(
+        DeviceBrowserUiState(mountedTrees = deviceBrowser.loadMountedTrees())
+    )
+    val deviceBrowserState: StateFlow<DeviceBrowserUiState> = _deviceBrowserState.asStateFlow()
+
     init {
         resourceManager.refreshMemoryState()
     }
 
-    fun analyzeDocumentUri(uri: Uri) {
+    fun analyzeDocumentUri(uri: Uri, overrideDisplayName: String? = null) {
         viewModelScope.launch {
-            val name = queryDisplayName(uri) ?: "selected_archive.apk"
+            val name = overrideDisplayName ?: queryDisplayName(uri) ?: "selected_archive.apk"
             _progress.value = AnalysisProgress.Working("Opening Document", "Preparing streaming read for $name…", 0.05f)
             try {
                 val bundle = engine.analyzeUri(
@@ -144,14 +186,290 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 _lastBenchmark.value = bundle.benchmark
                 selectProject(bundle.projectId)
                 _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
-                _statusMessage.value = "Analyzed ${bundle.displayName} (${bundle.dexSummaries.size} DEX, ${bundle.nodes.size} nodes)"
+                _statusMessage.value = "Analyzed ${bundle.displayName} (${bundle.nodes.size} nodes)"
             } catch (se: SentinelDetectedException) {
                 triggerSentinelBlock(se.message ?: SentinelGuard.REFUSAL_MESSAGE)
             } catch (ex: Exception) {
-                _progress.value = AnalysisProgress.Error(ex.message ?: "Failed to analyze archive.")
+                _progress.value = AnalysisProgress.Error(ex.message ?: "Failed to analyze file.")
             }
             resourceManager.refreshMemoryState()
         }
+    }
+
+    fun inspectDeviceEntry(entry: DeviceFileEntry) {
+        if (entry.isDirectory) {
+            openDeviceEntry(entry)
+            return
+        }
+        val uri = entry.documentUri ?: entry.localPath?.let { Uri.fromFile(File(it)) }
+        if (uri == null) {
+            _statusMessage.value = "Unable to open ${entry.name}: unreadable path."
+            return
+        }
+        analyzeDocumentUri(uri, overrideDisplayName = entry.name)
+    }
+
+    fun openDeviceRoot() {
+        currentBrowseMode = DeviceBrowseMode.LOCAL_DIR
+        currentLocalDir = deviceBrowser.internalStorageRoot()
+        refreshDeviceListing()
+    }
+
+    fun openDownloadsFolder() {
+        val dl = deviceBrowser.downloadsFolder()
+        if (dl.exists() && dl.canRead()) {
+            currentBrowseMode = DeviceBrowseMode.LOCAL_DIR
+            currentLocalDir = dl
+        } else {
+            currentBrowseMode = DeviceBrowseMode.QUICK_SCAN
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(categoryFilter = DeviceCategoryFilter.ALL)
+        }
+        refreshDeviceListing()
+    }
+
+    fun openDocumentsFolder() {
+        currentBrowseMode = DeviceBrowseMode.LOCAL_DIR
+        currentLocalDir = deviceBrowser.documentsFolder()
+        refreshDeviceListing()
+    }
+
+    fun openAppWorkspacesFolder() {
+        currentBrowseMode = DeviceBrowseMode.LOCAL_DIR
+        currentLocalDir = workspacesRoot
+        refreshDeviceListing()
+    }
+
+    fun openDeviceCategory(category: DeviceCategoryFilter) {
+        currentBrowseMode = DeviceBrowseMode.QUICK_SCAN
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(categoryFilter = category)
+        refreshDeviceListing()
+    }
+
+    fun mountFolderTree(uri: Uri) {
+        viewModelScope.launch {
+            val added = withContext(Dispatchers.IO) { deviceBrowser.saveMountedTree(uri) }
+            openMountedTree(added)
+            _statusMessage.value = "Mounted folder: ${added.label}"
+        }
+    }
+
+    fun unmountFolderTree(uriString: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { deviceBrowser.unmountTree(uriString) }
+            if (currentBrowseMode == DeviceBrowseMode.MOUNTED_TREE && currentTreeUri?.toString() == uriString) {
+                currentBrowseMode = DeviceBrowseMode.LOCAL_DIR
+                currentLocalDir = deviceBrowser.internalStorageRoot()
+            }
+            refreshDeviceListing()
+            _statusMessage.value = "Folder unmounted."
+        }
+    }
+
+    fun openMountedTree(tree: MountedTree) {
+        val parsed = runCatching { Uri.parse(tree.uriString) }.getOrNull() ?: return
+        currentBrowseMode = DeviceBrowseMode.MOUNTED_TREE
+        currentTreeUri = parsed
+        currentTreeDocId = null
+        currentTreeBreadcrumbs = emptyList()
+        refreshDeviceListing()
+    }
+
+    fun openDeviceEntry(entry: DeviceFileEntry) {
+        if (!entry.isDirectory) {
+            inspectDeviceEntry(entry)
+            return
+        }
+        when {
+            entry.localPath != null -> {
+                currentBrowseMode = DeviceBrowseMode.LOCAL_DIR
+                currentLocalDir = File(entry.localPath)
+                refreshDeviceListing()
+            }
+            entry.treeRootUri != null && entry.documentId != null -> {
+                currentBrowseMode = DeviceBrowseMode.MOUNTED_TREE
+                currentTreeUri = entry.treeRootUri
+                currentTreeDocId = entry.documentId
+                val existing = _deviceBrowserState.value.listing.breadcrumbs
+                currentTreeBreadcrumbs = existing + (entry.name to entry.documentId)
+                refreshDeviceListing()
+            }
+        }
+    }
+
+    fun navigateToDeviceBreadcrumb(targetKey: String) {
+        when (currentBrowseMode) {
+            DeviceBrowseMode.LOCAL_DIR -> {
+                currentLocalDir = File(targetKey)
+                refreshDeviceListing()
+            }
+            DeviceBrowseMode.MOUNTED_TREE -> {
+                val crumbs = _deviceBrowserState.value.listing.breadcrumbs
+                val idx = crumbs.indexOfFirst { it.second == targetKey }
+                if (idx >= 0) {
+                    currentTreeDocId = targetKey
+                    currentTreeBreadcrumbs = crumbs.take(idx + 1)
+                    refreshDeviceListing()
+                }
+            }
+            DeviceBrowseMode.QUICK_SCAN -> Unit
+        }
+    }
+
+    fun navigateDeviceUp(): Boolean {
+        return when (currentBrowseMode) {
+            DeviceBrowseMode.LOCAL_DIR -> {
+                val root = deviceBrowser.internalStorageRoot().absolutePath
+                val cur = currentLocalDir
+                if (cur.absolutePath == root || cur.parentFile == null) {
+                    false
+                } else {
+                    currentLocalDir = cur.parentFile!!
+                    refreshDeviceListing()
+                    true
+                }
+            }
+            DeviceBrowseMode.MOUNTED_TREE -> {
+                val crumbs = _deviceBrowserState.value.listing.breadcrumbs
+                if (crumbs.size <= 1) {
+                    false
+                } else {
+                    val parent = crumbs[crumbs.size - 2]
+                    currentTreeDocId = parent.second
+                    currentTreeBreadcrumbs = crumbs.dropLast(1)
+                    refreshDeviceListing()
+                    true
+                }
+            }
+            DeviceBrowseMode.QUICK_SCAN -> false
+        }
+    }
+
+    fun setDeviceCategoryFilter(category: DeviceCategoryFilter) {
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(categoryFilter = category)
+        refreshDeviceListing()
+    }
+
+    fun setDeviceSortMode(sortMode: DeviceSortMode) {
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(sortMode = sortMode)
+        refreshDeviceListing()
+    }
+
+    fun setDeviceSearchQuery(query: String) {
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(searchQuery = query)
+        refreshDeviceListing()
+    }
+
+    fun refreshDeviceListing() {
+        val state = _deviceBrowserState.value
+        _deviceBrowserState.value = state.copy(isLoading = true)
+        viewModelScope.launch {
+            val (listing, trees) = withContext(Dispatchers.IO) {
+                val mounts = deviceBrowser.loadMountedTrees()
+                val dirListing = when (currentBrowseMode) {
+                    DeviceBrowseMode.LOCAL_DIR -> deviceBrowser.listLocalDirectory(
+                        dir = currentLocalDir,
+                        categoryFilter = state.categoryFilter,
+                        sortMode = state.sortMode,
+                        searchQuery = state.searchQuery
+                    )
+                    DeviceBrowseMode.MOUNTED_TREE -> {
+                        val treeUri = currentTreeUri
+                        if (treeUri != null) {
+                            deviceBrowser.listMountedTree(
+                                treeUri = treeUri,
+                                documentId = currentTreeDocId,
+                                breadcrumbs = currentTreeBreadcrumbs,
+                                categoryFilter = state.categoryFilter,
+                                sortMode = state.sortMode,
+                                searchQuery = state.searchQuery
+                            )
+                        } else {
+                            deviceBrowser.scanQuickCategory(state.categoryFilter, state.sortMode, state.searchQuery)
+                        }
+                    }
+                    DeviceBrowseMode.QUICK_SCAN -> deviceBrowser.scanQuickCategory(
+                        categoryFilter = state.categoryFilter,
+                        sortMode = state.sortMode,
+                        searchQuery = state.searchQuery
+                    )
+                }
+                dirListing to mounts
+            }
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(
+                mode = currentBrowseMode,
+                listing = listing,
+                mountedTrees = trees,
+                isLoading = false
+            )
+        }
+    }
+
+    fun createDeviceFolder(name: String) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                when (currentBrowseMode) {
+                    DeviceBrowseMode.LOCAL_DIR -> deviceBrowser.createLocalFolder(currentLocalDir, name).map { }
+                    DeviceBrowseMode.MOUNTED_TREE -> {
+                        val tree = currentTreeUri ?: return@withContext Result.failure(IllegalStateException("No mounted folder active."))
+                        val docId = currentTreeDocId ?: _deviceBrowserState.value.listing.breadcrumbs.lastOrNull()?.second
+                            ?: return@withContext Result.failure(IllegalStateException("Missing parent folder ID."))
+                        deviceBrowser.createMountedFolder(tree, docId, name).map { }
+                    }
+                    DeviceBrowseMode.QUICK_SCAN -> Result.failure(IllegalStateException("Switch to Internal or a mounted folder to create folders."))
+                }
+            }
+            res.onSuccess {
+                _statusMessage.value = "Created folder '$name'"
+                refreshDeviceListing()
+            }.onFailure { ex ->
+                _statusMessage.value = ex.message ?: "Unable to create folder."
+            }
+        }
+    }
+
+    fun renameDeviceEntry(entry: DeviceFileEntry, newName: String) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { deviceBrowser.renameEntry(entry, newName) }
+            res.onSuccess {
+                _statusMessage.value = "Renamed to '$newName'"
+                refreshDeviceListing()
+            }.onFailure { ex ->
+                _statusMessage.value = ex.message ?: "Unable to rename '${entry.name}'."
+            }
+        }
+    }
+
+    fun deleteDeviceEntry(entry: DeviceFileEntry) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { deviceBrowser.deleteEntry(entry) }
+            res.onSuccess {
+                _statusMessage.value = "Deleted '${entry.name}'"
+                refreshDeviceListing()
+            }.onFailure { ex ->
+                _statusMessage.value = ex.message ?: "Unable to delete '${entry.name}'."
+            }
+        }
+    }
+
+    fun previewDeviceEntry(entry: DeviceFileEntry) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { deviceBrowser.readPreview(entry) }
+            res.onSuccess { text ->
+                _deviceBrowserState.value = _deviceBrowserState.value.copy(
+                    previewTitle = entry.name,
+                    previewContent = text
+                )
+            }.onFailure { ex ->
+                _statusMessage.value = ex.message ?: "Unable to preview '${entry.name}'."
+            }
+        }
+    }
+
+    fun dismissDevicePreview() {
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(
+            previewTitle = null,
+            previewContent = null
+        )
     }
 
     /**
@@ -264,6 +582,22 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
             )
         }
 
+        // Convert .NET C#, PE, and iOS Mach-O / Swift / ObjC symbol hints
+        for (ps in bundle.platformSymbols) {
+            extras.add(
+                SymbolEntity(
+                    projectId = bundle.projectId,
+                    name = ps.name,
+                    qualifiedName = ps.qualifiedName,
+                    symbolKind = ps.kind,
+                    virtualPath = ps.virtualPath,
+                    dexEntryName = ps.sourcePath,
+                    provenance = ps.provenance.name,
+                    tags = ps.tags
+                )
+            )
+        }
+
         // Index bounded native ELF exported symbols
         val archiveFile = File(bundle.workspacePath)
         if (archiveFile.exists() && engine.archiveReader.isZipArchive(archiveFile)) {
@@ -342,10 +676,13 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 ExplorerFilter.ORIGINAL -> repo.getNodesByProvenance(pid, SourceProvenance.ORIGINAL_SOURCE)
                 ExplorerFilter.DECOMPILED -> repo.getNodesByProvenance(pid, SourceProvenance.DECOMPILED_REPRESENTATION)
                 ExplorerFilter.METADATA -> repo.getNodesByProvenance(pid, SourceProvenance.RECONSTRUCTED_METADATA)
-                ExplorerFilter.NATIVE -> repo.getNodesByKinds(pid, listOf(NodeKind.NATIVE_LIB))
+                ExplorerFilter.NATIVE -> repo.getNodesByKinds(
+                    pid,
+                    listOf(NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY, NodeKind.DOTNET_ASSEMBLY)
+                )
                 ExplorerFilter.ASSETS -> repo.getNodesByKinds(
                     pid,
-                    listOf(NodeKind.ASSET, NodeKind.FLUTTER_AOT, NodeKind.GODOT_PCK, NodeKind.JS_BUNDLE)
+                    listOf(NodeKind.ASSET, NodeKind.FLUTTER_AOT, NodeKind.GODOT_PCK, NodeKind.JS_BUNDLE, NodeKind.PLIST)
                 )
             }
             _explorerNodes.value = result

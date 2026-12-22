@@ -1,7 +1,9 @@
 package com.example.core.engine
 
+import com.example.core.engine.backends.DotNetBackend
 import com.example.core.engine.backends.FlutterBackend
 import com.example.core.engine.backends.GodotBackend
+import com.example.core.engine.backends.IosBackend
 import com.example.core.engine.backends.JavaBackend
 import com.example.core.engine.backends.KotlinBackend
 import com.example.core.engine.backends.NativeCppBackend
@@ -24,7 +26,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Coordinates all 8 specialized reconstruction backends plus the raw/AXML/hex fallback inspector.
+ * Coordinates all 10 specialized reconstruction backends plus the raw/AXML/hex fallback inspector.
  * Respects CacheManager and ResourceManager permits so only bounded heavy work runs at once.
  */
 class BackendManager(
@@ -42,6 +44,8 @@ class BackendManager(
     private val unityBackend = UnityBackend(archiveReader, nativeCppBackend)
     private val reactNativeBackend = ReactNativeBackend(archiveReader)
     private val godotBackend = GodotBackend(archiveReader)
+    private val dotNetBackend = DotNetBackend(archiveReader)
+    private val iosBackend = IosBackend(archiveReader)
 
     private val backends: Map<BackendType, ReconstructionBackend> = mapOf(
         BackendType.JAVA to javaBackend,
@@ -51,7 +55,9 @@ class BackendManager(
         BackendType.FLUTTER to flutterBackend,
         BackendType.UNITY to unityBackend,
         BackendType.REACT_NATIVE to reactNativeBackend,
-        BackendType.GODOT to godotBackend
+        BackendType.GODOT to godotBackend,
+        BackendType.DOTNET to dotNetBackend,
+        BackendType.IOS_MACH_O to iosBackend
     )
 
     private val fallbackStubKeys = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -140,7 +146,36 @@ class BackendManager(
         }
 
         val rawPath = node.rawArchivePath
-        if (rawPath == null || !archiveReader.isZipArchive(workspaceArchive)) {
+        val isZip = archiveReader.isZipArchive(workspaceArchive)
+        if (!isZip && workspaceArchive.exists() && workspaceArchive.isFile &&
+            (node.kind == NodeKind.DOTNET_ASSEMBLY || node.kind == NodeKind.PE_NATIVE || node.kind == NodeKind.IOS_BINARY)
+        ) {
+            val previewLen = workspaceArchive.length().coerceAtMost(2048L).toInt()
+            val bytes = ByteArray(previewLen)
+            workspaceArchive.inputStream().use { input ->
+                var off = 0
+                while (off < previewLen) {
+                    val r = input.read(bytes, off, previewLen - off)
+                    if (r <= 0) break
+                    off += r
+                }
+            }
+            return ReconstructionOutput(
+                backend = BackendType.RAW_INFO,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = formatHexPreview(bytes, maxBytes = 2048),
+                provenance = SourceProvenance.GENERATED_APPROXIMATION,
+                confidence = 0.75f,
+                isTruncated = workspaceArchive.length() > 2048L,
+                truncationNote = if (workspaceArchive.length() > 2048L) "Showing bounded 2 KB hex preview of binary." else null,
+                metadataNotes = listOf("Binary hex dump preview (2 KB cap)."),
+                availableBackends = availableBackendsFor(node, classSummary),
+                durationMs = System.currentTimeMillis() - startMs
+            )
+        }
+
+        if (rawPath == null || !isZip) {
             return ReconstructionOutput(
                 backend = BackendType.RAW_INFO,
                 title = node.displayName,
@@ -208,6 +243,22 @@ class BackendManager(
             )
         }
 
+        if (PlistDecoder.isBinaryPlist(bytes)) {
+            val decoded = PlistDecoder.decode(bytes)
+            return ReconstructionOutput(
+                backend = BackendType.RAW_INFO,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = decoded.formattedContent,
+                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                confidence = 0.94f,
+                isTruncated = read.isTruncated,
+                metadataNotes = listOf("Decoded from Apple Binary Plist (bplist00)."),
+                availableBackends = listOf(BackendType.IOS_MACH_O, BackendType.RAW_INFO),
+                durationMs = System.currentTimeMillis() - startMs
+            )
+        }
+
         if (node.kind == NodeKind.RESOURCE_TABLE || rawPath.endsWith(".arsc")) {
             val arscReport = inspectArscTable(rawPath, bytes, node.sizeBytes)
             return ReconstructionOutput(
@@ -261,9 +312,13 @@ class BackendManager(
             }
             NodeKind.NATIVE_LIB -> listOf(BackendType.NATIVE_CPP, BackendType.RAW_INFO)
             NodeKind.FLUTTER_AOT -> listOf(BackendType.FLUTTER, BackendType.NATIVE_CPP, BackendType.RAW_INFO)
-            NodeKind.UNITY_META -> listOf(BackendType.UNITY, BackendType.NATIVE_CPP, BackendType.RAW_INFO)
+            NodeKind.UNITY_META -> listOf(BackendType.UNITY, BackendType.DOTNET, BackendType.NATIVE_CPP, BackendType.RAW_INFO)
             NodeKind.JS_BUNDLE -> listOf(BackendType.REACT_NATIVE, BackendType.RAW_INFO)
             NodeKind.GODOT_PCK -> listOf(BackendType.GODOT, BackendType.RAW_INFO)
+            NodeKind.DOTNET_CLASS, NodeKind.DOTNET_ASSEMBLY, NodeKind.PE_NATIVE ->
+                listOf(BackendType.DOTNET, BackendType.RAW_INFO)
+            NodeKind.IOS_BINARY, NodeKind.IOS_SYMBOL, NodeKind.PLIST ->
+                listOf(BackendType.IOS_MACH_O, BackendType.RAW_INFO)
             else -> listOf(BackendType.RAW_INFO)
         }
     }
@@ -273,6 +328,20 @@ class BackendManager(
         backend == BackendType.JAVA || backend == BackendType.SMALI -> SourceProvenance.DECOMPILED_REPRESENTATION
         backend == BackendType.KOTLIN -> SourceProvenance.RECONSTRUCTED_METADATA
         backend == BackendType.NATIVE_CPP || backend == BackendType.FLUTTER -> SourceProvenance.GENERATED_APPROXIMATION
+        backend == BackendType.DOTNET -> if (node.kind == NodeKind.DOTNET_CLASS) {
+            SourceProvenance.DECOMPILED_REPRESENTATION
+        } else if (node.kind == NodeKind.PE_NATIVE) {
+            SourceProvenance.GENERATED_APPROXIMATION
+        } else {
+            SourceProvenance.RECONSTRUCTED_METADATA
+        }
+        backend == BackendType.IOS_MACH_O -> if (node.kind == NodeKind.PLIST) {
+            SourceProvenance.RECONSTRUCTED_METADATA
+        } else if (node.kind == NodeKind.IOS_SYMBOL) {
+            SourceProvenance.GENERATED_APPROXIMATION
+        } else {
+            SourceProvenance.RECONSTRUCTED_METADATA
+        }
         backend == BackendType.UNITY -> if (node.rawArchivePath?.endsWith(".cs") == true) {
             SourceProvenance.ORIGINAL_SOURCE
         } else if (node.rawArchivePath?.contains("global-metadata.dat") == true || node.rawArchivePath?.endsWith(".dll") == true) {

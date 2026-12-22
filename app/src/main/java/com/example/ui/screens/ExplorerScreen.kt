@@ -579,17 +579,20 @@ private fun ExplorerNodeRow(
                 )
             } else {
                 val icon = when (node.kind) {
-                    NodeKind.DEX_CLASS -> Icons.Rounded.Code
-                    NodeKind.MANIFEST, NodeKind.RESOURCE_XML -> Icons.Rounded.Description
-                    NodeKind.NATIVE_LIB -> Icons.Rounded.Memory
+                    NodeKind.DEX_CLASS, NodeKind.DOTNET_CLASS, NodeKind.IOS_SYMBOL -> Icons.Rounded.Code
+                    NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.PLIST -> Icons.Rounded.Description
+                    NodeKind.NATIVE_LIB, NodeKind.DOTNET_ASSEMBLY, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> Icons.Rounded.Memory
                     NodeKind.GRADLE_META, NodeKind.UNITY_META -> Icons.Rounded.DataObject
                     NodeKind.RESOURCE_TABLE -> Icons.Rounded.Security
                     else -> Icons.AutoMirrored.Rounded.InsertDriveFile
                 }
                 val tint = when (node.kind) {
-                    NodeKind.DEX_CLASS -> if (node.summary.contains("@Metadata")) CxTilePurple else CxTileTeal
-                    NodeKind.NATIVE_LIB -> CxTileCrimson
-                    NodeKind.MANIFEST, NodeKind.RESOURCE_XML -> CxTileCobalt
+                    NodeKind.DEX_CLASS -> if (node.summary.contains("@Metadata") || node.summary.contains("Kotlin")) CxTilePurple else CxTileTeal
+                    NodeKind.DOTNET_CLASS -> CxTilePurple
+                    NodeKind.IOS_SYMBOL -> CxTileCobalt
+                    NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> CxTileCrimson
+                    NodeKind.DOTNET_ASSEMBLY -> CxTileTeal
+                    NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.PLIST -> CxTileCobalt
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Box(
@@ -671,13 +674,17 @@ private fun ExplorerGridTile(
             Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = when (node.kind) {
-                        NodeKind.DEX_CLASS -> Icons.Rounded.Code
-                        NodeKind.NATIVE_LIB -> Icons.Rounded.Memory
-                        NodeKind.MANIFEST, NodeKind.RESOURCE_XML -> Icons.Rounded.Description
+                        NodeKind.DEX_CLASS, NodeKind.DOTNET_CLASS, NodeKind.IOS_SYMBOL -> Icons.Rounded.Code
+                        NodeKind.NATIVE_LIB, NodeKind.DOTNET_ASSEMBLY, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> Icons.Rounded.Memory
+                        NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.PLIST -> Icons.Rounded.Description
                         else -> Icons.AutoMirrored.Rounded.InsertDriveFile
                     },
                     contentDescription = node.kind.label,
-                    tint = if (node.kind == NodeKind.NATIVE_LIB) CxTileCrimson else CxTileCobalt,
+                    tint = when (node.kind) {
+                        NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> CxTileCrimson
+                        NodeKind.DOTNET_CLASS -> CxTilePurple
+                        else -> CxTileCobalt
+                    },
                     modifier = Modifier.size(34.dp)
                 )
             }

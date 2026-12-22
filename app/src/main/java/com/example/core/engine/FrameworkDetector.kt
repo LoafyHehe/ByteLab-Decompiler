@@ -10,7 +10,11 @@ class FrameworkDetector(
     fun detect(
         signals: SourceMetadataAnalyzer.ArchiveSignals,
         dexSummaries: List<DexIndexSummary>,
-        stringSamples: List<String>
+        stringSamples: List<String>,
+        managedDotNetCount: Int = 0,
+        nativePeCount: Int = 0,
+        iosLinkedDylibs: List<String> = emptyList(),
+        isIosMachO: Boolean = false
     ): FrameworkDetectionResult {
         val scores = LinkedHashMap<String, Float>()
         val evidence = ArrayList<String>()
@@ -20,9 +24,36 @@ class FrameworkDetector(
         val kotlinClasses = dexSummaries.sumOf { it.kotlinAnnotatedCount }
         val hasComposeString = stringSamples.any { it.contains("androidx.compose") || it.contains("androidx/compose") }
 
+        if (managedDotNetCount > 0 && dexSummaries.isEmpty()) {
+            scores[".NET / C# Assembly"] = 0.98f
+            evidence.add("Managed CLI/.NET BSJB metadata header verified")
+        } else if (nativePeCount > 0 && dexSummaries.isEmpty()) {
+            scores["Native Windows PE (C/C++)"] = 0.94f
+            evidence.add("Unmanaged PE32/PE32+ binary without .NET CLR header")
+        }
+
+        if (signals.isIosIpa || isIosMachO) {
+            val hasSwiftUi = iosLinkedDylibs.any { it.contains("SwiftUI") } || stringSamples.any { it.contains("SwiftUI") }
+            val hasUiKit = iosLinkedDylibs.any { it.contains("UIKit") }
+            when {
+                hasSwiftUi -> {
+                    scores["iOS SwiftUI"] = 0.95f
+                    evidence.add("Linked SwiftUI framework in Mach-O load commands")
+                }
+                hasUiKit -> {
+                    scores["iOS UIKit (Mach-O)"] = 0.93f
+                    evidence.add("Linked UIKit framework in Mach-O load commands")
+                }
+                else -> {
+                    scores["iOS Native (Mach-O)"] = 0.91f
+                    evidence.add("iOS IPA / Mach-O binary inspected")
+                }
+            }
+        }
+
         if (signals.hasFlutterAot) {
             scores["Flutter"] = 0.97f
-            evidence.add("libflutter.so / libapp.so / flutter_assets detected")
+            evidence.add("Flutter binary / assets bundle detected")
         }
 
         if (signals.hasUnityIl2Cpp) {
@@ -69,7 +100,7 @@ class FrameworkDetector(
 
         // Reinforce using compact Reference Corpus fingerprints (deterministic rules, not ML)
         val corpus = corpusManager.loadCorpusIfNeeded()
-        val entryPaths = (signals.nativeLibs + signals.assets + signals.jsBundles + signals.pckFiles).map { it.path }
+        val entryPaths = (signals.nativeLibs + signals.assets + signals.jsBundles + signals.pckFiles + signals.peAssemblies).map { it.path }
         for (fp in corpus.fingerprints) {
             val pathHits = fp.pathMarkers.count { marker -> entryPaths.any { it.contains(marker, ignoreCase = true) } }
             val classHits = fp.classMarkers.count { marker -> stringSamples.any { it.contains(marker, ignoreCase = true) } }
@@ -82,7 +113,7 @@ class FrameworkDetector(
         }
 
         val sorted = scores.entries.sortedByDescending { it.value }
-        val primary = sorted.firstOrNull()?.key ?: "Generic Android Archive"
+        val primary = sorted.firstOrNull()?.key ?: "Generic Binary / Archive"
         return FrameworkDetectionResult(
             primaryFramework = primary,
             detectedFrameworks = sorted.map { it.key },

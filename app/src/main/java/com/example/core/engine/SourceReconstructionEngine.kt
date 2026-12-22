@@ -30,6 +30,8 @@ class SourceReconstructionEngine(
 ) {
     val archiveReader = StreamingArchiveReader()
     val dexParser = DexBinaryParser()
+    val dotNetParser = DotNetPeParser()
+    val iosParser = IosBinaryParser()
     val metadataAnalyzer = SourceMetadataAnalyzer()
     val languageDetector = LanguageDetector()
     val frameworkDetector = FrameworkDetector(corpusManager)
@@ -52,6 +54,16 @@ class SourceReconstructionEngine(
         }
     }
 
+    data class PlatformSymbolHint(
+        val name: String,
+        val qualifiedName: String,
+        val kind: String,
+        val virtualPath: String,
+        val sourcePath: String,
+        val provenance: SourceProvenance,
+        val tags: String
+    )
+
     data class AnalysisBundle(
         val projectId: String,
         val displayName: String,
@@ -73,7 +85,8 @@ class SourceReconstructionEngine(
         val nativeLibCount: Int,
         val manifestSummary: AxmlDecoder.ManifestInfo?,
         val benchmark: BenchmarkResult,
-        val memberHints: List<DexBinaryParser.MemberSymbolHint> = emptyList()
+        val memberHints: List<DexBinaryParser.MemberSymbolHint> = emptyList(),
+        val platformSymbols: List<PlatformSymbolHint> = emptyList()
     )
 
     /**
@@ -93,7 +106,7 @@ class SourceReconstructionEngine(
         val jobContext = currentCoroutineContext()
 
         try {
-            onProgress(AnalysisProgress.Working("Streaming Archive", "Copying $safeName via 8 KB buffer…", 0.10f))
+            onProgress(AnalysisProgress.Working("Streaming File", "Copying $safeName via 8 KB buffer…", 0.10f))
             val (sizeBytes, sha) = archiveReader.copyUriToWorkspaceStreaming(
                 context = ctx,
                 uri = uri,
@@ -118,8 +131,7 @@ class SourceReconstructionEngine(
     }
 
     /**
-     * Analyzes a local file directly (e.g., ByteLab's own APK for self-inspection or unit tests).
-     * Never copies the file unnecessarily if it's already readable on disk.
+     * Analyzes a local file directly (APK, AAB, DEX, ZIP, SO, PCK, .DLL, .EXE, .IPA, Mach-O).
      */
     suspend fun analyzeLocalFile(
         projectId: String = UUID.randomUUID().toString().take(12),
@@ -154,12 +166,13 @@ class SourceReconstructionEngine(
 
                 jobContext.ensureActive()
                 val fileSize = precomputedSize ?: localFile.length()
-                onProgress(AnalysisProgress.Working("Hashing Archive", "Streaming SHA-256…", 0.18f))
+                onProgress(AnalysisProgress.Working("Hashing File", "Streaming SHA-256…", 0.18f))
                 val sha = precomputedSha ?: archiveReader.hashFileStreaming(localFile, isCancelled = { !jobContext.isActive })
 
                 jobContext.ensureActive()
-                val entries = if (archiveReader.isZipArchive(localFile)) {
-                    onProgress(AnalysisProgress.Working("Inspecting ZIP", "Reading central directory lazily…", 0.28f))
+                val isZip = archiveReader.isZipArchive(localFile)
+                val entries = if (isZip) {
+                    onProgress(AnalysisProgress.Working("Inspecting Archive", "Reading central directory lazily…", 0.28f))
                     archiveReader.listEntriesLazily(localFile)
                 } else {
                     listOf(
@@ -178,7 +191,7 @@ class SourceReconstructionEngine(
                 val signals = metadataAnalyzer.summarizeArchive(entries)
                 var manifestInfo: AxmlDecoder.ManifestInfo? = null
                 val diagnostics = ArrayList<String>()
-                if (signals.hasManifest && archiveReader.isZipArchive(localFile)) {
+                if (signals.hasManifest && isZip) {
                     runCatching {
                         val mfRead = archiveReader.readEntryBounded(localFile, "AndroidManifest.xml", 128 * 1024)
                         val xml = AxmlDecoder.decode(mfRead.bytes)
@@ -194,6 +207,7 @@ class SourceReconstructionEngine(
                 val fwClassesSample = ArrayList<DexClassSummary>(300)
                 val stringSamples = ArrayList<String>()
                 val collectedMemberHints = ArrayList<DexBinaryParser.MemberSymbolHint>(1024)
+                val platformSymbols = ArrayList<PlatformSymbolHint>(1024)
 
                 fun acceptClassBatch(batch: List<DexClassSummary>) {
                     for (cls in batch) {
@@ -207,7 +221,7 @@ class SourceReconstructionEngine(
                     }
                 }
 
-                if (localFile.name.endsWith(".dex") && !archiveReader.isZipArchive(localFile)) {
+                if (localFile.name.endsWith(".dex", ignoreCase = true) && !isZip) {
                     onProgress(AnalysisProgress.Working("Indexing DEX", "Reading ${localFile.name}…", 0.50f))
                     val summary = dexParser.indexDexFile(
                         dexFile = localFile,
@@ -270,6 +284,175 @@ class SourceReconstructionEngine(
                     }
                 }
                 dexParser.releaseCachedDex()
+
+                // Inspect .NET C# DLL/EXE & Native PE binaries (standalone or archive-packaged)
+                val dotNetAssemblies = ArrayList<ProjectStructureReconstructor.DotNetAssemblyTreeInput>()
+                if (!isZip && (dotNetParser.isPeFile(localFile) ||
+                        localFile.name.endsWith(".dll", ignoreCase = true) ||
+                        localFile.name.endsWith(".exe", ignoreCase = true))
+                ) {
+                    onProgress(AnalysisProgress.Working("Parsing PE / CLR", "Inspecting ${localFile.name}…", 0.58f))
+                    runCatching {
+                        val peRes = dotNetParser.parseBoundedFile(localFile)
+                        if (peRes.isValidPe) {
+                            dotNetAssemblies.add(
+                                ProjectStructureReconstructor.DotNetAssemblyTreeInput(
+                                    archivePath = localFile.name,
+                                    fileSizeBytes = fileSize,
+                                    inspection = peRes
+                                )
+                            )
+                            stringSamples.addAll(peRes.printableStrings.take(60))
+                        }
+                    }.onFailure { err ->
+                        diagnostics.add("PE parse warning: ${err.message ?: err::class.simpleName}")
+                    }
+                } else if (isZip && signals.peAssemblies.isNotEmpty() && signals.dexEntries.isEmpty()) {
+                    // Standalone ZIP containing .dll / .exe files
+                    signals.peAssemblies.take(12).forEach { peEntry ->
+                        runCatching {
+                            val bytes = archiveReader.readEntryBounded(localFile, peEntry.path, DotNetPeParser.MAX_PE_INSPECT_BYTES).bytes
+                            val peRes = dotNetParser.parseBytes(bytes)
+                            if (peRes.isValidPe) {
+                                dotNetAssemblies.add(
+                                    ProjectStructureReconstructor.DotNetAssemblyTreeInput(
+                                        archivePath = peEntry.path,
+                                        fileSizeBytes = peEntry.uncompressedSize.coerceAtLeast(bytes.size.toLong()),
+                                        inspection = peRes
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Index C# classes & methods into searchable platform symbols
+                dotNetAssemblies.forEach { asm ->
+                    asm.inspection.types.take(500).forEach { t ->
+                        val nsPath = if (t.namespace.isBlank()) "Global" else t.namespace
+                        val safeSimple = t.name.replace(Regex("""[<>`:/*?\\]"""), "_")
+                        val vPath = "App Source (C#)/$nsPath/$safeSimple.cs"
+                        platformSymbols.add(
+                            PlatformSymbolHint(
+                                name = t.name,
+                                qualifiedName = t.fullName,
+                                kind = "CLASS",
+                                virtualPath = vPath,
+                                sourcePath = asm.archivePath,
+                                provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                                tags = "csharp dotnet class ${t.namespace} ${asm.archivePath}"
+                            )
+                        )
+                        t.methods.take(16).forEach { m ->
+                            if (platformSymbols.size < 2500) {
+                                platformSymbols.add(
+                                    PlatformSymbolHint(
+                                        name = m.name,
+                                        qualifiedName = "${t.fullName}.${m.name}",
+                                        kind = "METHOD",
+                                        virtualPath = vPath,
+                                        sourcePath = asm.archivePath,
+                                        provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                                        tags = "csharp method ${t.name} ${m.returnType}"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Inspect iOS .ipa bundle or standalone Mach-O binary
+                var iosInput: ProjectStructureReconstructor.IosInspectionTreeInput? = null
+                if (!isZip && iosParser.isMachOFile(localFile)) {
+                    onProgress(AnalysisProgress.Working("Parsing Mach-O", "Reading Mach-O headers & symbols…", 0.62f))
+                    runCatching {
+                        val machO = iosParser.parseBoundedFile(localFile)
+                        if (machO.isValidMachO) {
+                            iosInput = ProjectStructureReconstructor.IosInspectionTreeInput(
+                                mainBinaryArchivePath = localFile.name,
+                                mainBinarySize = fileSize,
+                                machO = machO,
+                                plistInfo = null
+                            )
+                            stringSamples.addAll(machO.stringHints.take(50))
+                            stringSamples.addAll(machO.linkedDylibs.take(20))
+                        }
+                    }
+                } else if (isZip && signals.isIosIpa) {
+                    onProgress(AnalysisProgress.Working("Inspecting IPA", "Decoding Info.plist & Mach-O…", 0.62f))
+                    var plistInfo: PlistDecoder.PlistSummary? = null
+                    val infoPlistPath = signals.ipaAppDir?.let { "${it}Info.plist" }
+                        ?: signals.plistEntries.firstOrNull { it.path.endsWith("/Info.plist") }?.path
+                    if (infoPlistPath != null) {
+                        runCatching {
+                            val pBytes = archiveReader.readEntryBounded(localFile, infoPlistPath, 256 * 1024).bytes
+                            plistInfo = PlistDecoder.decode(pBytes)
+                        }
+                    }
+
+                    val appDir = signals.ipaAppDir
+                    val execName = plistInfo?.executableName?.takeIf { it.isNotBlank() }
+                    val candidateBinEntry = when {
+                        appDir != null && execName != null -> entries.firstOrNull { it.path == "$appDir$execName" }
+                        appDir != null -> entries
+                            .filter { !it.isDirectory && it.path.startsWith(appDir) && !it.path.removePrefix(appDir).contains('/') }
+                            .filter { !it.path.contains('.') }
+                            .maxByOrNull { it.uncompressedSize }
+                        else -> null
+                    }
+                    var machORes: IosBinaryParser.MachOInspectionResult? = null
+                    if (candidateBinEntry != null) {
+                        runCatching {
+                            val binBytes = archiveReader.readEntryBounded(localFile, candidateBinEntry.path, IosBinaryParser.MAX_MACHO_BYTES).bytes
+                            val parsed = iosParser.parseBytes(binBytes)
+                            if (parsed.isValidMachO) {
+                                machORes = parsed
+                                stringSamples.addAll(parsed.stringHints.take(50))
+                                stringSamples.addAll(parsed.linkedDylibs.take(25))
+                            }
+                        }
+                    }
+                    iosInput = ProjectStructureReconstructor.IosInspectionTreeInput(
+                        mainBinaryArchivePath = candidateBinEntry?.path,
+                        mainBinarySize = candidateBinEntry?.uncompressedSize ?: 0L,
+                        machO = machORes,
+                        plistInfo = plistInfo
+                    )
+                }
+
+                // Index iOS ObjC & Swift symbols into FTS4 hints
+                iosInput?.machO?.let { m ->
+                    m.objcClasses.take(250).forEach { cls ->
+                        val safeName = cls.replace(Regex("""[^A-Za-z0-9_.$]"""), "_")
+                        platformSymbols.add(
+                            PlatformSymbolHint(
+                                name = cls,
+                                qualifiedName = cls,
+                                kind = "CLASS",
+                                virtualPath = "iOS Classes (ObjC)/$safeName.h",
+                                sourcePath = iosInput?.mainBinaryArchivePath ?: localFile.name,
+                                provenance = SourceProvenance.GENERATED_APPROXIMATION,
+                                tags = "ios objc class macho ${m.activeArchitecture}"
+                            )
+                        )
+                    }
+                    m.swiftSymbols.take(250).forEach { sym ->
+                        val short = sym.substringBefore("  [").substringAfterLast('.').ifBlank { sym }
+                        val mod = sym.substringBefore("  [").substringBefore('.').replace(Regex("""[^A-Za-z0-9_.$]"""), "_")
+                        platformSymbols.add(
+                            PlatformSymbolHint(
+                                name = short,
+                                qualifiedName = sym.substringBefore("  ["),
+                                kind = "METHOD",
+                                virtualPath = "iOS Modules (Swift)/$mod.swift",
+                                sourcePath = iosInput?.mainBinaryArchivePath ?: localFile.name,
+                                provenance = SourceProvenance.GENERATED_APPROXIMATION,
+                                tags = "ios swift macho ${m.activeArchitecture}"
+                            )
+                        )
+                    }
+                }
+
                 val allClasses = ArrayList<DexClassSummary>(appClasses.size + fwClassesSample.size).apply {
                     addAll(appClasses)
                     addAll(fwClassesSample)
@@ -282,91 +465,122 @@ class SourceReconstructionEngine(
                     stringSamples.addAll(diagnostics.take(5))
                 }
 
-            onProgress(AnalysisProgress.Working("Detecting Stack", "Running language & framework fingerprints…", 0.78f))
-            val langResult = languageDetector.detect(signals, dexSummaries, stringSamples)
-            val fwResult = frameworkDetector.detect(signals, dexSummaries, stringSamples)
+                val managedDotNetCount = dotNetAssemblies.count { it.inspection.isManagedDotNet }
+                val nativePeCount = dotNetAssemblies.count { !it.inspection.isManagedDotNet }
+                val iosSwiftCount = iosInput?.machO?.swiftSymbols?.size ?: 0
+                val iosObjcCount = iosInput?.machO?.objcClasses?.size ?: 0
 
-            onProgress(AnalysisProgress.Working("Reconstructing Tree", "Building developer-oriented layout…", 0.88f))
-            val nodes = structureReconstructor.reconstruct(
-                projectId = projectId,
-                entries = entries,
-                dexClasses = allClasses,
-                signals = signals,
-                framework = fwResult
-            )
+                onProgress(AnalysisProgress.Working("Detecting Stack", "Running language & framework fingerprints…", 0.78f))
+                val langResult = languageDetector.detect(
+                    signals = signals,
+                    dexSummaries = dexSummaries,
+                    stringSamples = stringSamples,
+                    managedDotNetCount = managedDotNetCount,
+                    nativePeCount = nativePeCount,
+                    iosSwiftCount = iosSwiftCount,
+                    iosObjcCount = iosObjcCount
+                )
+                val fwResult = frameworkDetector.detect(
+                    signals = signals,
+                    dexSummaries = dexSummaries,
+                    stringSamples = stringSamples,
+                    managedDotNetCount = managedDotNetCount,
+                    nativePeCount = nativePeCount,
+                    iosLinkedDylibs = iosInput?.machO?.linkedDylibs.orEmpty(),
+                    isIosMachO = iosInput?.machO?.isValidMachO == true
+                )
 
-            val confidence = confidenceAnalyzer.evaluate(signals, fwResult, dexSummaries, nodes)
-            val pkgName = manifestInfo?.packageName
-                ?: allClasses.firstOrNull { !it.isFrameworkCode }?.packageName
-                ?: "unknown.package"
-            val verName = manifestInfo?.versionName ?: "—"
-
-            val metaJson = json.encodeToString(
-                ProjectMetaSnapshot(
+                onProgress(AnalysisProgress.Working("Reconstructing Tree", "Building developer-oriented layout…", 0.88f))
+                val nodes = structureReconstructor.reconstruct(
                     projectId = projectId,
-                    name = displayName,
+                    entries = entries,
+                    dexClasses = allClasses,
+                    signals = signals,
+                    framework = fwResult,
+                    dotNetAssemblies = dotNetAssemblies,
+                    iosInput = iosInput
+                )
+
+                val confidence = confidenceAnalyzer.evaluate(signals, fwResult, dexSummaries, nodes)
+                val pkgName = manifestInfo?.packageName
+                    ?: iosInput?.plistInfo?.bundleId?.takeIf { it.isNotBlank() }
+                    ?: dotNetAssemblies.firstOrNull { it.inspection.isManagedDotNet }?.inspection?.assemblyName?.takeIf { it.isNotBlank() }
+                    ?: allClasses.firstOrNull { !it.isFrameworkCode }?.packageName
+                    ?: localFile.nameWithoutExtension
+                val verName = manifestInfo?.versionName
+                    ?: iosInput?.plistInfo?.shortVersion?.takeIf { it.isNotBlank() }
+                    ?: dotNetAssemblies.firstOrNull { it.inspection.isManagedDotNet }?.inspection?.assemblyVersion?.takeIf { it.isNotBlank() }
+                    ?: "—"
+
+                val metaJson = json.encodeToString(
+                    ProjectMetaSnapshot(
+                        projectId = projectId,
+                        name = displayName,
+                        packageName = pkgName,
+                        versionName = verName,
+                        sha256 = sha,
+                        fileSizeBytes = fileSize,
+                        primaryLanguage = langResult.primaryLanguage,
+                        languageScores = langResult.scores,
+                        primaryFramework = fwResult.primaryFramework,
+                        detectedFrameworks = fwResult.detectedFrameworks,
+                        isUnityIl2Cpp = fwResult.isIl2Cpp,
+                        dexFiles = dexSummaries,
+                        abis = signals.abis,
+                        manifestPermissions = manifestInfo?.permissions.orEmpty() + iosInput?.plistInfo?.permissions.orEmpty(),
+                        confidence = confidence,
+                        corpusVersion = corpusManager.loadCorpusIfNeeded().corpusVersion,
+                        evidence = (langResult.evidence + fwResult.evidence).distinct()
+                    )
+                )
+
+                val endMs = System.currentTimeMillis()
+                val afterKb = ResourceManager.measureUsedHeapKb()
+
+                val benchmark = BenchmarkResult(
+                    timestampMs = endMs,
+                    idleHeapMb = idleHeapKb / 1024.0,
+                    archiveInspectionDeltaMb = ((afterArchiveKb - idleHeapKb).coerceAtLeast(0L)) / 1024.0,
+                    dexIndexingDeltaMb = ((afterIndexKb - afterArchiveKb).coerceAtLeast(0L)) / 1024.0,
+                    classDecompilationDeltaMb = 0.0,
+                    exportStreamDeltaMb = 0.0,
+                    nativeInspectionDeltaMb = ((afterNativeKb - afterNativeStartKb).coerceAtLeast(0L)) / 1024.0,
+                    postOperationRecoveredMb = ((afterIndexKb - afterKb).coerceAtLeast(0L)) / 1024.0,
+                    totalPssMb = totalPssMb,
+                    durationMs = endMs - startMs,
+                    notes = buildString {
+                        append("Measured on ${dexSummaries.size} DEX file(s), ${entries.size} entries")
+                        if (dotNetAssemblies.isNotEmpty()) append(", ${dotNetAssemblies.size} PE binary")
+                        if (iosInput != null) append(", iOS bundle")
+                        if (diagnostics.isNotEmpty()) append(". Warnings: ${diagnostics.size}.")
+                    }
+                )
+
+                onProgress(AnalysisProgress.Working("Persisting Index", "Saving project & SQLite FTS4 symbols…", 0.96f))
+                AnalysisBundle(
+                    projectId = projectId,
+                    displayName = displayName,
                     packageName = pkgName,
                     versionName = verName,
+                    workspacePath = localFile.absolutePath,
                     sha256 = sha,
                     fileSizeBytes = fileSize,
                     primaryLanguage = langResult.primaryLanguage,
-                    languageScores = langResult.scores,
                     primaryFramework = fwResult.primaryFramework,
                     detectedFrameworks = fwResult.detectedFrameworks,
-                    isUnityIl2Cpp = fwResult.isIl2Cpp,
-                    dexFiles = dexSummaries,
-                    abis = signals.abis,
-                    manifestPermissions = manifestInfo?.permissions.orEmpty(),
+                    dexSummaries = dexSummaries,
+                    dexClasses = allClasses,
+                    nodes = nodes,
                     confidence = confidence,
-                    corpusVersion = corpusManager.loadCorpusIfNeeded().corpusVersion,
-                    evidence = (langResult.evidence + fwResult.evidence).distinct()
+                    metadataJson = metaJson,
+                    entryCount = entries.size,
+                    assetCount = signals.assets.size,
+                    nativeLibCount = signals.nativeLibs.size,
+                    manifestSummary = manifestInfo,
+                    benchmark = benchmark,
+                    memberHints = collectedMemberHints,
+                    platformSymbols = platformSymbols
                 )
-            )
-
-            val endMs = System.currentTimeMillis()
-            val afterKb = ResourceManager.measureUsedHeapKb()
-
-            val benchmark = BenchmarkResult(
-                timestampMs = endMs,
-                idleHeapMb = idleHeapKb / 1024.0,
-                archiveInspectionDeltaMb = ((afterArchiveKb - idleHeapKb).coerceAtLeast(0L)) / 1024.0,
-                dexIndexingDeltaMb = ((afterIndexKb - afterArchiveKb).coerceAtLeast(0L)) / 1024.0,
-                classDecompilationDeltaMb = 0.0,
-                exportStreamDeltaMb = 0.0,
-                nativeInspectionDeltaMb = ((afterNativeKb - afterNativeStartKb).coerceAtLeast(0L)) / 1024.0,
-                postOperationRecoveredMb = ((afterIndexKb - afterKb).coerceAtLeast(0L)) / 1024.0,
-                totalPssMb = totalPssMb,
-                durationMs = endMs - startMs,
-                notes = buildString {
-                    append("Measured on ${dexSummaries.size} DEX file(s), ${entries.size} archive entries.")
-                    if (diagnostics.isNotEmpty()) append(" Warnings: ${diagnostics.size}.")
-                }
-            )
-
-            onProgress(AnalysisProgress.Working("Persisting Index", "Saving project & SQLite FTS4 symbols…", 0.96f))
-            AnalysisBundle(
-                projectId = projectId,
-                displayName = displayName,
-                packageName = pkgName,
-                versionName = verName,
-                workspacePath = localFile.absolutePath,
-                sha256 = sha,
-                fileSizeBytes = fileSize,
-                primaryLanguage = langResult.primaryLanguage,
-                primaryFramework = fwResult.primaryFramework,
-                detectedFrameworks = fwResult.detectedFrameworks,
-                dexSummaries = dexSummaries,
-                dexClasses = allClasses,
-                nodes = nodes,
-                confidence = confidence,
-                metadataJson = metaJson,
-                entryCount = entries.size,
-                assetCount = signals.assets.size,
-                nativeLibCount = signals.nativeLibs.size,
-                manifestSummary = manifestInfo,
-                benchmark = benchmark,
-                memberHints = collectedMemberHints
-            )
             }
         } catch (ce: CancellationException) {
             File(projectDir, "dex_cache").deleteRecursively()

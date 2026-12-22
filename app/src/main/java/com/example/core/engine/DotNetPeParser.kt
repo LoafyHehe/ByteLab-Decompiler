@@ -1,0 +1,1624 @@
+package com.example.core.engine
+
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.max
+
+/**
+ * Full ECMA-335 PE32/PE32+ & .NET CLR Metadata + CIL-to-C# Pseudocode Parser.
+ *
+ * - Distinguishes managed .NET/C# assemblies (CLI runtime header + BSJB metadata)
+ *   from unmanaged C/C++ Win32 PE binaries (reports architecture, subsystem, imports,
+ *   exports, and sections honestly without fabricating C++ source bodies).
+ * - Decodes #~, #Strings, #US (UTF-16LE user strings), and #Blob type/method signatures.
+ * - Decompiles CIL Tiny/Fat method bodies using a symbolic evaluation stack into readable C#.
+ */
+class DotNetPeParser {
+
+    data class PeSection(
+        val name: String,
+        val virtualSize: Int,
+        val virtualAddress: Int,
+        val rawSize: Int,
+        val rawPointer: Int,
+        val characteristics: Int
+    )
+
+    data class DotNetFieldInfo(
+        val token: Int,
+        val flags: Int,
+        val name: String,
+        val typeName: String,
+        val isStatic: Boolean,
+        val isLiteral: Boolean
+    )
+
+    data class DotNetParamInfo(
+        val sequence: Int,
+        val flags: Int,
+        val name: String
+    )
+
+    data class DotNetMethodInfo(
+        val token: Int,
+        val rowIndex: Int,
+        val rva: Int,
+        val flags: Int,
+        val implFlags: Int,
+        val name: String,
+        val returnType: String,
+        val params: List<Pair<String, String>>,
+        val isStatic: Boolean
+    )
+
+    data class DotNetTypeInfo(
+        val rowIndex: Int,
+        val token: Int,
+        val flags: Int,
+        val namespace: String,
+        val name: String,
+        val fullName: String,
+        val baseTypeName: String,
+        val isInterface: Boolean,
+        val isEnum: Boolean,
+        val isValueType: Boolean,
+        val fields: List<DotNetFieldInfo>,
+        val methods: List<DotNetMethodInfo>
+    ) {
+        val isCompilerGenerated: Boolean
+            get() = name.startsWith("<") || name.startsWith("<>") || namespace.startsWith("System.") && false
+    }
+
+    data class PeInspectionResult(
+        val isValidPe: Boolean,
+        val isPe32Plus: Boolean,
+        val isDll: Boolean,
+        val machineLabel: String,
+        val subsystemLabel: String,
+        val sections: List<PeSection>,
+        val importedDlls: List<String>,
+        val exportedSymbols: List<String>,
+        val isManagedDotNet: Boolean,
+        val clrVersion: String,
+        val assemblyName: String,
+        val assemblyVersion: String,
+        val entryPointToken: Int,
+        val streamNames: List<String>,
+        val referencedAssemblies: List<String>,
+        val types: List<DotNetTypeInfo>,
+        val printableStrings: List<String>,
+        val diagnostics: List<String> = emptyList()
+    )
+
+    private data class StreamSlice(val name: String, val offset: Int, val size: Int)
+
+    private data class RawTypeDef(
+        val flags: Int,
+        val nameIdx: Int,
+        val nsIdx: Int,
+        val extendsCoded: Int,
+        val fieldList: Int,
+        val methodList: Int
+    )
+
+    private data class RawField(val flags: Int, val nameIdx: Int, val sigIdx: Int)
+
+    private data class RawMethodDef(
+        val rva: Int,
+        val implFlags: Int,
+        val flags: Int,
+        val nameIdx: Int,
+        val sigIdx: Int,
+        val paramList: Int
+    )
+
+    private data class RawParam(val flags: Int, val sequence: Int, val nameIdx: Int)
+
+    private data class RawTypeRef(val scopeCoded: Int, val nameIdx: Int, val nsIdx: Int)
+
+    private data class RawMemberRef(val classCoded: Int, val nameIdx: Int, val sigIdx: Int)
+
+    fun isPeBinary(bytes: ByteArray): Boolean =
+        bytes.size >= 64 && bytes[0] == 'M'.code.toByte() && bytes[1] == 'Z'.code.toByte()
+
+    fun isPeFile(file: File): Boolean {
+        if (!file.exists() || !file.isFile || file.length() < 64) return false
+        return runCatching {
+            val head = ByteArray(2)
+            file.inputStream().use { it.read(head) == 2 } &&
+                head[0] == 'M'.code.toByte() && head[1] == 'Z'.code.toByte()
+        }.getOrDefault(false)
+    }
+
+    fun parseBoundedFile(file: File, maxBytes: Int = MAX_PE_INSPECT_BYTES): PeInspectionResult {
+        val len = file.length().coerceAtMost(maxBytes.toLong()).toInt()
+        val bytes = ByteArray(len)
+        file.inputStream().use { input ->
+            var off = 0
+            while (off < len) {
+                val read = input.read(bytes, off, len - off)
+                if (read <= 0) break
+                off += read
+            }
+            return parseBytes(if (off == len) bytes else bytes.copyOf(off))
+        }
+    }
+
+    fun parseBytes(bytes: ByteArray): PeInspectionResult {
+        if (!isPeBinary(bytes)) {
+            return PeInspectionResult(
+                isValidPe = false, isPe32Plus = false, isDll = false,
+                machineLabel = "Not a PE binary", subsystemLabel = "Unknown",
+                sections = emptyList(), importedDlls = emptyList(), exportedSymbols = emptyList(),
+                isManagedDotNet = false, clrVersion = "", assemblyName = "", assemblyVersion = "",
+                entryPointToken = 0, streamNames = emptyList(), referencedAssemblies = emptyList(),
+                types = emptyList(), printableStrings = emptyList(),
+                diagnostics = listOf("Missing MZ DOS signature.")
+            )
+        }
+
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val peOff = buf.getInt(0x3C)
+        if (peOff < 0 || peOff + 24 > bytes.size ||
+            bytes[peOff] != 'P'.code.toByte() || bytes[peOff + 1] != 'E'.code.toByte() ||
+            bytes[peOff + 2] != 0.toByte() || bytes[peOff + 3] != 0.toByte()
+        ) {
+            return PeInspectionResult(
+                isValidPe = false, isPe32Plus = false, isDll = false,
+                machineLabel = "DOS Stub / Invalid PE", subsystemLabel = "Unknown",
+                sections = emptyList(), importedDlls = emptyList(), exportedSymbols = emptyList(),
+                isManagedDotNet = false, clrVersion = "", assemblyName = "", assemblyVersion = "",
+                entryPointToken = 0, streamNames = emptyList(), referencedAssemblies = emptyList(),
+                types = emptyList(), printableStrings = emptyList(),
+                diagnostics = listOf("Invalid PE\\0\\0 signature at offset 0x${Integer.toHexString(peOff)}.")
+            )
+        }
+
+        val machine = buf.getShort(peOff + 4).toInt() and 0xFFFF
+        val numSections = (buf.getShort(peOff + 6).toInt() and 0xFFFF).coerceAtMost(64)
+        val optHdrSize = buf.getShort(peOff + 20).toInt() and 0xFFFF
+        val characteristics = buf.getShort(peOff + 22).toInt() and 0xFFFF
+        val isDll = (characteristics and 0x2000) != 0
+
+        val machineLabel = when (machine) {
+            0x014C -> "x86 (32-bit / AnyCPU)"
+            0x8664 -> "x86_64 (AMD64)"
+            0xAA64 -> "ARM64 (AArch64)"
+            0x01C0, 0x01C4 -> "ARM (Thumb-2)"
+            else -> "Machine 0x${machine.toString(16).uppercase()}"
+        }
+
+        val optOff = peOff + 24
+        val optMagic = if (optOff + 2 <= bytes.size) buf.getShort(optOff).toInt() and 0xFFFF else 0
+        val isPe32Plus = optMagic == 0x20B
+        val subsystem = if (optOff + 70 <= bytes.size) buf.getShort(optOff + 68).toInt() and 0xFFFF else 0
+        val subsystemLabel = when (subsystem) {
+            1 -> "Native / Driver"
+            2 -> "Windows GUI"
+            3 -> "Windows Console"
+            9 -> "Windows CE GUI"
+            10 -> "EFI Application"
+            else -> if (isDll) "Dynamic-Link Library (DLL)" else "Subsystem $subsystem"
+        }
+
+        // Section table starts right after Optional Header
+        val secTableOff = optOff + optHdrSize
+        val sections = ArrayList<PeSection>(numSections)
+        for (i in 0 until numSections) {
+            val sOff = secTableOff + i * 40
+            if (sOff + 40 > bytes.size) break
+            val secName = String(bytes, sOff, 8, Charsets.US_ASCII).trimEnd('\u0000')
+            sections.add(
+                PeSection(
+                    name = secName.ifBlank { ".sec$i" },
+                    virtualSize = buf.getInt(sOff + 8),
+                    virtualAddress = buf.getInt(sOff + 12),
+                    rawSize = buf.getInt(sOff + 16),
+                    rawPointer = buf.getInt(sOff + 20),
+                    characteristics = buf.getInt(sOff + 36)
+                )
+            )
+        }
+
+        fun rvaToOffset(rva: Int): Int {
+            if (rva <= 0) return -1
+            for (s in sections) {
+                val span = max(s.virtualSize, s.rawSize)
+                if (rva >= s.virtualAddress && rva < s.virtualAddress + span) {
+                    val fileOff = s.rawPointer + (rva - s.virtualAddress)
+                    if (fileOff in bytes.indices) return fileOff
+                }
+            }
+            return if (rva in bytes.indices) rva else -1
+        }
+
+        val ddCountOff = optOff + if (isPe32Plus) 108 else 92
+        val ddOff = optOff + if (isPe32Plus) 112 else 96
+        val numDirs = if (ddCountOff + 4 <= bytes.size) buf.getInt(ddCountOff).coerceIn(0, 16) else 0
+
+        fun readDataDir(index: Int): Pair<Int, Int> {
+            if (index >= numDirs || ddOff + (index + 1) * 8 > bytes.size) return 0 to 0
+            return buf.getInt(ddOff + index * 8) to buf.getInt(ddOff + index * 8 + 4)
+        }
+
+        val (exportRva, exportSize) = readDataDir(0)
+        val (importRva, importSize) = readDataDir(1)
+        val (cliRva, cliSize) = readDataDir(14)
+
+        val importedDlls = parseImports(bytes, buf, importRva, importSize, ::rvaToOffset)
+        val exportedSymbols = parseExports(bytes, buf, exportRva, exportSize, ::rvaToOffset)
+
+        val printable = extractPrintableStrings(bytes, minLen = 5, limit = 80)
+
+        // Locate CLI Runtime Header and BSJB metadata
+        val cliOff = if (cliRva > 0 && cliSize >= 16) rvaToOffset(cliRva) else -1
+        val metaRva = if (cliOff >= 0 && cliOff + 16 <= bytes.size) buf.getInt(cliOff + 8) else 0
+        val entryPointTok = if (cliOff >= 0 && cliOff + 24 <= bytes.size) buf.getInt(cliOff + 20) else 0
+        val bsjbOff = when {
+            metaRva > 0 -> rvaToOffset(metaRva).takeIf {
+                it >= 0 && it + 16 <= bytes.size && matchesBsjb(bytes, it)
+            } ?: findBytes(bytes, BSJB_MAGIC)
+            else -> findBytes(bytes, BSJB_MAGIC)
+        }
+
+        if (bsjbOff < 0 || bsjbOff + 16 > bytes.size) {
+            return PeInspectionResult(
+                isValidPe = true,
+                isPe32Plus = isPe32Plus,
+                isDll = isDll,
+                machineLabel = machineLabel,
+                subsystemLabel = subsystemLabel,
+                sections = sections,
+                importedDlls = importedDlls,
+                exportedSymbols = exportedSymbols,
+                isManagedDotNet = false,
+                clrVersion = "",
+                assemblyName = "",
+                assemblyVersion = "",
+                entryPointToken = 0,
+                streamNames = emptyList(),
+                referencedAssemblies = emptyList(),
+                types = emptyList(),
+                printableStrings = printable
+            )
+        }
+
+        return parseManagedMetadata(
+            bytes = bytes,
+            buf = buf,
+            bsjbOff = bsjbOff,
+            isPe32Plus = isPe32Plus,
+            isDll = isDll,
+            machineLabel = machineLabel,
+            subsystemLabel = subsystemLabel,
+            sections = sections,
+            importedDlls = importedDlls,
+            exportedSymbols = exportedSymbols,
+            entryPointToken = entryPointTok,
+            printableStrings = printable,
+            rvaToOffset = ::rvaToOffset
+        )
+    }
+
+    private fun parseImports(
+        bytes: ByteArray,
+        buf: ByteBuffer,
+        importRva: Int,
+        importSize: Int,
+        rvaToOffset: (Int) -> Int
+    ): List<String> {
+        if (importRva <= 0 || importSize <= 0) return emptyList()
+        val startOff = rvaToOffset(importRva)
+        if (startOff < 0) return emptyList()
+        val out = ArrayList<String>(16)
+        var cursor = startOff
+        var count = 0
+        while (cursor + 20 <= bytes.size && count < 64) {
+            val origFirstThunk = buf.getInt(cursor)
+            val nameRva = buf.getInt(cursor + 12)
+            val firstThunk = buf.getInt(cursor + 16)
+            if (origFirstThunk == 0 && nameRva == 0 && firstThunk == 0) break
+            val nameOff = rvaToOffset(nameRva)
+            if (nameOff in bytes.indices) {
+                val dllName = readNullAscii(bytes, nameOff, 128)
+                if (dllName.isNotBlank()) out.add(dllName)
+            }
+            cursor += 20
+            count++
+        }
+        return out
+    }
+
+    private fun parseExports(
+        bytes: ByteArray,
+        buf: ByteBuffer,
+        exportRva: Int,
+        exportSize: Int,
+        rvaToOffset: (Int) -> Int
+    ): List<String> {
+        if (exportRva <= 0 || exportSize <= 0) return emptyList()
+        val expOff = rvaToOffset(exportRva)
+        if (expOff < 0 || expOff + 40 > bytes.size) return emptyList()
+        val numNames = buf.getInt(expOff + 24).coerceIn(0, 256)
+        val addrOfNamesRva = buf.getInt(expOff + 32)
+        val namesOff = rvaToOffset(addrOfNamesRva)
+        if (namesOff < 0) return emptyList()
+        val out = ArrayList<String>(numNames)
+        for (i in 0 until numNames) {
+            val p = namesOff + i * 4
+            if (p + 4 > bytes.size) break
+            val symNameOff = rvaToOffset(buf.getInt(p))
+            if (symNameOff in bytes.indices) {
+                val sym = readNullAscii(bytes, symNameOff, 160)
+                if (sym.isNotBlank()) out.add(sym)
+            }
+        }
+        return out
+    }
+
+    private fun parseManagedMetadata(
+        bytes: ByteArray,
+        buf: ByteBuffer,
+        bsjbOff: Int,
+        isPe32Plus: Boolean,
+        isDll: Boolean,
+        machineLabel: String,
+        subsystemLabel: String,
+        sections: List<PeSection>,
+        importedDlls: List<String>,
+        exportedSymbols: List<String>,
+        entryPointToken: Int,
+        printableStrings: List<String>,
+        rvaToOffset: (Int) -> Int
+    ): PeInspectionResult {
+        val verLen = buf.getInt(bsjbOff + 12).coerceIn(0, 128)
+        val clrVersion = if (bsjbOff + 16 + verLen <= bytes.size && verLen > 0) {
+            String(bytes, bsjbOff + 16, verLen, Charsets.UTF_8).trimEnd('\u0000')
+        } else "CLR"
+        val alignedVer = (verLen + 3) and 3.inv()
+        var pos = bsjbOff + 16 + alignedVer
+        val streams = ArrayList<StreamSlice>()
+        if (pos + 4 <= bytes.size) {
+            val streamCount = (buf.getShort(pos + 2).toInt() and 0xFFFF).coerceAtMost(16)
+            pos += 4
+            repeat(streamCount) {
+                if (pos + 8 > bytes.size) return@repeat
+                val relOff = buf.getInt(pos)
+                val size = buf.getInt(pos + 4)
+                pos += 8
+                val nameStart = pos
+                while (pos < bytes.size && bytes[pos] != 0.toByte() && pos - nameStart < 32) pos++
+                val sName = String(bytes, nameStart, pos - nameStart, Charsets.US_ASCII)
+                pos++ // skip NUL
+                while ((pos - bsjbOff) % 4 != 0 && pos < bytes.size) pos++
+                streams.add(StreamSlice(sName, bsjbOff + relOff, size))
+            }
+        }
+
+        val tablesStream = streams.firstOrNull { it.name == "#~" || it.name == "#-" }
+        val stringsStream = streams.firstOrNull { it.name == "#Strings" }
+        val blobStream = streams.firstOrNull { it.name == "#Blob" }
+
+        if (tablesStream == null || tablesStream.offset < 0 || tablesStream.offset + 24 > bytes.size) {
+            return PeInspectionResult(
+                isValidPe = true, isPe32Plus = isPe32Plus, isDll = isDll,
+                machineLabel = machineLabel, subsystemLabel = subsystemLabel,
+                sections = sections, importedDlls = importedDlls, exportedSymbols = exportedSymbols,
+                isManagedDotNet = true, clrVersion = clrVersion,
+                assemblyName = "", assemblyVersion = "", entryPointToken = entryPointToken,
+                streamNames = streams.map { it.name },
+                referencedAssemblies = emptyList(), types = emptyList(),
+                printableStrings = printableStrings,
+                diagnostics = listOf("BSJB metadata found, but #~ tables stream is missing or outside inspected slice.")
+            )
+        }
+
+        fun getStr(idx: Int): String {
+            if (stringsStream == null || idx <= 0) return ""
+            val start = stringsStream.offset + idx
+            if (start !in bytes.indices) return ""
+            var end = start
+            val limit = minOf(bytes.size, stringsStream.offset + stringsStream.size)
+            while (end < limit && bytes[end] != 0.toByte()) end++
+            return String(bytes, start, end - start, Charsets.UTF_8)
+        }
+
+        val tOff = tablesStream.offset
+        val heapSizes = bytes[tOff + 6].toInt() and 0xFF
+        val strSize = if ((heapSizes and 0x01) != 0) 4 else 2
+        val guidSize = if ((heapSizes and 0x02) != 0) 4 else 2
+        val blobSize = if ((heapSizes and 0x04) != 0) 4 else 2
+
+        val validMask = buf.getLong(tOff + 8)
+        val rowCounts = IntArray(64)
+        var cursor = tOff + 24
+        for (tbl in 0 until 64) {
+            if (((validMask ushr tbl) and 1L) != 0L) {
+                if (cursor + 4 > bytes.size) break
+                rowCounts[tbl] = buf.getInt(cursor).coerceAtLeast(0)
+                cursor += 4
+            }
+        }
+
+        fun simpleSize(tbl: Int): Int = if (rowCounts[tbl] < 65536) 2 else 4
+        fun codedSize(tagBits: Int, vararg tables: Int): Int {
+            val maxRows = tables.maxOfOrNull { rowCounts[it] } ?: 0
+            val threshold = 1 shl (16 - tagBits)
+            return if (maxRows < threshold) 2 else 4
+        }
+
+        fun readUInt(off: Int, width: Int): Int {
+            if (off + width > bytes.size) return 0
+            return if (width == 2) buf.getShort(off).toInt() and 0xFFFF else buf.getInt(off)
+        }
+
+        val szTypeDefOrRef = codedSize(2, 0x02, 0x01, 0x1B)
+        val szHasConstant = codedSize(2, 0x04, 0x08, 0x17)
+        val szHasCustomAttr = codedSize(5, 0x06, 0x04, 0x01, 0x02, 0x08, 0x09, 0x0A, 0x00, 0x0E, 0x17, 0x14, 0x11, 0x1A, 0x1B, 0x20, 0x23, 0x26, 0x27, 0x28)
+        val szHasFieldMarshal = codedSize(1, 0x04, 0x08)
+        val szHasDeclSecurity = codedSize(2, 0x02, 0x06, 0x20)
+        val szMemberRefParent = codedSize(3, 0x02, 0x01, 0x1A, 0x06, 0x1B)
+        val szHasSemantics = codedSize(1, 0x14, 0x17)
+        val szMethodDefOrRef = codedSize(1, 0x06, 0x0A)
+        val szMemberForwarded = codedSize(1, 0x04, 0x06)
+        val szImplementation = codedSize(2, 0x26, 0x23, 0x27)
+        val szCustomAttrType = codedSize(3, 0x06, 0x0A)
+        val szResolutionScope = codedSize(2, 0x00, 0x1A, 0x23, 0x01)
+        val szTypeOrMethodDef = codedSize(1, 0x02, 0x06)
+
+        val rawTypeRefs = ArrayList<RawTypeRef>(rowCounts[0x01].coerceAtMost(2000))
+        val rawTypeDefs = ArrayList<RawTypeDef>(rowCounts[0x02].coerceAtMost(4000))
+        val rawFields = ArrayList<RawField>(rowCounts[0x04].coerceAtMost(8000))
+        val rawMethods = ArrayList<RawMethodDef>(rowCounts[0x06].coerceAtMost(12000))
+        val rawParams = ArrayList<RawParam>(rowCounts[0x08].coerceAtMost(16000))
+        val rawMemberRefs = ArrayList<RawMemberRef>(rowCounts[0x0A].coerceAtMost(8000))
+        var assemblyName = ""
+        var assemblyVersion = ""
+        val refAssemblies = ArrayList<String>()
+
+        fun rowSizeFor(tbl: Int): Int = when (tbl) {
+            0x00 -> 2 + strSize + guidSize * 3
+            0x01 -> szResolutionScope + strSize * 2
+            0x02 -> 4 + strSize * 2 + szTypeDefOrRef + simpleSize(0x04) + simpleSize(0x06)
+            0x03 -> simpleSize(0x04)
+            0x04 -> 2 + strSize + blobSize
+            0x05 -> simpleSize(0x06)
+            0x06 -> 4 + 2 + 2 + strSize + blobSize + simpleSize(0x08)
+            0x07 -> simpleSize(0x08)
+            0x08 -> 2 + 2 + strSize
+            0x09 -> simpleSize(0x02) + szTypeDefOrRef
+            0x0A -> szMemberRefParent + strSize + blobSize
+            0x0B -> 2 + szHasConstant + blobSize
+            0x0C -> szHasCustomAttr + szCustomAttrType + blobSize
+            0x0D -> szHasFieldMarshal + blobSize
+            0x0E -> 2 + szHasDeclSecurity + blobSize
+            0x0F -> 2 + 4 + simpleSize(0x02)
+            0x10 -> 4 + simpleSize(0x04)
+            0x11 -> blobSize
+            0x12 -> simpleSize(0x02) + simpleSize(0x14)
+            0x13 -> simpleSize(0x14)
+            0x14 -> 2 + strSize + szTypeDefOrRef
+            0x15 -> simpleSize(0x02) + simpleSize(0x17)
+            0x16 -> simpleSize(0x17)
+            0x17 -> 2 + strSize + blobSize
+            0x18 -> 2 + simpleSize(0x06) + szHasSemantics
+            0x19 -> simpleSize(0x02) + szMethodDefOrRef * 2
+            0x1A -> strSize
+            0x1B -> blobSize
+            0x1C -> 2 + szMemberForwarded + strSize + simpleSize(0x1A)
+            0x1D -> 4 + simpleSize(0x04)
+            0x1E -> 8
+            0x1F -> 4
+            0x20 -> 4 + 8 + 4 + blobSize + strSize * 2
+            0x21 -> 4
+            0x22 -> 12
+            0x23 -> 8 + 4 + blobSize + strSize * 2 + blobSize
+            0x24 -> 4 + simpleSize(0x23)
+            0x25 -> 12 + simpleSize(0x23)
+            0x26 -> 4 + strSize + blobSize
+            0x27 -> 4 + 4 + strSize * 2 + szImplementation
+            0x28 -> 4 + 4 + strSize + szImplementation
+            0x29 -> simpleSize(0x02) * 2
+            0x2A -> 2 + 2 + szTypeOrMethodDef + strSize
+            0x2B -> szMethodDefOrRef + blobSize
+            0x2C -> simpleSize(0x2A) + szTypeDefOrRef
+            else -> 0
+        }
+
+        val tablesEnd = minOf(bytes.size, tOff + tablesStream.size)
+        for (tbl in 0 until 64) {
+            val rows = rowCounts[tbl]
+            if (rows == 0) continue
+            val rSize = rowSizeFor(tbl)
+            if (rSize <= 0) break
+            val maxReadable = minOf(rows, (tablesEnd - cursor) / rSize)
+            if (maxReadable < 0) break
+
+            for (r in 0 until maxReadable) {
+                val p = cursor + r * rSize
+                when (tbl) {
+                    0x01 -> {
+                        val scope = readUInt(p, szResolutionScope)
+                        val name = readUInt(p + szResolutionScope, strSize)
+                        val ns = readUInt(p + szResolutionScope + strSize, strSize)
+                        if (rawTypeRefs.size < 2000) rawTypeRefs.add(RawTypeRef(scope, name, ns))
+                    }
+                    0x02 -> {
+                        val flags = buf.getInt(p)
+                        val name = readUInt(p + 4, strSize)
+                        val ns = readUInt(p + 4 + strSize, strSize)
+                        val ext = readUInt(p + 4 + strSize * 2, szTypeDefOrRef)
+                        val fList = readUInt(p + 4 + strSize * 2 + szTypeDefOrRef, simpleSize(0x04))
+                        val mList = readUInt(p + 4 + strSize * 2 + szTypeDefOrRef + simpleSize(0x04), simpleSize(0x06))
+                        if (rawTypeDefs.size < 4000) rawTypeDefs.add(RawTypeDef(flags, name, ns, ext, fList, mList))
+                    }
+                    0x04 -> {
+                        val flags = buf.getShort(p).toInt() and 0xFFFF
+                        val name = readUInt(p + 2, strSize)
+                        val sig = readUInt(p + 2 + strSize, blobSize)
+                        if (rawFields.size < 8000) rawFields.add(RawField(flags, name, sig))
+                    }
+                    0x06 -> {
+                        val rva = buf.getInt(p)
+                        val impl = buf.getShort(p + 4).toInt() and 0xFFFF
+                        val flags = buf.getShort(p + 6).toInt() and 0xFFFF
+                        val name = readUInt(p + 8, strSize)
+                        val sig = readUInt(p + 8 + strSize, blobSize)
+                        val pList = readUInt(p + 8 + strSize + blobSize, simpleSize(0x08))
+                        if (rawMethods.size < 12000) rawMethods.add(RawMethodDef(rva, impl, flags, name, sig, pList))
+                    }
+                    0x08 -> {
+                        val flags = buf.getShort(p).toInt() and 0xFFFF
+                        val seq = buf.getShort(p + 2).toInt() and 0xFFFF
+                        val name = readUInt(p + 4, strSize)
+                        if (rawParams.size < 16000) rawParams.add(RawParam(flags, seq, name))
+                    }
+                    0x0A -> {
+                        val parent = readUInt(p, szMemberRefParent)
+                        val name = readUInt(p + szMemberRefParent, strSize)
+                        val sig = readUInt(p + szMemberRefParent + strSize, blobSize)
+                        if (rawMemberRefs.size < 8000) rawMemberRefs.add(RawMemberRef(parent, name, sig))
+                    }
+                    0x20 -> {
+                        val maj = buf.getShort(p + 4).toInt() and 0xFFFF
+                        val min = buf.getShort(p + 6).toInt() and 0xFFFF
+                        val bld = buf.getShort(p + 8).toInt() and 0xFFFF
+                        val rev = buf.getShort(p + 10).toInt() and 0xFFFF
+                        assemblyVersion = "$maj.$min.$bld.$rev"
+                        assemblyName = getStr(readUInt(p + 16 + blobSize, strSize))
+                    }
+                    0x23 -> {
+                        val maj = buf.getShort(p).toInt() and 0xFFFF
+                        val min = buf.getShort(p + 2).toInt() and 0xFFFF
+                        val bld = buf.getShort(p + 4).toInt() and 0xFFFF
+                        val rev = buf.getShort(p + 6).toInt() and 0xFFFF
+                        val rName = getStr(readUInt(p + 12 + blobSize, strSize))
+                        if (rName.isNotBlank() && refAssemblies.size < 64) {
+                            refAssemblies.add("$rName v$maj.$min.$bld.$rev")
+                        }
+                    }
+                }
+            }
+            cursor += rows * rSize
+        }
+
+        fun resolveTypeDefOrRefName(coded: Int): String {
+            if (coded == 0) return ""
+            val tag = coded and 0x03
+            val row = coded ushr 2
+            if (row <= 0) return ""
+            return when (tag) {
+                0 -> rawTypeDefs.getOrNull(row - 1)?.let { td ->
+                    val n = getStr(td.nameIdx)
+                    val ns = getStr(td.nsIdx)
+                    if (ns.isNotBlank()) "$ns.$n" else n
+                }.orEmpty()
+                1 -> rawTypeRefs.getOrNull(row - 1)?.let { tr ->
+                    val n = getStr(tr.nameIdx)
+                    val ns = getStr(tr.nsIdx)
+                    if (ns.isNotBlank()) "$ns.$n" else n
+                }.orEmpty()
+                else -> "TypeSpec#$row"
+            }
+        }
+
+        val blobHelper = BlobSigReader(bytes, blobStream, ::resolveTypeDefOrRefName)
+
+        // Assemble TypeDefs with their contiguous ranges of Fields, Methods, and Params
+        val types = ArrayList<DotNetTypeInfo>(rawTypeDefs.size)
+        for (i in rawTypeDefs.indices) {
+            val td = rawTypeDefs[i]
+            val name = getStr(td.nameIdx).ifBlank { "UnnamedType_${i + 1}" }
+            val ns = getStr(td.nsIdx)
+            val fullName = if (ns.isNotBlank()) "$ns.$name" else name
+            val baseName = resolveTypeDefOrRefName(td.extendsCoded)
+
+            // Skip synthetic <Module> pseudo-type if it has no methods/fields
+            val fStart = (td.fieldList - 1).coerceAtLeast(0)
+            val fEnd = if (i + 1 < rawTypeDefs.size) (rawTypeDefs[i + 1].fieldList - 1).coerceIn(fStart, rawFields.size) else rawFields.size
+            val mStart = (td.methodList - 1).coerceAtLeast(0)
+            val mEnd = if (i + 1 < rawTypeDefs.size) (rawTypeDefs[i + 1].methodList - 1).coerceIn(mStart, rawMethods.size) else rawMethods.size
+
+            if (name == "<Module>" && fStart == fEnd && mStart == mEnd) continue
+
+            val fields = ArrayList<DotNetFieldInfo>((fEnd - fStart).coerceAtLeast(0))
+            for (fi in fStart until fEnd) {
+                val rf = rawFields[fi]
+                fields.add(
+                    DotNetFieldInfo(
+                        token = 0x04000000 or (fi + 1),
+                        flags = rf.flags,
+                        name = getStr(rf.nameIdx).ifBlank { "field_${fi + 1}" },
+                        typeName = blobHelper.readFieldType(rf.sigIdx),
+                        isStatic = (rf.flags and 0x0010) != 0,
+                        isLiteral = (rf.flags and 0x0040) != 0
+                    )
+                )
+            }
+
+            val methods = ArrayList<DotNetMethodInfo>((mEnd - mStart).coerceAtLeast(0))
+            for (mi in mStart until mEnd) {
+                val rm = rawMethods[mi]
+                val pStart = (rm.paramList - 1).coerceAtLeast(0)
+                val pEnd = if (mi + 1 < rawMethods.size) (rawMethods[mi + 1].paramList - 1).coerceIn(pStart, rawParams.size) else rawParams.size
+                val paramNamesBySeq = HashMap<Int, String>()
+                for (pi in pStart until pEnd) {
+                    val rp = rawParams[pi]
+                    if (rp.sequence > 0) {
+                        paramNamesBySeq[rp.sequence] = getStr(rp.nameIdx)
+                    }
+                }
+                val (retType, paramTypes) = blobHelper.readMethodSig(rm.sigIdx)
+                val params = paramTypes.mapIndexed { idx, pType ->
+                    val pName = paramNamesBySeq[idx + 1]?.takeIf { it.isNotBlank() } ?: "arg$idx"
+                    pType to pName
+                }
+                methods.add(
+                    DotNetMethodInfo(
+                        token = 0x06000000 or (mi + 1),
+                        rowIndex = mi + 1,
+                        rva = rm.rva,
+                        flags = rm.flags,
+                        implFlags = rm.implFlags,
+                        name = getStr(rm.nameIdx).ifBlank { "Method_${mi + 1}" },
+                        returnType = retType,
+                        params = params,
+                        isStatic = (rm.flags and 0x0010) != 0
+                    )
+                )
+            }
+
+            val isInterface = (td.flags and 0x00000020) != 0
+            val isEnum = baseName == "System.Enum"
+            val isValueType = baseName == "System.ValueType"
+            types.add(
+                DotNetTypeInfo(
+                    rowIndex = i + 1,
+                    token = 0x02000000 or (i + 1),
+                    flags = td.flags,
+                    namespace = ns,
+                    name = name,
+                    fullName = fullName,
+                    baseTypeName = baseName,
+                    isInterface = isInterface,
+                    isEnum = isEnum,
+                    isValueType = isValueType,
+                    fields = fields,
+                    methods = methods
+                )
+            )
+        }
+
+        // Build lookup helpers attached via a tiny token map on demand during decompilation
+        return PeInspectionResult(
+            isValidPe = true,
+            isPe32Plus = isPe32Plus,
+            isDll = isDll,
+            machineLabel = machineLabel,
+            subsystemLabel = subsystemLabel,
+            sections = sections,
+            importedDlls = importedDlls,
+            exportedSymbols = exportedSymbols,
+            isManagedDotNet = true,
+            clrVersion = clrVersion,
+            assemblyName = assemblyName.ifBlank { "UnnamedAssembly" },
+            assemblyVersion = assemblyVersion.ifBlank { "1.0.0.0" },
+            entryPointToken = entryPointToken,
+            streamNames = streams.map { it.name },
+            referencedAssemblies = refAssemblies,
+            types = types,
+            printableStrings = printableStrings
+        )
+    }
+
+    /**
+     * Reconstructs a full C# class source view (with decompiled CIL method bodies)
+     * directly from the PE bytes and a selected [DotNetTypeInfo].
+     */
+    fun decompileTypeToCSharp(bytes: ByteArray, typeFullName: String): String {
+        val parsed = parseBytes(bytes)
+        val type = parsed.types.firstOrNull { it.fullName == typeFullName }
+            ?: parsed.types.firstOrNull { it.name == typeFullName }
+            ?: return renderPeOverview(bytes, parsed, "(unknown type: $typeFullName)")
+
+        val tokenResolver = buildTokenResolver(bytes)
+        val rvaToOffset = buildRvaMapper(bytes)
+
+        return buildString {
+            appendLine("// ByteLab .NET CIL -> C# Decompiler")
+            appendLine("// Assembly   : ${parsed.assemblyName} (${parsed.assemblyVersion})")
+            appendLine("// CLR        : ${parsed.clrVersion} • ${parsed.machineLabel}")
+            appendLine("// Provenance : Reconstructed from .NET #~ metadata & CIL bytecode")
+            appendLine()
+            if (parsed.referencedAssemblies.isNotEmpty()) {
+                appendLine("using System;")
+                if (parsed.referencedAssemblies.any { it.contains("Collections") }) {
+                    appendLine("using System.Collections.Generic;")
+                }
+                appendLine()
+            }
+
+            val hasNs = type.namespace.isNotBlank()
+            val indent = if (hasNs) "    " else ""
+            if (hasNs) {
+                appendLine("namespace ${type.namespace}")
+                appendLine("{")
+            }
+
+            val vis = when (type.flags and 0x07) {
+                0x01, 0x02 -> "public "
+                0x03 -> "private "
+                0x04 -> "protected "
+                else -> "internal "
+            }
+            val abstractMod = if (!type.isInterface && (type.flags and 0x0080) != 0 && (type.flags and 0x0100) == 0) "abstract " else ""
+            val sealedMod = if (!type.isInterface && !type.isEnum && !type.isValueType && (type.flags and 0x0100) != 0 && (type.flags and 0x0080) == 0) "sealed " else ""
+            val staticClassMod = if (!type.isInterface && (type.flags and 0x0180) == 0x0180) "static " else ""
+            val kindKw = when {
+                type.isInterface -> "interface"
+                type.isEnum -> "enum"
+                type.isValueType -> "struct"
+                else -> "class"
+            }
+            val baseSuffix = if (type.baseTypeName.isNotBlank() &&
+                type.baseTypeName != "System.Object" &&
+                type.baseTypeName != "System.ValueType" &&
+                type.baseTypeName != "System.Enum"
+            ) {
+                " : ${shortenTypeName(type.baseTypeName)}"
+            } else ""
+
+            appendLine("${indent}${vis}${staticClassMod}${abstractMod}${sealedMod}$kindKw ${type.name}$baseSuffix")
+            appendLine("${indent}{")
+
+            if (type.fields.isNotEmpty()) {
+                for (f in type.fields) {
+                    val fVis = fieldVisibility(f.flags)
+                    val fStat = if (f.isStatic && !f.isLiteral) "static " else if (f.isLiteral) "const " else ""
+                    val ro = if (!f.isLiteral && (f.flags and 0x0020) != 0) "readonly " else ""
+                    appendLine("${indent}    ${fVis}${fStat}${ro}${shortenTypeName(f.typeName)} ${f.name};")
+                }
+                if (type.methods.isNotEmpty()) appendLine()
+            }
+
+            for (m in type.methods) {
+                val mVis = methodVisibility(m.flags)
+                val mStat = if (m.isStatic) "static " else ""
+                val virt = if (!m.isStatic && (m.flags and 0x0040) != 0) {
+                    if ((m.flags and 0x0100) != 0) "virtual " else "override "
+                } else ""
+                val abs = if ((m.flags and 0x0400) != 0) "abstract " else ""
+                val paramStr = m.params.joinToString(", ") { (t, n) -> "${shortenTypeName(t)} $n" }
+                val sigHeader = if (m.name == ".ctor" || m.name == ".cctor") {
+                    "${indent}    ${mVis}${if (m.name == ".cctor") "static " else ""}${type.name}($paramStr)"
+                } else {
+                    "${indent}    ${mVis}${mStat}${virt}${abs}${shortenTypeName(m.returnType)} ${m.name}($paramStr)"
+                }
+
+                if ((m.flags and 0x0400) != 0 || m.rva == 0) {
+                    appendLine("$sigHeader;")
+                } else {
+                    appendLine(sigHeader)
+                    appendLine("${indent}    {")
+                    val bodyLines = decompileCilMethodBody(
+                        bytes = bytes,
+                        rva = m.rva,
+                        isInstance = !m.isStatic,
+                        paramNames = m.params.map { it.second },
+                        returnType = m.returnType,
+                        rvaToOffset = rvaToOffset,
+                        tokenResolver = tokenResolver
+                    )
+                    bodyLines.forEach { line ->
+                        appendLine("${indent}        $line")
+                    }
+                    appendLine("${indent}    }")
+                }
+                appendLine()
+            }
+
+            appendLine("${indent}}")
+            if (hasNs) appendLine("}")
+        }
+    }
+
+    fun renderPeOverview(bytes: ByteArray, parsed: PeInspectionResult = parseBytes(bytes), label: String = parsed.assemblyName.ifBlank { "PE Binary" }): String {
+        return buildString {
+            if (!parsed.isManagedDotNet) {
+                appendLine("// ByteLab Native Windows PE Inspector (Unmanaged C/C++ Binary)")
+                appendLine("// Target      : $label (${bytes.size} bytes)")
+                appendLine("// Valid PE    : ${parsed.isValidPe}")
+                appendLine("// Format      : ${if (parsed.isPe32Plus) "PE32+ (64-bit)" else "PE32 (32-bit)"} • ${parsed.machineLabel}")
+                appendLine("// Subsystem   : ${parsed.subsystemLabel}")
+                appendLine("// Type        : ${if (parsed.isDll) "Unmanaged DLL" else "Unmanaged Executable (.exe)"}")
+                appendLine()
+                appendLine("// Note: No .NET CLR (BSJB) metadata header present.")
+                appendLine("//       Native C/C++ machine code is NOT fabricated into fake C++ source.")
+            } else {
+                appendLine("// ByteLab .NET Managed Assembly Summary (PE/CLI)")
+                appendLine("// Assembly    : ${parsed.assemblyName} v${parsed.assemblyVersion}")
+                appendLine("// CLR Version : ${parsed.clrVersion}")
+                appendLine("// Arch / Mode : ${parsed.machineLabel} • ${parsed.subsystemLabel}")
+                appendLine("// Metadata    : Streams ${parsed.streamNames.joinToString(", ")}")
+                appendLine("// Types Found : ${parsed.types.size} managed class/struct/enum definitions")
+            }
+
+            if (parsed.sections.isNotEmpty()) {
+                appendLine()
+                appendLine("// PE Sections (${parsed.sections.size}):")
+                parsed.sections.forEach { s ->
+                    appendLine("//   %-10s VA=0x%06X RawOff=0x%06X RawSize=%d".format(s.name, s.virtualAddress, s.rawPointer, s.rawSize))
+                }
+            }
+
+            if (parsed.referencedAssemblies.isNotEmpty()) {
+                appendLine()
+                appendLine("// Referenced .NET Assemblies (${parsed.referencedAssemblies.size}):")
+                parsed.referencedAssemblies.forEach { appendLine("//   using $it") }
+            }
+
+            if (parsed.importedDlls.isNotEmpty()) {
+                appendLine()
+                appendLine("// Imported Native DLLs (${parsed.importedDlls.size}):")
+                parsed.importedDlls.forEach { appendLine("//   import \"$it\"") }
+            }
+
+            if (parsed.exportedSymbols.isNotEmpty()) {
+                appendLine()
+                appendLine("// Exported Native Symbols (${parsed.exportedSymbols.size}):")
+                parsed.exportedSymbols.take(60).forEach { appendLine("extern \"C\" void $it();") }
+            }
+
+            if (parsed.types.isNotEmpty()) {
+                appendLine()
+                appendLine("// Reconstructed C# Types (select any .cs file in Explorer for full CIL decompilation):")
+                parsed.types.take(50).forEach { t ->
+                    appendLine("//   ${t.fullName} (${t.methods.size} methods, ${t.fields.size} fields)")
+                }
+            }
+
+            if (parsed.printableStrings.isNotEmpty()) {
+                appendLine()
+                appendLine("// Interesting String Hints (${minOf(parsed.printableStrings.size, 30)}):")
+                parsed.printableStrings.take(30).forEach { appendLine("//   \"${it.replace("\"", "\\\"")}\"") }
+            }
+        }
+    }
+
+    private fun buildRvaMapper(bytes: ByteArray): (Int) -> Int {
+        if (!isPeBinary(bytes)) return { -1 }
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val peOff = buf.getInt(0x3C)
+        if (peOff < 0 || peOff + 24 > bytes.size) return { -1 }
+        val numSections = (buf.getShort(peOff + 6).toInt() and 0xFFFF).coerceAtMost(64)
+        val optHdrSize = buf.getShort(peOff + 20).toInt() and 0xFFFF
+        val secTableOff = peOff + 24 + optHdrSize
+        val sections = ArrayList<PeSection>(numSections)
+        for (i in 0 until numSections) {
+            val sOff = secTableOff + i * 40
+            if (sOff + 40 > bytes.size) break
+            sections.add(
+                PeSection(
+                    name = "",
+                    virtualSize = buf.getInt(sOff + 8),
+                    virtualAddress = buf.getInt(sOff + 12),
+                    rawSize = buf.getInt(sOff + 16),
+                    rawPointer = buf.getInt(sOff + 20),
+                    characteristics = 0
+                )
+            )
+        }
+        return { rva ->
+            var matched = -1
+            for (s in sections) {
+                val span = max(s.virtualSize, s.rawSize)
+                if (rva >= s.virtualAddress && rva < s.virtualAddress + span) {
+                    val fileOff = s.rawPointer + (rva - s.virtualAddress)
+                    if (fileOff in bytes.indices) {
+                        matched = fileOff
+                        break
+                    }
+                }
+            }
+            if (matched >= 0) matched else if (rva in bytes.indices) rva else -1
+        }
+    }
+
+    private data class TokenResolver(
+        val usOffset: Int,
+        val usSize: Int,
+        val stringsOffset: Int,
+        val stringsSize: Int,
+        val fieldNames: Map<Int, String>,
+        val methodNames: Map<Int, String>,
+        val typeNames: Map<Int, String>,
+        val memberRefNames: Map<Int, String>
+    ) {
+        fun readUserString(bytes: ByteArray, token: Int): String {
+            if (usOffset < 0 || (token ushr 24) != 0x70) return ""
+            val rel = token and 0x00FFFFFF
+            val pos = usOffset + rel
+            if (pos !in bytes.indices || pos >= usOffset + usSize) return ""
+            val (byteLen, lenBytes) = decodeCompressedUInt(bytes, pos)
+            val dataStart = pos + lenBytes
+            if (byteLen <= 1 || dataStart + byteLen - 1 > bytes.size) return ""
+            // Last byte is terminal char-flags byte; preceding bytes are UTF-16LE chars
+            val charBytes = (byteLen - 1) and 1.inv()
+            return String(bytes, dataStart, charBytes, Charsets.UTF_16LE)
+        }
+
+        fun resolveToken(token: Int): String {
+            val tbl = token ushr 24
+            val row = token and 0x00FFFFFF
+            return when (tbl) {
+                0x02 -> typeNames[0x02000000 or row] ?: "Type_$row"
+                0x01 -> typeNames[0x01000000 or row] ?: "TypeRef_$row"
+                0x04 -> fieldNames[0x04000000 or row] ?: "field_$row"
+                0x06 -> methodNames[0x06000000 or row] ?: "Method_$row"
+                0x0A -> memberRefNames[0x0A000000 or row] ?: "MemberRef_$row"
+                else -> "tok_0x${Integer.toHexString(token)}"
+            }
+        }
+    }
+
+    private fun buildTokenResolver(bytes: ByteArray): TokenResolver {
+        val parsed = parseBytes(bytes)
+        val fieldNames = HashMap<Int, String>()
+        val methodNames = HashMap<Int, String>()
+        val typeNames = HashMap<Int, String>()
+        for (t in parsed.types) {
+            typeNames[t.token] = t.name
+            for (f in t.fields) fieldNames[f.token] = "${t.name}.${f.name}"
+            for (m in t.methods) methodNames[m.token] = "${t.name}.${m.name}"
+        }
+
+        // Locate BSJB + #US + MemberRef table cheaply
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val peOff = buf.getInt(0x3C)
+        val optOff = peOff + 24
+        val optMagic = if (optOff + 2 <= bytes.size) buf.getShort(optOff).toInt() and 0xFFFF else 0
+        val isPe32Plus = optMagic == 0x20B
+        val ddOff = optOff + if (isPe32Plus) 112 else 96
+        val rvaToOffset = buildRvaMapper(bytes)
+        val cliRva = if (ddOff + 15 * 8 <= bytes.size) buf.getInt(ddOff + 14 * 8) else 0
+        val cliOff = if (cliRva > 0) rvaToOffset(cliRva) else -1
+        val metaRva = if (cliOff >= 0 && cliOff + 12 <= bytes.size) buf.getInt(cliOff + 8) else 0
+        val bsjbOff = if (metaRva > 0) rvaToOffset(metaRva) else findBytes(bytes, BSJB_MAGIC)
+
+        var usOff = -1
+        var usSize = 0
+        var strOff = -1
+        var strSize = 0
+        val memberRefNames = HashMap<Int, String>()
+        var tablesOff = -1
+        var tablesSize = 0
+
+        if (bsjbOff >= 0 && bsjbOff + 16 <= bytes.size) {
+            val verLen = buf.getInt(bsjbOff + 12).coerceIn(0, 128)
+            var pos = bsjbOff + 16 + ((verLen + 3) and 3.inv())
+            if (pos + 4 <= bytes.size) {
+                val count = (buf.getShort(pos + 2).toInt() and 0xFFFF).coerceAtMost(16)
+                pos += 4
+                repeat(count) {
+                    if (pos + 8 > bytes.size) return@repeat
+                    val relOff = buf.getInt(pos)
+                    val sSize = buf.getInt(pos + 4)
+                    pos += 8
+                    val ns = pos
+                    while (pos < bytes.size && bytes[pos] != 0.toByte() && pos - ns < 32) pos++
+                    val name = String(bytes, ns, pos - ns, Charsets.US_ASCII)
+                    pos++
+                    while ((pos - bsjbOff) % 4 != 0 && pos < bytes.size) pos++
+                    when (name) {
+                        "#US" -> { usOff = bsjbOff + relOff; usSize = sSize }
+                        "#Strings" -> { strOff = bsjbOff + relOff; strSize = sSize }
+                        "#~", "#-" -> { tablesOff = bsjbOff + relOff; tablesSize = sSize }
+                    }
+                }
+            }
+        }
+
+        if (tablesOff >= 0 && tablesOff + 24 <= bytes.size && strOff >= 0) {
+            fun getStr(idx: Int): String {
+                if (idx <= 0) return ""
+                val s = strOff + idx
+                if (s !in bytes.indices) return ""
+                var e = s
+                while (e < minOf(bytes.size, strOff + strSize) && bytes[e] != 0.toByte()) e++
+                return String(bytes, s, e - s, Charsets.UTF_8)
+            }
+            val heapSizes = bytes[tablesOff + 6].toInt() and 0xFF
+            val strW = if ((heapSizes and 0x01) != 0) 4 else 2
+            val guidW = if ((heapSizes and 0x02) != 0) 4 else 2
+            val blobW = if ((heapSizes and 0x04) != 0) 4 else 2
+            val valid = buf.getLong(tablesOff + 8)
+            val counts = IntArray(64)
+            var cur = tablesOff + 24
+            for (t in 0 until 64) {
+                if (((valid ushr t) and 1L) != 0L && cur + 4 <= bytes.size) {
+                    counts[t] = buf.getInt(cur).coerceAtLeast(0)
+                    cur += 4
+                }
+            }
+            fun simp(t: Int) = if (counts[t] < 65536) 2 else 4
+            fun cod(bits: Int, vararg ts: Int): Int = if ((ts.maxOfOrNull { counts[it] } ?: 0) < (1 shl (16 - bits))) 2 else 4
+            fun rd(o: Int, w: Int) = if (o + w > bytes.size) 0 else if (w == 2) buf.getShort(o).toInt() and 0xFFFF else buf.getInt(o)
+
+            val szTypeDefOrRef = cod(2, 0x02, 0x01, 0x1B)
+            val szResScope = cod(2, 0x00, 0x1A, 0x23, 0x01)
+            val szMemRefParent = cod(3, 0x02, 0x01, 0x1A, 0x06, 0x1B)
+            val typeRefNames = HashMap<Int, String>()
+
+            val tblSizes = mapOf(
+                0x00 to (2 + strW + guidW * 3),
+                0x01 to (szResScope + strW * 2),
+                0x02 to (4 + strW * 2 + szTypeDefOrRef + simp(0x04) + simp(0x06)),
+                0x03 to simp(0x04),
+                0x04 to (2 + strW + blobW),
+                0x05 to simp(0x06),
+                0x06 to (4 + 2 + 2 + strW + blobW + simp(0x08)),
+                0x07 to simp(0x08),
+                0x08 to (2 + 2 + strW),
+                0x09 to (simp(0x02) + szTypeDefOrRef),
+                0x0A to (szMemRefParent + strW + blobW)
+            )
+            val endLimit = minOf(bytes.size, tablesOff + tablesSize)
+            for (t in 0..0x0A) {
+                val r = counts[t]
+                if (r == 0) continue
+                val rw = tblSizes[t] ?: break
+                val lim = minOf(r, (endLimit - cur) / rw)
+                for (i in 0 until lim) {
+                    val p = cur + i * rw
+                    if (t == 0x01) {
+                        val nm = getStr(rd(p + szResScope, strW))
+                        if (nm.isNotBlank()) {
+                            typeRefNames[i + 1] = nm
+                            typeNames[0x01000000 or (i + 1)] = nm
+                        }
+                    } else if (t == 0x0A) {
+                        val parent = rd(p, szMemRefParent)
+                        val mName = getStr(rd(p + szMemRefParent, strW))
+                        val parentTag = parent and 0x07
+                        val parentRow = parent ushr 3
+                        val owner = when (parentTag) {
+                            0 -> typeNames[0x02000000 or parentRow]
+                            1 -> typeRefNames[parentRow]
+                            else -> null
+                        }
+                        if (mName.isNotBlank()) {
+                            memberRefNames[0x0A000000 or (i + 1)] = if (!owner.isNullOrBlank()) "$owner.$mName" else mName
+                        }
+                    }
+                }
+                cur += r * rw
+            }
+        }
+
+        return TokenResolver(
+            usOffset = usOff, usSize = usSize,
+            stringsOffset = strOff, stringsSize = strSize,
+            fieldNames = fieldNames, methodNames = methodNames,
+            typeNames = typeNames, memberRefNames = memberRefNames
+        )
+    }
+
+    /**
+     * Symbolic stack-machine CIL-to-C# decompiler for Tiny and Fat CLI method headers.
+     */
+    private fun decompileCilMethodBody(
+        bytes: ByteArray,
+        rva: Int,
+        isInstance: Boolean,
+        paramNames: List<String>,
+        returnType: String,
+        rvaToOffset: (Int) -> Int,
+        tokenResolver: TokenResolver
+    ): List<String> {
+        val off = rvaToOffset(rva)
+        if (off < 0 || off >= bytes.size) return listOf("// Method RVA 0x${Integer.toHexString(rva)} is outside inspected slice.")
+
+        val flagsByte = bytes[off].toInt() and 0xFF
+        val format = flagsByte and 0x03
+        val codeOff: Int
+        val codeSize: Int
+        when (format) {
+            0x02 -> {
+                // Tiny format: upper 6 bits = code size
+                codeSize = (flagsByte ushr 2) and 0x3F
+                codeOff = off + 1
+            }
+            0x03 -> {
+                // Fat format: 12-byte header
+                if (off + 12 > bytes.size) return listOf("// Truncated Fat CIL header.")
+                val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                val hdrSizeDwords = (bytes[off + 1].toInt() ushr 4) and 0x0F
+                codeSize = buf.getInt(off + 4).coerceIn(0, 16_384)
+                codeOff = off + max(12, hdrSizeDwords * 4)
+            }
+            else -> return listOf("// Unrecognized CIL method header format ($format).")
+        }
+
+        if (codeSize == 0 || codeOff + codeSize > bytes.size) {
+            return listOf("// Empty or truncated CIL body (size=$codeSize).")
+        }
+
+        val stack = ArrayDeque<String>()
+        val out = ArrayList<String>()
+        val declaredLocals = HashSet<Int>()
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+
+        fun argExpr(idx: Int): String = when {
+            isInstance && idx == 0 -> "this"
+            isInstance -> paramNames.getOrElse(idx - 1) { "arg${idx - 1}" }
+            else -> paramNames.getOrElse(idx) { "arg$idx" }
+        }
+
+        fun pop(): String = if (stack.isEmpty()) "/*stack*/" else stack.removeLast()
+
+        fun assignLocal(idx: Int, value: String) {
+            val varName = "local_$idx"
+            if (declaredLocals.add(idx)) {
+                out.add("var $varName = $value;")
+            } else {
+                out.add("$varName = $value;")
+            }
+        }
+
+        var pc = codeOff
+        val end = codeOff + codeSize
+        var steps = 0
+
+        while (pc < end && steps < 400) {
+            steps++
+            val relPc = pc - codeOff
+            val op = bytes[pc++].toInt() and 0xFF
+            when (op) {
+                0x00 -> Unit // nop
+                0x02 -> stack.addLast(argExpr(0))
+                0x03 -> stack.addLast(argExpr(1))
+                0x04 -> stack.addLast(argExpr(2))
+                0x05 -> stack.addLast(argExpr(3))
+                0x06 -> stack.addLast("local_0")
+                0x07 -> stack.addLast("local_1")
+                0x08 -> stack.addLast("local_2")
+                0x09 -> stack.addLast("local_3")
+                0x0A -> assignLocal(0, pop())
+                0x0B -> assignLocal(1, pop())
+                0x0C -> assignLocal(2, pop())
+                0x0D -> assignLocal(3, pop())
+                0x0E -> { if (pc < end) stack.addLast(argExpr(bytes[pc++].toInt() and 0xFF)) }
+                0x11 -> { if (pc < end) stack.addLast("local_${bytes[pc++].toInt() and 0xFF}") }
+                0x12 -> { if (pc < end) stack.addLast("ref local_${bytes[pc++].toInt() and 0xFF}") }
+                0x13 -> { if (pc < end) assignLocal(bytes[pc++].toInt() and 0xFF, pop()) }
+                0x14 -> stack.addLast("null")
+                in 0x15..0x1E -> stack.addLast(((op - 0x16)).toString()) // ldc.i4.m1 .. ldc.i4.8
+                0x1F -> { if (pc < end) stack.addLast(bytes[pc++].toInt().toString()) } // ldc.i4.s
+                0x20 -> {
+                    if (pc + 4 <= end) {
+                        stack.addLast(buf.getInt(pc).toString())
+                        pc += 4
+                    } else pc = end
+                }
+                0x21 -> {
+                    if (pc + 8 <= end) {
+                        stack.addLast("${buf.getLong(pc)}L")
+                        pc += 8
+                    } else pc = end
+                }
+                0x22 -> {
+                    if (pc + 4 <= end) {
+                        stack.addLast("${buf.getFloat(pc)}f")
+                        pc += 4
+                    } else pc = end
+                }
+                0x23 -> {
+                    if (pc + 8 <= end) {
+                        stack.addLast(buf.getDouble(pc).toString())
+                        pc += 8
+                    } else pc = end
+                }
+                0x25 -> { // dup
+                    val top = stack.lastOrNull() ?: "/*dup*/"
+                    stack.addLast(top)
+                }
+                0x26 -> { // pop
+                    val v = pop()
+                    if (v.contains("(")) out.add("$v;")
+                }
+                0x28, 0x6F -> { // call / callvirt
+                    if (pc + 4 <= end) {
+                        val tok = buf.getInt(pc)
+                        pc += 4
+                        val resolved = tokenResolver.resolveToken(tok)
+                        val arg = if (stack.isNotEmpty()) pop() else ""
+                        val callExpr = if (resolved.endsWith(".ctor")) {
+                            "${resolved.removeSuffix("..ctor")}($arg)"
+                        } else if (arg.isNotEmpty() && !resolved.contains("get_") && !resolved.contains("set_")) {
+                            "$resolved($arg)"
+                        } else {
+                            "$resolved()"
+                        }
+                        if (op == 0x28 && resolved.endsWith("..ctor") && stack.lastOrNull() == "this") {
+                            pop()
+                            out.add("// base ctor: $callExpr;")
+                        } else {
+                            stack.addLast(callExpr)
+                        }
+                    } else pc = end
+                }
+                0x73 -> { // newobj
+                    if (pc + 4 <= end) {
+                        val tok = buf.getInt(pc)
+                        pc += 4
+                        val typeName = tokenResolver.resolveToken(tok).removeSuffix("..ctor").removeSuffix(".ctor")
+                        val arg = if (stack.isNotEmpty() && typeName != "Object") pop() else ""
+                        stack.addLast("new $typeName($arg)")
+                    } else pc = end
+                }
+                0x2A -> { // ret
+                    if (returnType != "void" && stack.isNotEmpty()) {
+                        out.add("return ${pop()};")
+                    } else {
+                        while (stack.isNotEmpty()) {
+                            val rem = stack.removeFirst()
+                            if (rem.contains("(")) out.add("$rem;")
+                        }
+                        out.add("return;")
+                    }
+                }
+                0x2B -> { // br.s
+                    if (pc < end) {
+                        val delta = bytes[pc++].toInt()
+                        out.add("// goto IL_%04X".format((pc - codeOff + delta).coerceAtLeast(0)))
+                    }
+                }
+                0x2C -> { // brfalse.s
+                    if (pc < end) {
+                        val delta = bytes[pc++].toInt()
+                        val cond = pop()
+                        out.add("if (!$cond) goto IL_%04X;".format((pc - codeOff + delta).coerceAtLeast(0)))
+                    }
+                }
+                0x2D -> { // brtrue.s
+                    if (pc < end) {
+                        val delta = bytes[pc++].toInt()
+                        val cond = pop()
+                        out.add("if ($cond) goto IL_%04X;".format((pc - codeOff + delta).coerceAtLeast(0)))
+                    }
+                }
+                in 0x2E..0x32 -> { // beq.s..blt.s
+                    if (pc < end) {
+                        val delta = bytes[pc++].toInt()
+                        val b = pop(); val a = pop()
+                        val cmp = when (op) { 0x2E -> "=="; 0x2F -> ">="; 0x30 -> ">"; 0x31 -> "<="; else -> "<" }
+                        out.add("if ($a $cmp $b) goto IL_%04X;".format((pc - codeOff + delta).coerceAtLeast(0)))
+                    }
+                }
+                0x38 -> { // br
+                    if (pc + 4 <= end) {
+                        val delta = buf.getInt(pc); pc += 4
+                        out.add("// goto IL_%04X".format((pc - codeOff + delta).coerceAtLeast(0)))
+                    } else pc = end
+                }
+                0x39 -> { // brfalse
+                    if (pc + 4 <= end) {
+                        val delta = buf.getInt(pc); pc += 4
+                        out.add("if (!(${pop()})) goto IL_%04X;".format((pc - codeOff + delta).coerceAtLeast(0)))
+                    } else pc = end
+                }
+                0x3A -> { // brtrue
+                    if (pc + 4 <= end) {
+                        val delta = buf.getInt(pc); pc += 4
+                        out.add("if (${pop()}) goto IL_%04X;".format((pc - codeOff + delta).coerceAtLeast(0)))
+                    } else pc = end
+                }
+                0x58 -> { val b = pop(); val a = pop(); stack.addLast("($a + $b)") }
+                0x59 -> { val b = pop(); val a = pop(); stack.addLast("($a - $b)") }
+                0x5A -> { val b = pop(); val a = pop(); stack.addLast("($a * $b)") }
+                0x5B, 0x5C -> { val b = pop(); val a = pop(); stack.addLast("($a / $b)") }
+                0x5D, 0x5E -> { val b = pop(); val a = pop(); stack.addLast("($a % $b)") }
+                0x5F -> { val b = pop(); val a = pop(); stack.addLast("($a & $b)") }
+                0x60 -> { val b = pop(); val a = pop(); stack.addLast("($a | $b)") }
+                0x61 -> { val b = pop(); val a = pop(); stack.addLast("($a ^ $b)") }
+                0x72 -> { // ldstr
+                    if (pc + 4 <= end) {
+                        val tok = buf.getInt(pc); pc += 4
+                        val s = tokenResolver.readUserString(bytes, tok)
+                        val escaped = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+                        stack.addLast("\"$escaped\"")
+                    } else pc = end
+                }
+                0x74, 0x75 -> { // castclass / isinst
+                    if (pc + 4 <= end) {
+                        val tok = buf.getInt(pc); pc += 4
+                        val tName = tokenResolver.resolveToken(tok)
+                        val v = pop()
+                        stack.addLast(if (op == 0x74) "($tName)$v" else "($v as $tName)")
+                    } else pc = end
+                }
+                0x7A -> out.add("throw ${pop()};")
+                0x7B -> { // ldfld
+                    if (pc + 4 <= end) {
+                        val tok = buf.getInt(pc); pc += 4
+                        val target = pop()
+                        val fName = tokenResolver.resolveToken(tok).substringAfterLast('.')
+                        stack.addLast("$target.$fName")
+                    } else pc = end
+                }
+                0x7D -> { // stfld
+                    if (pc + 4 <= end) {
+                        val tok = buf.getInt(pc); pc += 4
+                        val v = pop(); val target = pop()
+                        val fName = tokenResolver.resolveToken(tok).substringAfterLast('.')
+                        out.add("$target.$fName = $v;")
+                    } else pc = end
+                }
+                0x7E -> { // ldsfld
+                    if (pc + 4 <= end) {
+                        val tok = buf.getInt(pc); pc += 4
+                        stack.addLast(tokenResolver.resolveToken(tok))
+                    } else pc = end
+                }
+                0x80 -> { // stsfld
+                    if (pc + 4 <= end) {
+                        val tok = buf.getInt(pc); pc += 4
+                        out.add("${tokenResolver.resolveToken(tok)} = ${pop()};")
+                    } else pc = end
+                }
+                0x8D -> { // newarr
+                    if (pc + 4 <= end) {
+                        val tok = buf.getInt(pc); pc += 4
+                        val elemType = tokenResolver.resolveToken(tok)
+                        stack.addLast("new $elemType[${pop()}]")
+                    } else pc = end
+                }
+                0x8E -> stack.addLast("${pop()}.Length")
+                0xFE -> {
+                    if (pc < end) {
+                        val op2 = bytes[pc++].toInt() and 0xFF
+                        when (op2) {
+                            0x01 -> { val b = pop(); val a = pop(); stack.addLast("($a == $b)") } // ceq
+                            0x02, 0x03 -> { val b = pop(); val a = pop(); stack.addLast("($a > $b)") } // cgt
+                            0x04, 0x05 -> { val b = pop(); val a = pop(); stack.addLast("($a < $b)") } // clt
+                            else -> out.add("// IL_%04X: ext_0x%02X".format(relPc, op2))
+                        }
+                    }
+                }
+                else -> {
+                    // Best-effort skip for 4-byte token/branch opcodes vs 1-byte
+                    if (op in listOf(0x27, 0x6A, 0x70, 0x71, 0x79, 0x7C, 0x7F, 0x81, 0x8C, 0xA5, 0xD0)) {
+                        pc += minOf(4, end - pc)
+                    }
+                }
+            }
+        }
+        return if (out.isEmpty()) listOf("// Empty CIL body (IL bytes: $codeSize)") else out
+    }
+
+    private class BlobSigReader(
+        private val bytes: ByteArray,
+        private val blobStream: StreamSlice?,
+        private val resolveTypeDefOrRef: (Int) -> String
+    ) {
+        fun readFieldType(blobIdx: Int): String {
+            if (blobStream == null || blobIdx <= 0) return "object"
+            val start = blobStream.offset + blobIdx
+            if (start !in bytes.indices) return "object"
+            val (len, lenBytes) = decodeCompressedUInt(bytes, start)
+            var p = start + lenBytes
+            val end = minOf(bytes.size, p + len)
+            if (p < end && bytes[p].toInt() == 0x06) p++ // FIELD calling convention
+            return readType(p, end).first
+        }
+
+        fun readMethodSig(blobIdx: Int): Pair<String, List<String>> {
+            if (blobStream == null || blobIdx <= 0) return "void" to emptyList()
+            val start = blobStream.offset + blobIdx
+            if (start !in bytes.indices) return "void" to emptyList()
+            val (len, lenBytes) = decodeCompressedUInt(bytes, start)
+            var p = start + lenBytes
+            val end = minOf(bytes.size, p + len)
+            if (p >= end) return "void" to emptyList()
+            val callConv = bytes[p++].toInt() and 0xFF
+            if ((callConv and 0x10) != 0 && p < end) {
+                val (_, gcBytes) = decodeCompressedUInt(bytes, p)
+                p += gcBytes
+            }
+            if (p >= end) return "void" to emptyList()
+            val (paramCount, pcBytes) = decodeCompressedUInt(bytes, p)
+            p += pcBytes
+            val (retType, nextP) = readType(p, end)
+            p = nextP
+            val params = ArrayList<String>(paramCount.coerceAtMost(32))
+            repeat(paramCount.coerceAtMost(32)) {
+                if (p >= end) return@repeat
+                val (pt, np) = readType(p, end)
+                params.add(pt)
+                p = np
+            }
+            return retType to params
+        }
+
+        private fun readType(pos: Int, end: Int): Pair<String, Int> {
+            if (pos >= end) return "object" to pos
+            return when (val et = bytes[pos].toInt() and 0xFF) {
+                0x01 -> "void" to (pos + 1)
+                0x02 -> "bool" to (pos + 1)
+                0x03 -> "char" to (pos + 1)
+                0x04 -> "sbyte" to (pos + 1)
+                0x05 -> "byte" to (pos + 1)
+                0x06 -> "short" to (pos + 1)
+                0x07 -> "ushort" to (pos + 1)
+                0x08 -> "int" to (pos + 1)
+                0x09 -> "uint" to (pos + 1)
+                0x0A -> "long" to (pos + 1)
+                0x0B -> "ulong" to (pos + 1)
+                0x0C -> "float" to (pos + 1)
+                0x0D -> "double" to (pos + 1)
+                0x0E -> "string" to (pos + 1)
+                0x0F -> {
+                    val (inner, next) = readType(pos + 1, end)
+                    "$inner*" to next
+                }
+                0x10 -> {
+                    val (inner, next) = readType(pos + 1, end)
+                    "ref $inner" to next
+                }
+                0x11, 0x12 -> { // VALUETYPE / CLASS
+                    val (coded, cBytes) = decodeCompressedUInt(bytes, pos + 1)
+                    val resolved = resolveTypeDefOrRef(coded).ifBlank { if (et == 0x11) "struct" else "object" }
+                    resolved to (pos + 1 + cBytes)
+                }
+                0x13 -> { // VAR
+                    val (idx, iBytes) = decodeCompressedUInt(bytes, pos + 1)
+                    "T$idx" to (pos + 1 + iBytes)
+                }
+                0x15 -> { // GENERICINST
+                    val (base, np) = readType(pos + 1, end)
+                    var p = np
+                    if (p < end) {
+                        val (argc, acBytes) = decodeCompressedUInt(bytes, p)
+                        p += acBytes
+                        val args = ArrayList<String>(argc.coerceAtMost(8))
+                        repeat(argc.coerceAtMost(8)) {
+                            val (at, nnp) = readType(p, end)
+                            args.add(at)
+                            p = nnp
+                        }
+                        "$base<${args.joinToString(", ")}>" to p
+                    } else base to p
+                }
+                0x18 -> "IntPtr" to (pos + 1)
+                0x19 -> "UIntPtr" to (pos + 1)
+                0x1C -> "object" to (pos + 1)
+                0x1D -> { // SZARRAY
+                    val (elem, next) = readType(pos + 1, end)
+                    "$elem[]" to next
+                }
+                0x1E -> { // MVAR
+                    val (idx, iBytes) = decodeCompressedUInt(bytes, pos + 1)
+                    "TM$idx" to (pos + 1 + iBytes)
+                }
+                0x1F, 0x20 -> { // CMOD_REQD / CMOD_OPT
+                    val (_, cBytes) = decodeCompressedUInt(bytes, pos + 1)
+                    readType(pos + 1 + cBytes, end)
+                }
+                else -> "object" to (pos + 1)
+            }
+        }
+    }
+
+    private fun fieldVisibility(flags: Int): String = when (flags and 0x07) {
+        0x06 -> "public "
+        0x04 -> "protected "
+        0x03 -> "internal "
+        0x01 -> "private "
+        else -> "private "
+    }
+
+    private fun methodVisibility(flags: Int): String = when (flags and 0x07) {
+        0x06 -> "public "
+        0x04 -> "protected "
+        0x03 -> "internal "
+        0x01 -> "private "
+        else -> "private "
+    }
+
+    private fun shortenTypeName(name: String): String {
+        val trim = name.substringAfterLast('.')
+        return when (name) {
+            "System.Void" -> "void"
+            "System.String" -> "string"
+            "System.Int32" -> "int"
+            "System.Int64" -> "long"
+            "System.Boolean" -> "bool"
+            "System.Single" -> "float"
+            "System.Double" -> "double"
+            "System.Byte" -> "byte"
+            "System.Object" -> "object"
+            else -> trim
+        }
+    }
+
+    private fun matchesBsjb(bytes: ByteArray, offset: Int): Boolean =
+        bytes[offset] == BSJB_MAGIC[0] && bytes[offset + 1] == BSJB_MAGIC[1] &&
+            bytes[offset + 2] == BSJB_MAGIC[2] && bytes[offset + 3] == BSJB_MAGIC[3]
+
+    private fun readNullAscii(bytes: ByteArray, start: Int, maxLen: Int): String {
+        var end = start
+        while (end < bytes.size && bytes[end] != 0.toByte() && end - start < maxLen) end++
+        return String(bytes, start, end - start, Charsets.US_ASCII)
+    }
+
+    private fun extractPrintableStrings(bytes: ByteArray, minLen: Int, limit: Int): List<String> {
+        val out = LinkedHashSet<String>()
+        val sb = StringBuilder(64)
+        for (i in 0 until minOf(bytes.size, 512 * 1024)) {
+            val c = bytes[i].toInt() and 0xFF
+            if (c in 32..126) {
+                if (sb.length < 110) sb.append(c.toChar())
+            } else {
+                if (sb.length >= minLen && sb.any(Char::isLetter)) {
+                    out.add(sb.toString())
+                    if (out.size >= limit) return out.toList()
+                }
+                sb.clear()
+            }
+        }
+        return out.toList()
+    }
+
+    private fun findBytes(haystack: ByteArray, needle: ByteArray): Int {
+        if (needle.isEmpty() || haystack.size < needle.size) return -1
+        outer@ for (i in 0..haystack.size - needle.size) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
+    companion object {
+        const val MAX_PE_INSPECT_BYTES = 8 * 1024 * 1024
+        private val BSJB_MAGIC = byteArrayOf('B'.code.toByte(), 'S'.code.toByte(), 'J'.code.toByte(), 'B'.code.toByte())
+
+        private fun decodeCompressedUInt(bytes: ByteArray, pos: Int): Pair<Int, Int> {
+            if (pos >= bytes.size) return 0 to 0
+            val b0 = bytes[pos].toInt() and 0xFF
+            return when {
+                (b0 and 0x80) == 0 -> b0 to 1
+                (b0 and 0xC0) == 0x80 && pos + 1 < bytes.size ->
+                    (((b0 and 0x3F) shl 8) or (bytes[pos + 1].toInt() and 0xFF)) to 2
+                (b0 and 0xE0) == 0xC0 && pos + 3 < bytes.size ->
+                    (((b0 and 0x1F) shl 24) or
+                        ((bytes[pos + 1].toInt() and 0xFF) shl 16) or
+                        ((bytes[pos + 2].toInt() and 0xFF) shl 8) or
+                        (bytes[pos + 3].toInt() and 0xFF)) to 4
+                else -> b0 to 1
+            }
+        }
+    }
+}

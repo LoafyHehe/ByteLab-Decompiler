@@ -70,10 +70,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.core.diagnostics.CrashReporter
 import com.example.core.engine.AnalysisProgress
+import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.security.SecurityManager
 import com.example.core.security.SignatureVerifier
 import com.example.ui.screens.CodeInspectorScreen
 import com.example.ui.screens.CorpusMemoryScreen
+import com.example.ui.screens.DeviceFileExplorerScreen
 import com.example.ui.screens.ExplorerScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
@@ -89,6 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable data object RouteWorkbench
+@Serializable data object RouteDeviceFiles
 @Serializable data object RouteExplorer
 @Serializable data object RouteSearch
 @Serializable data object RouteCorpus
@@ -181,6 +184,7 @@ private fun ByteLabRoot(
     val isExporting by viewModel.isExporting.collectAsStateWithLifecycle()
     val exportProgressText by viewModel.exportProgressText.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val deviceBrowserState by viewModel.deviceBrowserState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     var pendingCrashReport by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
@@ -200,6 +204,14 @@ private fun ByteLabRoot(
     ) { uri ->
         if (uri != null) {
             viewModel.analyzeDocumentUri(uri)
+        }
+    }
+
+    val mountTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.mountFolderTree(uri)
         }
     }
 
@@ -406,7 +418,49 @@ private fun ByteLabRoot(
                             val targetName = (activeProject ?: projects.firstOrNull())?.displayName
                                 ?.replace(Regex("[^A-Za-z0-9._-]"), "_") ?: "bytelab"
                             createZipLauncher.launch("${targetName}_reconstructed.zip")
+                        },
+                        onOpenDeviceExplorer = {
+                            viewModel.openDeviceRoot()
+                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                        },
+                        onOpenDownloads = {
+                            viewModel.openDownloadsFolder()
+                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                        },
+                        onOpenDeviceCategory = { category ->
+                            viewModel.openDeviceCategory(category)
+                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
                         }
+                    )
+                }
+
+                composable<RouteDeviceFiles> {
+                    DeviceFileExplorerScreen(
+                        state = deviceBrowserState,
+                        fileSizeUnit = fileSizeUnit,
+                        onBackHome = { navController.popBackStack(RouteWorkbench, inclusive = false) },
+                        onNavigateUp = { viewModel.navigateDeviceUp() },
+                        onOpenInternalRoot = { viewModel.openDeviceRoot() },
+                        onOpenDownloads = { viewModel.openDownloadsFolder() },
+                        onOpenDocuments = { viewModel.openDocumentsFolder() },
+                        onOpenWorkspaces = { viewModel.openAppWorkspacesFolder() },
+                        onOpenMountedTree = { viewModel.openMountedTree(it) },
+                        onUnmountTree = { viewModel.unmountFolderTree(it) },
+                        onMountFolderRequest = { mountTreeLauncher.launch(null) },
+                        onOpenSystemPicker = { openDocLauncher.launch(arrayOf("*/*")) },
+                        onBreadcrumbClick = { viewModel.navigateToDeviceBreadcrumb(it) },
+                        onEntryClick = { viewModel.openDeviceEntry(it) },
+                        onInspectEntry = { viewModel.inspectDeviceEntry(it) },
+                        onPreviewEntry = { viewModel.previewDeviceEntry(it) },
+                        onDismissPreview = { viewModel.dismissDevicePreview() },
+                        onCategorySelected = { viewModel.setDeviceCategoryFilter(it) },
+                        onSortSelected = { viewModel.setDeviceSortMode(it) },
+                        onSearchQueryChanged = { viewModel.setDeviceSearchQuery(it) },
+                        onCreateFolder = { viewModel.createDeviceFolder(it) },
+                        onRenameEntry = { entry, newName -> viewModel.renameDeviceEntry(entry, newName) },
+                        onDeleteEntry = { viewModel.deleteDeviceEntry(it) },
+                        onRefresh = { viewModel.refreshDeviceListing() },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
 

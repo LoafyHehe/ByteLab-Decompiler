@@ -9,7 +9,11 @@ class LanguageDetector {
     fun detect(
         signals: SourceMetadataAnalyzer.ArchiveSignals,
         dexSummaries: List<DexIndexSummary>,
-        stringSamples: List<String>
+        stringSamples: List<String>,
+        managedDotNetCount: Int = 0,
+        nativePeCount: Int = 0,
+        iosSwiftCount: Int = 0,
+        iosObjcCount: Int = 0
     ): LanguageDetectionResult {
         val scores = LinkedHashMap<String, Float>()
         val evidence = ArrayList<String>()
@@ -28,6 +32,32 @@ class LanguageDetector {
             val javaScore = ((1f - kotlinRatio * 0.7f).coerceIn(0.15f, 0.95f))
             scores["Java / Dalvik"] = javaScore
             evidence.add("${dexSummaries.size} DEX file(s) with $totalClasses indexed class defs")
+        }
+
+        if (managedDotNetCount > 0) {
+            scores["C# (.NET IL)"] = 0.97f
+            evidence.add("$managedDotNetCount managed .NET CLR assembly / BSJB metadata table(s) parsed")
+        }
+
+        if (nativePeCount > 0) {
+            scores["C / C++ (Windows PE)"] = if (managedDotNetCount > 0) 0.45f else 0.92f
+            evidence.add("$nativePeCount unmanaged Windows PE binary (no CLR header — native machine code)")
+        }
+
+        if (signals.isIosIpa || iosSwiftCount > 0 || iosObjcCount > 0) {
+            when {
+                iosSwiftCount > iosObjcCount -> {
+                    scores["Swift (Mach-O)"] = 0.94f
+                    if (iosObjcCount > 0) scores["Objective-C (Mach-O)"] = 0.72f
+                }
+                iosObjcCount > 0 -> {
+                    scores["Objective-C (Mach-O)"] = 0.92f
+                }
+                else -> {
+                    scores["Swift / Objective-C (iOS)"] = 0.85f
+                }
+            }
+            evidence.add("iOS Mach-O / IPA bundle (${iosSwiftCount} Swift, ${iosObjcCount} ObjC symbols)")
         }
 
         if (signals.hasFlutterAot) {
