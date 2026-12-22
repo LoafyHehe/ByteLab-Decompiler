@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "ByteLab"
 
 include(":app")
+include(":desktop")

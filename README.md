@@ -93,7 +93,7 @@ GitHub Actions (`.github/workflows/build-apk.yml`) runs parallel cached builds a
 | Platform | Artifact | Status |
 |---|---|---|
 | Android | `.apk` (debug, plus signed release if signing secrets are configured) | Full Jetpack Compose app with bundled Rust core (`arm64-v8a`, `armeabi-v7a`, `x86_64`) |
-| Windows | `bytelab-cli.exe` | Standalone CLI built from the Rust core (`diagnostics`, `sha256`, `archive`, `dex`, `axml`, `arsc`); the GUI is Android-only |
+| Windows | `ByteLab-Windows-x64-Setup.exe`, `ByteLab-Windows-x64-Portable.zip` (`ByteLab.exe`), plus `bytelab-cli.exe` | Full Kotlin Desktop GUI workbench + CX-style file explorer + bundled JRE 21 + `bytelab_core.dll` (plus standalone Rust CLI) |
 | iOS | `libbytelab_core.a` (`bytelab-ios-rust-core.tar.gz`) | Compiled static library for `aarch64-apple-ios` and `aarch64-apple-ios-sim`; an installable signed `.ipa` requires an Xcode SwiftUI/CMP app shell and Apple signing credentials |
 
 ## Optional anti-RE toolkit
