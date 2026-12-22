@@ -260,4 +260,131 @@ class CppDeobfuscatorTest {
         )
         assertTrue(DetectedTechnique.VM_PACKER in report.profile.techniques)
     }
+
+    @Test
+    fun x64DisassemblerDecodesLongNopUd2AndStopsAtFunctionBoundary() {
+        // Function 1 @ 0x1000: xor eax, eax; ret (0x31 0xC0 0xC3)
+        // Alignment: 15-byte MSVC NOP (66 66 66 66 66 66 2E 0F 1F 84 00 00 00 00 00)
+        // Function 2 @ 0x1012: mov [rsp+0x10], rdx (48 89 54 24 10); ud2 (0F 0B)
+        val bytes = byteArrayOf(
+            0x31, 0xC0.toByte(), 0xC3.toByte(),
+            0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x2E, 0x0F, 0x1F, 0x84.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x48, 0x89.toByte(), 0x54, 0x24, 0x10,
+            0x0F, 0x0B
+        )
+
+        val bounded = X86Disassembler.disassembleRange(
+            bytes = bytes,
+            startOffset = 0,
+            startRva = 0x1000L,
+            maxBytes = bytes.size,
+            is64Bit = true,
+            stopAtFunctionEnd = true
+        )
+        assertEquals(listOf("xor", "ret"), bounded.map { it.mnemonic })
+
+        val full = X86Disassembler.disassembleRange(
+            bytes = bytes,
+            startOffset = 0,
+            startRva = 0x1000L,
+            maxBytes = bytes.size,
+            is64Bit = true,
+            stopAtFunctionEnd = false
+        )
+        assertTrue("Expected multi-byte 66..0F1F to decode as nop", full.any { it.mnemonic == "nop" && it.length == 15 })
+        assertTrue("Expected 0F 0B to decode as ud2 RETURN", full.any { it.mnemonic == "ud2" && it.flowKind == FlowKind.RETURN })
+        assertFalse("Should not produce db 0x66 for 15-byte NOP", full.any { it.mnemonic == "db" })
+    }
+
+    @Test
+    fun deobfuscatorPreservesExternalBranchCleansFrameSehAndLiftsCmov() {
+        val pe = dummyPeInfo().copy(
+            stringsByRva = mapOf(0x5000L to "luaL_loadstring")
+        )
+        val fn = CppControlFlowLifter.DiscoveredFunction(
+            name = "sub_100C",
+            rawSymbol = "sub_100C",
+            rva = 0x100CL,
+            sizeBytes = 0x80
+        )
+        val insns = listOf(
+            // Frame setup + SEH unwind cookie should be suppressed cleanly
+            DecodedInstruction(0x100CL, 4, "488d6c2420", "lea", "rbp, [rsp+0x20]", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x1010L, 7, "c78540050000feffffff", "mov", "dword ptr [rbp+0x540], 0xfffffffe", FlowKind.SEQUENTIAL),
+            // Redundant zero + register swap copy should collapse
+            DecodedInstruction(0x1017L, 2, "31f6", "xor", "esi, esi", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x1019L, 2, "89f1", "mov", "ecx, esi", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x101BL, 2, "89ce", "mov", "esi, ecx", FlowKind.SEQUENTIAL),
+            // RIP-relative string reference
+            DecodedInstruction(0x101DL, 7, "488d05dc3f0000", "lea", "rax, [rip+0x3fdc]", FlowKind.SEQUENTIAL, memDispRva = 0x5000L),
+            // CMOV conversion after cmp
+            DecodedInstruction(0x1024L, 3, "83fa01", "cmp", "edx, 1", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x1027L, 3, "0f44d9", "cmovz", "ebx, ecx", FlowKind.SEQUENTIAL),
+            // Conditional branch outside local slice must NOT be dropped
+            DecodedInstruction(0x102AL, 6, "0f84bd020000", "jz", "0x12ed", FlowKind.CONDITIONAL_JUMP, targetRva = 0x12edL, branchCond = "z"),
+            DecodedInstruction(0x1030L, 1, "c3", "ret", "", FlowKind.RETURN)
+        )
+
+        val result = CppDeobfuscator.deobfuscateFunction(fn, insns, pe, emptyMap(), CppControlFlowLifter.TargetLanguage.CPP)
+        val rendered = result.renderedLines.joinToString("\n")
+        assertTrue("External branch loc_12ed should be preserved:\n$rendered", rendered.contains("loc_12ed"))
+        assertTrue("cmovz should lift to conditional assignment:\n$rendered", rendered.contains("if (rdx == 1) ebx ="))
+        assertTrue("RIP-relative string should be resolved:\n$rendered", rendered.contains("\"luaL_loadstring\""))
+        assertFalse("SEH -2 cookie should be suppressed:\n$rendered", rendered.contains("fffffffe"))
+        assertFalse("Frame pointer rbp setup should be suppressed:\n$rendered", rendered.contains("rbp ="))
+        assertFalse("Raw rip+offset should not leak when memDispRva is resolved:\n$rendered", rendered.contains("&rip"))
+    }
+
+    @Test
+    fun peBinaryAnalyzerParsesDelayLoadImports() {
+        val fileSize = 0x1000
+        val buf = ByteBuffer.allocate(fileSize).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(0, 'M'.code.toByte())
+        buf.put(1, 'Z'.code.toByte())
+        val peOff = 0x80
+        buf.putInt(0x3C, peOff)
+        buf.put(peOff, 'P'.code.toByte())
+        buf.put(peOff + 1, 'E'.code.toByte())
+        buf.putShort(peOff + 4, 0x8664.toShort())
+        buf.putShort(peOff + 6, 1) // 1 section: .rdata @ RVA 0x1000 -> file off 0x400
+        buf.putShort(peOff + 20, 0xF0.toShort())
+        buf.putShort(peOff + 22, 0x2022.toShort())
+
+        val optOff = peOff + 24
+        buf.putShort(optOff, 0x020B)
+        buf.putLong(optOff + 24, 0x180000000L)
+        buf.putInt(optOff + 108, 16)
+        // DataDirectory[13] Delay Import Descriptor @ optOff + 112 + 13 * 8 = optOff + 216
+        buf.putInt(optOff + 216, 0x1000) // RVA 0x1000 -> file offset 0x400
+        buf.putInt(optOff + 220, 0x40)
+
+        val secOff = optOff + 0xF0
+        ".rdata".toByteArray().forEachIndexed { idx, b -> buf.put(secOff + idx, b) }
+        buf.putInt(secOff + 8, 0x800)
+        buf.putInt(secOff + 12, 0x1000)
+        buf.putInt(secOff + 16, 0x800)
+        buf.putInt(secOff + 20, 0x400)
+        buf.putInt(secOff + 36, 0x40000040)
+
+        // ImgDelayDescr @ file 0x400 (RVA 0x1000), attributes=1 (RVA-based)
+        buf.putInt(0x400 + 0, 1) // grAttrs = dlattrRva
+        buf.putInt(0x400 + 4, 0x1060) // szName RVA -> "winhttp.dll"
+        buf.putInt(0x400 + 12, 0x1080) // pIAT RVA
+        buf.putInt(0x400 + 16, 0x1090) // pINT RVA
+
+        "winhttp.dll\u0000".toByteArray().forEachIndexed { i, b -> buf.put(0x460 + i, b) }
+        // Delay INT[0] @ 0x490 -> hint/name RVA 0x10A0, then 0
+        buf.putLong(0x490, 0x10A0L)
+        buf.putLong(0x498, 0L)
+        // IMAGE_IMPORT_BY_NAME @ 0x4A0: Hint (2 bytes) + "WinHttpOpen"
+        buf.putShort(0x4A0, 1)
+        "WinHttpOpen\u0000".toByteArray().forEachIndexed { i, b -> buf.put(0x4A2 + i, b) }
+
+        val pe = PeBinaryAnalyzer.analyze(buf.array())
+            ?: throw AssertionError("Expected valid PE64")
+        assertTrue(
+            "Expected delay-loaded winhttp.dll!WinHttpOpen in pe.imports, got ${pe.imports}",
+            pe.imports.any { it.dllName.equals("winhttp.dll", ignoreCase = true) && it.functionName == "WinHttpOpen" && it.iatSlotRva == 0x1080L }
+        )
+    }
 }

@@ -1,0 +1,1026 @@
+// ByteLab C / C++ PE CFG-Lifted & Deobfuscated Pseudocode
+// Binary     : module.dll • x64 (AMD64) (ImageBase 0x180000000)
+// Provenance : Stripped / no PDB (0 exports, 0 .pdata functions, 0 RTTI classes)
+
+#include <stdint.h>
+#include <stdbool.h>
+
+/* === ByteLab Deobfuscation & Protection Report ===
+ * Suspected Obfuscators : Mixed Boolean Arithmetic (Pluto / Polaris / LLVM-MBA)
+ * Techniques Observed   : Bogus Control Flow / Opaque Predicates, Mixed Boolean Arithmetic (MBA)
+ * Static Passes Applied : CFF hubs removed=0, BCF bogus blocks pruned=3, MBA expressions simplified=1
+ */
+
+// [empty body @ 0x9c7c90]
+
+// RVA 0x100c (33 insns, 3 blocks)
+int64_t sub_100C(int64_t arg1, int64_t arg2) {
+    rbp = &[rsp+0x80];
+    [rbp+0x540] = 0xfffffffe;
+    byte ptr [rbp+0x538] = r8;
+    eax = 0;
+    [rbp+0x530] = rcx;
+    [rbp+0x52c] = 0;
+    esi = 0;
+    esi = 0;
+    [rbp+0x517] = 0;
+    [rbp+0x514] = 0;
+    byte ptr [rbp+0x51b] = 0;
+    byte ptr [rbp+0x51c] = 0;
+    eax = 0;
+    byte ptr [rsp+0x28] = 0;
+    rax = rbp + 0x514;
+    [rsp+0x20] = rbp + 0x514;
+    rdi = r8;
+    rax = sub_52e870(rbp + 0x358, *(rbp+0x530), rdx, *(rbp+0x538));
+    r12 = *(rbp+0x358);
+    rax = *(rbp+0x360);
+    [rbp] = *(rbp+0x360);
+}
+
+// RVA 0x1501 (60 insns, 5 blocks)
+int64_t sub_1501(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    rax = sub_ab3ca0(*(rbp+0x550));
+    [rbp+0x530] = rax;
+    [rbp+0x538] = rdx;
+    rax = &rip-0x18c;
+    return &rip-0x18c;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = *(rbp+0x538);
+    if (*(rax+0x8) == 0) goto loc_1582;
+loc_156a:
+    rax = *(rbp+0x538);
+    rax = sub_1830(*(rbp+0x530), *(rax+0x10));
+loc_1582:
+    return rax;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+}
+
+// RVA 0x1551 (61 insns, 7 blocks)
+int64_t sub_1551(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    rax = *(rbp+0x538);
+    if (*(rax+0x8) == 0) goto loc_1582;
+loc_156a:
+    rax = *(rbp+0x538);
+    rax = sub_1830(*(rbp+0x530), *(rax+0x10));
+loc_1582:
+    return rax;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    if (*(rbp+0x4f0) == 0) goto loc_15e2;
+loc_15c6:
+    rsi = *(rbp+0x4f8);
+    rax = sub_ad3390();
+    rax = sub_ad3348(rax, 0, *(rbp+0x4f8));
+loc_15e2:
+    return rax;
+    [rsp+0x10] = rdx;
+}
+
+// RVA 0x15b1 (61 insns, 5 blocks)
+int64_t sub_15B1(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    if (*(rbp+0x4f0) == 0) goto loc_15e2;
+loc_15c6:
+    rsi = *(rbp+0x4f8);
+    rax = sub_ad3390();
+    rax = sub_ad3348(rax, 0, *(rbp+0x4f8));
+loc_15e2:
+    return rax;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = sub_5a7eb0(*(rbp+0x530), *(rbp+0x538));
+    return rax;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = sub_664890();
+}
+
+// RVA 0x1611 (60 insns, 4 blocks)
+int64_t sub_1611(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    rax = sub_5a7eb0(*(rbp+0x530), *(rbp+0x538));
+    return rax;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = sub_664890();
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    if (*(rbp+0x220) == 0) goto loc_16c2;
+loc_16a6:
+    rsi = *(rbp+0x228);
+    rax = sub_ad3390();
+    rax = sub_ad3348(rax, 0, *(rbp+0x228));
+loc_16c2:
+}
+
+// RVA 0x1661 (59 insns, 4 blocks)
+int64_t sub_1661(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    rax = sub_664890();
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    if (*(rbp+0x220) == 0) goto loc_16c2;
+loc_16a6:
+    rsi = *(rbp+0x228);
+    rax = sub_ad3390();
+    rax = sub_ad3348(rax, 0, *(rbp+0x228));
+loc_16c2:
+    return rax;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = sub_664890();
+    [rsp+0x10] = rdx;
+}
+
+// RVA 0x1691 (53 insns, 4 blocks)
+int64_t sub_1691(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    if (*(rbp+0x220) == 0) goto loc_16c2;
+loc_16a6:
+    rsi = *(rbp+0x228);
+    rax = sub_ad3390();
+    rax = sub_ad3348(rax, 0, *(rbp+0x228));
+loc_16c2:
+    return rax;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = sub_664890();
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = sub_ab3ca0(*(rbp+0x548));
+    [rbp+0x530] = rax;
+    [rbp+0x538] = rdx;
+    rax = &rip-0x2c4;
+}
+
+// RVA 0x16f1 (59 insns, 4 blocks)
+int64_t sub_16F1(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    rax = sub_664890();
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = sub_ab3ca0(*(rbp+0x548));
+    [rbp+0x530] = rax;
+    [rbp+0x538] = rdx;
+    rax = &rip-0x2c4;
+    return &rip-0x2c4;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = *(rbp+0x538);
+    if (*(rax+0x8) == 0) goto loc_17a2;
+loc_178a:
+    rax = *(rbp+0x538);
+    rax = sub_1830(*(rbp+0x530), *(rax+0x10));
+loc_17a2:
+}
+
+// RVA 0x1721 (60 insns, 5 blocks)
+int64_t sub_1721(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    rax = sub_ab3ca0(*(rbp+0x548));
+    [rbp+0x530] = rax;
+    [rbp+0x538] = rdx;
+    rax = &rip-0x2c4;
+    return &rip-0x2c4;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = *(rbp+0x538);
+    if (*(rax+0x8) == 0) goto loc_17a2;
+loc_178a:
+    rax = *(rbp+0x538);
+    rax = sub_1830(*(rbp+0x530), *(rax+0x10));
+loc_17a2:
+    return rax;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = sub_a95905();
+}
+
+// RVA 0x1771 (35 insns, 4 blocks)
+int64_t sub_1771(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    rax = *(rbp+0x538);
+    if (*(rax+0x8) == 0) goto loc_17a2;
+loc_178a:
+    rax = *(rbp+0x538);
+    rax = sub_1830(*(rbp+0x530), *(rax+0x10));
+loc_17a2:
+    return rax;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x80];
+    rax = sub_a95905();
+}
+
+// RVA 0x17d1 (5 insns, 1 blocks)
+int64_t sub_17D1(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    rax = sub_a95905();
+}
+
+// RVA 0x17f1 (19 insns, 5 blocks)
+int64_t sub_17F1(int64_t arg1, int64_t arg2) {
+    if (rcx == 0) goto loc_1825;
+loc_17fa:
+    rsi = rcx;
+    rax = sub_a6a660();
+    byte ptr [rsi] = 0;
+    if (rax == 0xffffffff) goto loc_1825;
+loc_180b:
+    rax = sub_ad3390();
+loc_1825:
+    return rax;
+}
+
+// RVA 0x1831 (13 insns, 4 blocks)
+int64_t sub_1831(int64_t arg1, int64_t arg2) {
+    rsi = rcx;
+    if (rdx < 0x11) goto loc_1842;
+loc_183e:
+    rsi = *(rsi-0x8);
+loc_1842:
+    rax = sub_ad3390();
+}
+
+// RVA 0x186c (48 insns, 12 blocks)
+int64_t sub_186C(int64_t arg1, int64_t arg2) {
+    rbp = &[rsp+0x80];
+    [rbp] = 0xfffffffe;
+    r15 = r8;
+    rsi = rcx;
+    [rbp-0x30] = rdx;
+    [rbp-0x28] = r8;
+    rax = sub_51d680(&rbp-0x50, &rbp-0x30);
+    r12 = *(rbp-0x50);
+    if (*(rbp-0x50) == 0) goto loc_18d3;
+loc_18a7:
+    r14 = *(rbp-0x48);
+    if (*(rbp-0x38) == 0) goto loc_18dc;
+loc_18b2:
+    [rbp-0x20] = rsi;
+    if (r15 == 0) goto loc_18f0;
+loc_18bb:
+    rax = sub_662d10(0, r15);
+    rdi = rax;
+    goto loc_18f5;
+loc_18d3:
+    r12d = 1;
+    r14d = 0;
+loc_18dc:
+    [rsi+0x8] = r12;
+    [rsi+0x10] = r14;
+    [rsi] = 0xffffffff;
+loc_18f0:
+    edi = 1;
+loc_18f5:
+    [rbp-0x18] = r15;
+    [rbp-0x10] = rdi;
+    [rbp-0x8] = 0;
+    ebx = 0;
+    if (r14 == 0) goto loc_1924;
+loc_1915:
+    rax = sub_a698e0(&rdi+rbx, r12, r14);
+loc_1924:
+    rbx = rbx + r14;
+    [rbp-0x8] = rbx + r14;
+}
+
+// RVA 0x1a91 (22 insns, 4 blocks)
+int64_t sub_1A91(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x80];
+    if (*(rbp-0x18) == 0) goto loc_1abc;
+loc_1aa3:
+    rsi = *(rbp-0x10);
+    rax = sub_ad3390();
+    rax = sub_ad3348(rax, 0, *(rbp-0x10));
+loc_1abc:
+    return rax;
+}
+
+// RVA 0x1adc (47 insns, 11 blocks • Deobf: BCF -3 bogus, MBA simplified x1)
+int64_t sub_1ADC(int64_t arg1, int64_t arg2) {
+    rbp = &[rsp+0x50];
+    [rbp] = 0xfffffffe;
+    rbx = r8;
+    rdi = rdx;
+    [rbp-0x30] = rcx;
+    if (r8 == 0) goto loc_1b14;
+loc_1afc:
+    rax = sub_662d10(0, rbx);
+    r12 = rax;
+    goto loc_1b1a;
+loc_1b14:
+    r12d = 1;
+loc_1b1a:
+    [rbp-0x28] = rbx;
+    [rbp-0x20] = r12;
+    [rbp-0x18] = 0;
+    byte ptr [rbp-0x10] = 1;
+    rbx = &rdi+rbx*2;
+    r15d = 0;
+    r14d = 0;
+loc_1b50:
+    r13d = *(rdi);
+    rdi = rdi + 2;
+    ecx = r13 & 0xf800;
+    eax = r13;
+    eax = *(rdi);
+    rdi = rdi + 2;
+    ecx = *(rdi) + 0x2000;
+}
+
+// RVA 0x1d81 (22 insns, 4 blocks)
+int64_t sub_1D81(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x50];
+    if (*(rbp-0x28) == 0) goto loc_1da9;
+loc_1d90:
+    rsi = *(rbp-0x20);
+    rax = sub_ad3390();
+    rax = sub_ad3348(rax, 0, *(rbp-0x20));
+loc_1da9:
+    return rax;
+}
+
+// RVA 0x1de6 (59 insns, 11 blocks)
+int64_t sub_1DE6(int64_t arg1, int64_t arg2) {
+    rbp = &[rsp+0x60];
+    [rbp-0x8] = 0xfffffffe;
+    rax = *(rcx);
+    rdi = *(rcx+0x10);
+    if (*(rcx) == *(rcx+0x10)) goto loc_1e4a;
+loc_1e03:
+    rbx = *(rcx+0x8);
+    rsi = rdi + 1;
+    byte ptr [rbx+rdi] = 0;
+    if (rax <= rdi + 1) goto loc_1e7c;
+loc_1e14:
+    rax = sub_ad3390();
+    if (rsi == 0) goto loc_1e3a;
+loc_1e24:
+    rax = sub_ad3460(rax, 0, rbx, rsi);
+    if (rax == 0) goto loc_1e8d;
+loc_1e35:
+    rbx = rax;
+    goto loc_1e7c;
+loc_1e3a:
+    rax = sub_ad3348(rbx);
+    ebx = 1;
+    goto loc_1e7c;
+loc_1e4a:
+    rsi = rdi + 1;
+    r14 = rcx;
+    rbx = *(rcx+0x8);
+    rax = sub_a6aa40(&rbp-0x40, rdi, *(rcx+0x8), rdi + 1);
+    if (*(rbp-0x40) == 1) goto loc_1ea1;
+loc_1e6d:
+    rbx = *(rbp-0x38);
+    [r14+0x8] = *(rbp-0x38);
+    [r14] = rsi;
+    byte ptr [rbx+rdi] = 0;
+loc_1e7c:
+    rax = rbx;
+    return rbx;
+loc_1e8d:
+    [rbp-0x28] = rbx;
+    rax = sub_a6a9a0(1, rsi);
+loc_1ea1:
+}
+
+// RVA 0x1ecb (46 insns, 6 blocks)
+int64_t sub_1ECB(int64_t arg1, int64_t arg2) {
+    rbp = &[rdx+0x60];
+    if ([rbp-0x9] != 0) goto loc_1ef9;
+loc_1ed9:
+    if (*(rbp-0x20) == 0) goto loc_1ef9;
+loc_1ee0:
+    rsi = *(rbp-0x18);
+    rax = sub_ad3390();
+    rax = sub_ad3348(rax, 0, *(rbp-0x18));
+loc_1ef9:
+    return rax;
+    [rsp+0x10] = rdx;
+    rbp = &[rdx+0x60];
+    rax = sub_ad3390();
+    rsi = *(rbp-0x28);
+    rax = sub_ad3348(rax, 0, *(rbp-0x28));
+    [rbp-0x18] = *(rbp-0x28);
+    [rbp-0x20] = 1;
+    byte ptr [rbp-0x9] = 1;
+    return rax;
+}
+
+// ... 60 additional functions indexed in symbol directory.
+
+/* === x86/x64 Annotated Disassembly Excerpt ===
+; ByteLab x86/x64 PE Disassembly
+; File    : module.dll (x64 (AMD64), ImageBase 0x180000000)
+; Sections: .text@0x1000, .rdata@0xad3000, .data@0xc86000, .pdata@0xca3000, .fptable@0xcf0000, .rsrc@0xcf1000, .reloc@0xcf2000
+; Imports : 0 IAT thunks • Exports: 0
+
+; ------------------------------------------------------------
+; sub_100C  (RVA 0x100c, size ~192B)
+0000100C  4881ECD8050000      sub     rsp, 0x5d8
+00001013  488DAC2480000000    lea     rbp, [rsp+0x80]
+0000101B  48C78540050000FE    mov     [rbp+0x540], 0xfffffffe
+00001026  44888538050000      mov     byte ptr [rbp+0x538], r8b
+0000102D  31C0                xor     eax, eax
+0000102F  48898D30050000      mov     [rbp+0x530], rcx
+00001036  4885C9              test    rcx, rcx
+00001039  0F84AE020000        jz      0x12ed
+0000103F  4989D0              mov     r8, rdx
+00001042  4885D2              test    rdx, rdx
+00001045  0F84A2020000        jz      0x12ed
+0000104B  C7852C0500000000    mov     [rbp+0x52c], 0x0
+00001055  31F6                xor     esi, esi
+00001057  89F1                mov     ecx, esi
+00001059  0F1F8000000000      nop     [rax]
+00001060  89CE                mov     esi, ecx
+00001062  C785170500000000    mov     [rbp+0x517], 0x0
+0000106C  C785140500000000    mov     [rbp+0x514], 0x0
+00001076  888D1B050000        mov     byte ptr [rbp+0x51b], cl
+0000107C  C6851C05000000      mov     byte ptr [rbp+0x51c], 0x0
+00001083  8B852C050000        mov     eax, [rbp+0x52c]
+00001089  88442428            mov     byte ptr [rsp+0x28], al
+0000108D  488D8514050000      lea     rax, [rbp+0x514]
+00001094  4889442420          mov     [rsp+0x20], rax
+00001099  488D8D58030000      lea     rcx, [rbp+0x358]
+000010A0  488B9530050000      mov     rdx, [rbp+0x530]
+000010A7  4C89C7              mov     rdi, r8
+000010AA  440FB68D38050000    movzx   r9d, [rbp+0x538]
+000010B2  E8B9D75200          call    0x52e870
+000010B7  90                  nop
+000010B8  4C8BA558030000      mov     r12, [rbp+0x358]
+000010BF  488B8560030000      mov     rax, [rbp+0x360]
+000010C6  488985200500        mov     [rbp], rax
+
+; ------------------------------------------------------------
+; sub_1501  (RVA 0x1501, size ~192B)
+00001501  4883EC38            sub     rsp, 0x38
+00001505  488DAA80000000      lea     rbp, [rdx+0x80]
+0000150C  488B8D50050000      mov     rcx, [rbp+0x550]
+00001513  E88827AB00          call    0xab3ca0
+00001518  48898530050000      mov     [rbp+0x530], rax
+0000151F  48899538050000      mov     [rbp+0x538], rdx
+00001526  488D0574FEFFFF      lea     rax, [rip-0x18c]
+0000152D  4883C438            add     rsp, 0x38
+00001531  5B                  pop     rbx
+00001532  5F                  pop     rdi
+00001533  5E                  pop     rsi
+00001534  415C                pop     r12
+00001536  415D                pop     r13
+00001538  415E                pop     r14
+0000153A  415F                pop     r15
+0000153C  5D                  pop     rbp
+0000153D  C3                  ret
+0000153E  6690                nop
+00001540  4889542410          mov     [rsp+0x10], rdx
+00001545  55                  push    rbp
+00001546  4157                push    r15
+00001548  4156                push    r14
+0000154A  4155                push    r13
+0000154C  4154                push    r12
+0000154E  56                  push    rsi
+0000154F  57                  push    rdi
+00001550  53                  push    rbx
+00001551  4883EC38            sub     rsp, 0x38
+00001555  488DAA80000000      lea     rbp, [rdx+0x80]
+0000155C  488B8538050000      mov     rax, [rbp+0x538]
+00001563  4883780800          cmp     [rax+0x8], 0x0
+00001568  7418                jz      0x1582
+0000156A  488B8538050000      mov     rax, [rbp+0x538]
+00001571  488B5010            mov     rdx, [rax+0x10]
+00001575  488B8D30050000      mov     rcx, [rbp+0x530]
+0000157C  E8AF020000          call    0x1830
+00001581  90                  nop
+00001582  4883C438            add     rsp, 0x38
+00001586  5B                  pop     rbx
+00001587  5F                  pop     rdi
+00001588  5E                  pop     rsi
+00001589  415C                pop     r12
+0000158B  415D                pop     r13
+0000158D  415E                pop     r14
+0000158F  415F                pop     r15
+00001591  5D                  pop     rbp
+00001592  C3                  ret
+00001593  666666662E0F1F84    nop     [rax+rax]
+000015A0  4889542410          mov     [rsp+0x10], rdx
+000015A5  55                  push    rbp
+000015A6  4157                push    r15
+000015A8  4156                push    r14
+000015AA  4155                push    r13
+000015AC  4154                push    r12
+000015AE  56                  push    rsi
+000015AF  57                  push    rdi
+000015B0  53                  push    rbx
+000015B1  4883EC38            sub     rsp, 0x38
+000015B5  488DAA80000000      lea     rbp, [rdx+0x80]
+000015BC  4883BDF004          cmp     [rbp], 0x0
+
+; ------------------------------------------------------------
+; sub_1551  (RVA 0x1551, size ~192B)
+00001551  4883EC38            sub     rsp, 0x38
+00001555  488DAA80000000      lea     rbp, [rdx+0x80]
+0000155C  488B8538050000      mov     rax, [rbp+0x538]
+00001563  4883780800          cmp     [rax+0x8], 0x0
+00001568  7418                jz      0x1582
+0000156A  488B8538050000      mov     rax, [rbp+0x538]
+00001571  488B5010            mov     rdx, [rax+0x10]
+00001575  488B8D30050000      mov     rcx, [rbp+0x530]
+0000157C  E8AF020000          call    0x1830
+00001581  90                  nop
+00001582  4883C438            add     rsp, 0x38
+00001586  5B                  pop     rbx
+00001587  5F                  pop     rdi
+00001588  5E                  pop     rsi
+00001589  415C                pop     r12
+0000158B  415D                pop     r13
+0000158D  415E                pop     r14
+0000158F  415F                pop     r15
+00001591  5D                  pop     rbp
+00001592  C3                  ret
+00001593  666666662E0F1F84    nop     [rax+rax]
+000015A0  4889542410          mov     [rsp+0x10], rdx
+000015A5  55                  push    rbp
+000015A6  4157                push    r15
+000015A8  4156                push    r14
+000015AA  4155                push    r13
+000015AC  4154                push    r12
+000015AE  56                  push    rsi
+000015AF  57                  push    rdi
+000015B0  53                  push    rbx
+000015B1  4883EC38            sub     rsp, 0x38
+000015B5  488DAA80000000      lea     rbp, [rdx+0x80]
+000015BC  4883BDF004000000    cmp     [rbp+0x4f0], 0x0
+000015C4  741C                jz      0x15e2
+000015C6  488BB5F8040000      mov     rsi, [rbp+0x4f8]
+000015CD  FF15BD1DAD00        call    [rip+0xad1dbd]
+000015D3  4889C1              mov     rcx, rax
+000015D6  31D2                xor     edx, edx
+000015D8  4989F0              mov     r8, rsi
+000015DB  FF15671DAD00        call    [rip+0xad1d67]
+000015E1  90                  nop
+000015E2  4883C438            add     rsp, 0x38
+000015E6  5B                  pop     rbx
+000015E7  5F                  pop     rdi
+000015E8  5E                  pop     rsi
+000015E9  415C                pop     r12
+000015EB  415D                pop     r13
+000015ED  415E                pop     r14
+000015EF  415F                pop     r15
+000015F1  5D                  pop     rbp
+000015F2  C3                  ret
+000015F3  666666662E0F1F84    nop     [rax+rax]
+00001600  4889542410          mov     [rsp+0x10], rdx
+00001605  55                  push    rbp
+00001606  4157                push    r15
+00001608  4156                push    r14
+0000160A  4155                push    r13
+0000160C  4154                push    r12
+0000160E  56                  push    rsi
+0000160F  57                  push    rdi
+00001610  53                  push    rbx
+
+; ------------------------------------------------------------
+; sub_15B1  (RVA 0x15b1, size ~192B)
+000015B1  4883EC38            sub     rsp, 0x38
+000015B5  488DAA80000000      lea     rbp, [rdx+0x80]
+000015BC  4883BDF004000000    cmp     [rbp+0x4f0], 0x0
+000015C4  741C                jz      0x15e2
+000015C6  488BB5F8040000      mov     rsi, [rbp+0x4f8]
+000015CD  FF15BD1DAD00        call    [rip+0xad1dbd]
+000015D3  4889C1              mov     rcx, rax
+000015D6  31D2                xor     edx, edx
+000015D8  4989F0              mov     r8, rsi
+000015DB  FF15671DAD00        call    [rip+0xad1d67]
+000015E1  90                  nop
+000015E2  4883C438            add     rsp, 0x38
+000015E6  5B                  pop     rbx
+000015E7  5F                  pop     rdi
+000015E8  5E                  pop     rsi
+000015E9  415C                pop     r12
+000015EB  415D                pop     r13
+000015ED  415E                pop     r14
+000015EF  415F                pop     r15
+000015F1  5D                  pop     rbp
+000015F2  C3                  ret
+000015F3  666666662E0F1F84    nop     [rax+rax]
+00001600  4889542410          mov     [rsp+0x10], rdx
+00001605  55                  push    rbp
+00001606  4157                push    r15
+00001608  4156                push    r14
+0000160A  4155                push    r13
+0000160C  4154                push    r12
+0000160E  56                  push    rsi
+0000160F  57                  push    rdi
+00001610  53                  push    rbx
+00001611  4883EC38            sub     rsp, 0x38
+00001615  488DAA80000000      lea     rbp, [rdx+0x80]
+0000161C  488B8D30050000      mov     rcx, [rbp+0x530]
+00001623  488B9538050000      mov     rdx, [rbp+0x538]
+0000162A  E881685A00          call    0x5a7eb0
+0000162F  90                  nop
+00001630  4883C438            add     rsp, 0x38
+00001634  5B                  pop     rbx
+00001635  5F                  pop     rdi
+00001636  5E                  pop     rsi
+00001637  415C                pop     r12
+00001639  415D                pop     r13
+0000163B  415E                pop     r14
+0000163D  415F                pop     r15
+0000163F  5D                  pop     rbp
+00001640  C3                  ret
+00001641  666666666666        db      0x66
+00001647  2E0F1F8400000000    nop     [rax+rax]
+00001650  4889542410          mov     [rsp+0x10], rdx
+00001655  55                  push    rbp
+00001656  4157                push    r15
+00001658  4156                push    r14
+0000165A  4155                push    r13
+0000165C  4154                push    r12
+0000165E  56                  push    rsi
+0000165F  57                  push    rdi
+00001660  53                  push    rbx
+00001661  4883EC38            sub     rsp, 0x38
+00001665  488DAA80000000      lea     rbp, [rdx+0x80]
+0000166C  E81F326600          call    0x664890
+
+; ------------------------------------------------------------
+; sub_1611  (RVA 0x1611, size ~192B)
+00001611  4883EC38            sub     rsp, 0x38
+00001615  488DAA80000000      lea     rbp, [rdx+0x80]
+0000161C  488B8D30050000      mov     rcx, [rbp+0x530]
+00001623  488B9538050000      mov     rdx, [rbp+0x538]
+0000162A  E881685A00          call    0x5a7eb0
+0000162F  90                  nop
+00001630  4883C438            add     rsp, 0x38
+00001634  5B                  pop     rbx
+00001635  5F                  pop     rdi
+00001636  5E                  pop     rsi
+00001637  415C                pop     r12
+00001639  415D                pop     r13
+0000163B  415E                pop     r14
+0000163D  415F                pop     r15
+0000163F  5D                  pop     rbp
+00001640  C3                  ret
+00001641  666666666666        db      0x66
+00001647  2E0F1F8400000000    nop     [rax+rax]
+00001650  4889542410          mov     [rsp+0x10], rdx
+00001655  55                  push    rbp
+00001656  4157                push    r15
+00001658  4156                push    r14
+0000165A  4155                push    r13
+0000165C  4154                push    r12
+0000165E  56                  push    rsi
+0000165F  57                  push    rdi
+00001660  53                  push    rbx
+00001661  4883EC38            sub     rsp, 0x38
+00001665  488DAA80000000      lea     rbp, [rdx+0x80]
+0000166C  E81F326600          call    0x664890
+00001671  0F0B                db      0x0F 0xb
+00001673  666666662E0F1F84    nop     [rax+rax]
+00001680  4889542410          mov     [rsp+0x10], rdx
+00001685  55                  push    rbp
+00001686  4157                push    r15
+00001688  4156                push    r14
+0000168A  4155                push    r13
+0000168C  4154                push    r12
+0000168E  56                  push    rsi
+0000168F  57                  push    rdi
+00001690  53                  push    rbx
+00001691  4883EC38            sub     rsp, 0x38
+00001695  488DAA80000000      lea     rbp, [rdx+0x80]
+0000169C  4883BD2002000000    cmp     [rbp+0x220], 0x0
+000016A4  741C                jz      0x16c2
+000016A6  488BB528020000      mov     rsi, [rbp+0x228]
+000016AD  FF15DD1CAD00        call    [rip+0xad1cdd]
+000016B3  4889C1              mov     rcx, rax
+000016B6  31D2                xor     edx, edx
+000016B8  4989F0              mov     r8, rsi
+000016BB  FF15871CAD00        call    [rip+0xad1c87]
+000016C1  90                  nop
+000016C2  4883C438            add     rsp, 0x38
+000016C6  5B                  pop     rbx
+000016C7  5F                  pop     rdi
+000016C8  5E                  pop     rsi
+000016C9  415C                pop     r12
+000016CB  415D                pop     r13
+000016CD  415E                pop     r14
+000016CF  415F                pop     r15
+
+; ------------------------------------------------------------
+; sub_1661  (RVA 0x1661, size ~192B)
+00001661  4883EC38            sub     rsp, 0x38
+00001665  488DAA80000000      lea     rbp, [rdx+0x80]
+0000166C  E81F326600          call    0x664890
+00001671  0F0B                db      0x0F 0xb
+00001673  666666662E0F1F84    nop     [rax+rax]
+00001680  4889542410          mov     [rsp+0x10], rdx
+00001685  55                  push    rbp
+00001686  4157                push    r15
+00001688  4156                push    r14
+0000168A  4155                push    r13
+0000168C  4154                push    r12
+0000168E  56                  push    rsi
+0000168F  57                  push    rdi
+00001690  53                  push    rbx
+00001691  4883EC38            sub     rsp, 0x38
+00001695  488DAA80000000      lea     rbp, [rdx+0x80]
+0000169C  4883BD2002000000    cmp     [rbp+0x220], 0x0
+000016A4  741C                jz      0x16c2
+000016A6  488BB528020000      mov     rsi, [rbp+0x228]
+000016AD  FF15DD1CAD00        call    [rip+0xad1cdd]
+000016B3  4889C1              mov     rcx, rax
+000016B6  31D2                xor     edx, edx
+000016B8  4989F0              mov     r8, rsi
+000016BB  FF15871CAD00        call    [rip+0xad1c87]
+000016C1  90                  nop
+000016C2  4883C438            add     rsp, 0x38
+000016C6  5B                  pop     rbx
+000016C7  5F                  pop     rdi
+000016C8  5E                  pop     rsi
+000016C9  415C                pop     r12
+000016CB  415D                pop     r13
+000016CD  415E                pop     r14
+000016CF  415F                pop     r15
+000016D1  5D                  pop     rbp
+000016D2  C3                  ret
+000016D3  666666662E0F1F84    nop     [rax+rax]
+000016E0  4889542410          mov     [rsp+0x10], rdx
+000016E5  55                  push    rbp
+000016E6  4157                push    r15
+000016E8  4156                push    r14
+000016EA  4155                push    r13
+000016EC  4154                push    r12
+000016EE  56                  push    rsi
+000016EF  57                  push    rdi
+000016F0  53                  push    rbx
+000016F1  4883EC38            sub     rsp, 0x38
+000016F5  488DAA80000000      lea     rbp, [rdx+0x80]
+000016FC  E88F316600          call    0x664890
+00001701  0F0B                db      0x0F 0xb
+00001703  666666662E0F1F84    nop     [rax+rax]
+00001710  4889542410          mov     [rsp+0x10], rdx
+00001715  55                  push    rbp
+00001716  4157                push    r15
+00001718  4156                push    r14
+0000171A  4155                push    r13
+0000171C  4154                push    r12
+0000171E  56                  push    rsi
+0000171F  57                  push    rdi
+00001720  53                  push    rbx
+
+; ------------------------------------------------------------
+; sub_1691  (RVA 0x1691, size ~192B)
+00001691  4883EC38            sub     rsp, 0x38
+00001695  488DAA80000000      lea     rbp, [rdx+0x80]
+0000169C  4883BD2002000000    cmp     [rbp+0x220], 0x0
+000016A4  741C                jz      0x16c2
+000016A6  488BB528020000      mov     rsi, [rbp+0x228]
+000016AD  FF15DD1CAD00        call    [rip+0xad1cdd]
+000016B3  4889C1              mov     rcx, rax
+000016B6  31D2                xor     edx, edx
+000016B8  4989F0              mov     r8, rsi
+000016BB  FF15871CAD00        call    [rip+0xad1c87]
+000016C1  90                  nop
+000016C2  4883C438            add     rsp, 0x38
+000016C6  5B                  pop     rbx
+000016C7  5F                  pop     rdi
+000016C8  5E                  pop     rsi
+000016C9  415C                pop     r12
+000016CB  415D                pop     r13
+000016CD  415E                pop     r14
+000016CF  415F                pop     r15
+000016D1  5D                  pop     rbp
+000016D2  C3                  ret
+000016D3  666666662E0F1F84    nop     [rax+rax]
+000016E0  4889542410          mov     [rsp+0x10], rdx
+000016E5  55                  push    rbp
+000016E6  4157                push    r15
+000016E8  4156                push    r14
+000016EA  4155                push    r13
+000016EC  4154                push    r12
+000016EE  56                  push    rsi
+000016EF  57                  push    rdi
+000016F0  53                  push    rbx
+000016F1  4883EC38            sub     rsp, 0x38
+000016F5  488DAA80000000      lea     rbp, [rdx+0x80]
+000016FC  E88F316600          call    0x664890
+00001701  0F0B                db      0x0F 0xb
+00001703  666666662E0F1F84    nop     [rax+rax]
+00001710  4889542410          mov     [rsp+0x10], rdx
+00001715  55                  push    rbp
+00001716  4157                push    r15
+00001718  4156                push    r14
+0000171A  4155                push    r13
+0000171C  4154                push    r12
+0000171E  56                  push    rsi
+0000171F  57                  push    rdi
+00001720  53                  push    rbx
+00001721  4883EC38            sub     rsp, 0x38
+00001725  488DAA80000000      lea     rbp, [rdx+0x80]
+0000172C  488B8D48050000      mov     rcx, [rbp+0x548]
+00001733  E86825AB00          call    0xab3ca0
+00001738  48898530050000      mov     [rbp+0x530], rax
+0000173F  48899538050000      mov     [rbp+0x538], rdx
+00001746  488D053CFDFFFF      lea     rax, [rip-0x2c4]
+0000174D  4883C438            add     rsp, 0x38
+
+; ------------------------------------------------------------
+; sub_16F1  (RVA 0x16f1, size ~192B)
+000016F1  4883EC38            sub     rsp, 0x38
+000016F5  488DAA80000000      lea     rbp, [rdx+0x80]
+000016FC  E88F316600          call    0x664890
+00001701  0F0B                db      0x0F 0xb
+00001703  666666662E0F1F84    nop     [rax+rax]
+00001710  4889542410          mov     [rsp+0x10], rdx
+00001715  55                  push    rbp
+00001716  4157                push    r15
+00001718  4156                push    r14
+0000171A  4155                push    r13
+0000171C  4154                push    r12
+0000171E  56                  push    rsi
+0000171F  57                  push    rdi
+00001720  53                  push    rbx
+00001721  4883EC38            sub     rsp, 0x38
+00001725  488DAA80000000      lea     rbp, [rdx+0x80]
+0000172C  488B8D48050000      mov     rcx, [rbp+0x548]
+00001733  E86825AB00          call    0xab3ca0
+00001738  48898530050000      mov     [rbp+0x530], rax
+0000173F  48899538050000      mov     [rbp+0x538], rdx
+00001746  488D053CFDFFFF      lea     rax, [rip-0x2c4]
+0000174D  4883C438            add     rsp, 0x38
+00001751  5B                  pop     rbx
+00001752  5F                  pop     rdi
+00001753  5E                  pop     rsi
+00001754  415C                pop     r12
+00001756  415D                pop     r13
+00001758  415E                pop     r14
+0000175A  415F                pop     r15
+0000175C  5D                  pop     rbp
+0000175D  C3                  ret
+0000175E  6690                nop
+00001760  4889542410          mov     [rsp+0x10], rdx
+00001765  55                  push    rbp
+00001766  4157                push    r15
+00001768  4156                push    r14
+0000176A  4155                push    r13
+0000176C  4154                push    r12
+0000176E  56                  push    rsi
+0000176F  57                  push    rdi
+00001770  53                  push    rbx
+00001771  4883EC38            sub     rsp, 0x38
+00001775  488DAA80000000      lea     rbp, [rdx+0x80]
+0000177C  488B8538050000      mov     rax, [rbp+0x538]
+00001783  4883780800          cmp     [rax+0x8], 0x0
+00001788  7418                jz      0x17a2
+0000178A  488B8538050000      mov     rax, [rbp+0x538]
+00001791  488B5010            mov     rdx, [rax+0x10]
+00001795  488B8D30050000      mov     rcx, [rbp+0x530]
+0000179C  E88F000000          call    0x1830
+000017A1  90                  nop
+000017A2  4883C438            add     rsp, 0x38
+000017A6  5B                  pop     rbx
+000017A7  5F                  pop     rdi
+000017A8  5E                  pop     rsi
+000017A9  415C                pop     r12
+000017AB  415D                pop     r13
+000017AD  415E                pop     r14
+000017AF  415F                pop     r15
+
+; ------------------------------------------------------------
+; sub_1721  (RVA 0x1721, size ~192B)
+00001721  4883EC38            sub     rsp, 0x38
+00001725  488DAA80000000      lea     rbp, [rdx+0x80]
+0000172C  488B8D48050000      mov     rcx, [rbp+0x548]
+00001733  E86825AB00          call    0xab3ca0
+00001738  48898530050000      mov     [rbp+0x530], rax
+0000173F  48899538050000      mov     [rbp+0x538], rdx
+00001746  488D053CFDFFFF      lea     rax, [rip-0x2c4]
+0000174D  4883C438            add     rsp, 0x38
+00001751  5B                  pop     rbx
+00001752  5F                  pop     rdi
+00001753  5E                  pop     rsi
+00001754  415C                pop     r12
+00001756  415D                pop     r13
+00001758  415E                pop     r14
+0000175A  415F                pop     r15
+0000175C  5D                  pop     rbp
+0000175D  C3                  ret
+0000175E  6690                nop
+00001760  4889542410          mov     [rsp+0x10], rdx
+00001765  55                  push    rbp
+00001766  4157                push    r15
+00001768  4156                push    r14
+0000176A  4155                push    r13
+0000176C  4154                push    r12
+0000176E  56                  push    rsi
+0000176F  57                  push    rdi
+00001770  53                  push    rbx
+00001771  4883EC38            sub     rsp, 0x38
+00001775  488DAA80000000      lea     rbp, [rdx+0x80]
+0000177C  488B8538050000      mov     rax, [rbp+0x538]
+00001783  4883780800          cmp     [rax+0x8], 0x0
+00001788  7418                jz      0x17a2
+0000178A  488B8538050000      mov     rax, [rbp+0x538]
+00001791  488B5010            mov     rdx, [rax+0x10]
+00001795  488B8D30050000      mov     rcx, [rbp+0x530]
+0000179C  E88F000000          call    0x1830
+000017A1  90                  nop
+000017A2  4883C438            add     rsp, 0x38
+000017A6  5B                  pop     rbx
+000017A7  5F                  pop     rdi
+000017A8  5E                  pop     rsi
+000017A9  415C                pop     r12
+000017AB  415D                pop     r13
+000017AD  415E                pop     r14
+000017AF  415F                pop     r15
+000017B1  5D                  pop     rbp
+000017B2  C3                  ret
+000017B3  666666662E0F1F84    nop     [rax+rax]
+000017C0  4889542410          mov     [rsp+0x10], rdx
+000017C5  55                  push    rbp
+000017C6  4157                push    r15
+000017C8  4156                push    r14
+000017CA  4155                push    r13
+000017CC  4154                push    r12
+000017CE  56                  push    rsi
+000017CF  57                  push    rdi
+000017D0  53                  push    rbx
+000017D1  4883EC38            sub     rsp, 0x38
+000017D5  488DAA80000000      lea     rbp, [rdx+0x80]
+000017DC  E82441A900          call    0xa95905
+
+; ------------------------------------------------------------
+; sub_1771  (RVA 0x1771, size ~192B)
+00001771  4883EC38            sub     rsp, 0x38
+00001775  488DAA80000000      lea     rbp, [rdx+0x80]
+0000177C  488B8538050000      mov     rax, [rbp+0x538]
+00001783  4883780800          cmp     [rax+0x8], 0x0
+00001788  7418                jz      0x17a2
+0000178A  488B8538050000      mov     rax, [rbp+0x538]
+00001791  488B5010            mov     rdx, [rax+0x10]
+00001795  488B8D30050000      mov     rcx, [rbp+0x530]
+0000179C  E88F000000          call    0x1830
+000017A1  90                  nop
+000017A2  4883C438            add     rsp, 0x38
+000017A6  5B                  pop     rbx
+000017A7  5F                  pop     rdi
+000017A8  5E                  pop     rsi
+000017A9  415C                pop     r12
+000017AB  415D                pop     r13
+000017AD  415E                pop     r14
+000017AF  415F                pop     r15
+000017B1  5D                  pop     rbp
+000017B2  C3                  ret
+000017B3  666666662E0F1F84    nop     [rax+rax]
+000017C0  4889542410          mov     [rsp+0x10], rdx
+000017C5  55                  push    rbp
+000017C6  4157                push    r15
+000017C8  4156                push    r14
+000017CA  4155                push    r13
+000017CC  4154                push    r12
+000017CE  56                  push    rsi
+000017CF  57                  push    rdi
+000017D0  53                  push    rbx
+000017D1  4883EC38            sub     rsp, 0x38
+000017D5  488DAA80000000      lea     rbp, [rdx+0x80]
+000017DC  E82441A900          call    0xa95905
+000017E1  0F0B                db      0x0F 0xb
+000017E3  CC                  int3
+
+; ------------------------------------------------------------
+; sub_17D1  (RVA 0x17d1, size ~192B)
+000017D1  4883EC38            sub     rsp, 0x38
+000017D5  488DAA80000000      lea     rbp, [rdx+0x80]
+000017DC  E82441A900          call    0xa95905
+000017E1  0F0B                db      0x0F 0xb
+000017E3  CC                  int3
+
+; ------------------------------------------------------------
+; sub_17F1  (RVA 0x17f1, size ~192B)
+000017F1  4883EC20            sub     rsp, 0x20
+000017F5  4885C9              test    rcx, rcx
+000017F8  742B                jz      0x1825
+000017FA  4889CE              mov     rsi, rcx
+000017FD  E85E8EA600          call    0xa6a660
+00001802  C60600              mov     byte ptr [rsi], 0x0
+00001805  4883F8FF            cmp     rax, -0x1
+00001809  741A                jz      0x1825
+0000180B  FF157F1BAD00        call    [rip+0xad1b7f]
+00001811  4889C1              mov     rcx, rax
+00001814  31D2                xor     edx, edx
+00001816  4989F0              mov     r8, rsi
+00001819  4883C420            add     rsp, 0x20
+0000181D  5E                  pop     rsi
+0000181E  48FF25231BAD00      jmp     [rip+0xad1b23]
+00001825  4883C420            add     rsp, 0x20
+00001829  5E                  pop     rsi
+0000182A  C3                  ret
+0000182B  CC                  int3
+
+
+*/

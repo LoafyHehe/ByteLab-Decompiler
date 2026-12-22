@@ -232,10 +232,11 @@ class NativePeDecompilerBackend(
     }
 
     private fun readPeOrEntryBytes(workspaceArchive: File, rawPath: String): ByteArray {
+        val cap = PeBinaryAnalyzer.MAX_NATIVE_PE_BYTES
         return if (archiveReader.isZipArchive(workspaceArchive)) {
-            archiveReader.readEntryBounded(workspaceArchive, rawPath, DotNetPeParser.MAX_PE_INSPECT_BYTES).bytes
+            archiveReader.readEntryBounded(workspaceArchive, rawPath, cap).bytes
         } else if (workspaceArchive.exists() && workspaceArchive.isFile) {
-            val len = workspaceArchive.length().coerceAtMost(DotNetPeParser.MAX_PE_INSPECT_BYTES.toLong()).toInt()
+            val len = workspaceArchive.length().coerceAtMost(cap.toLong()).toInt()
             val buf = ByteArray(len)
             workspaceArchive.inputStream().use { input ->
                 var off = 0

@@ -27,9 +27,13 @@ object CppControlFlowLifter {
         pe: PeBinaryAnalyzer.PeBinaryInfo,
         pdb: PdbReader.PdbInfo?,
         go: GoAndRustPeAnalyzer.GoAnalysis?,
-        limit: Int = 240
+        limit: Int = 400
     ): List<DiscoveredFunction> {
         val byRva = LinkedHashMap<Long, DiscoveredFunction>()
+        val pdataSpanByRva = HashMap<Long, Int>(pe.runtimeFunctions.size)
+        for (rf in pe.runtimeFunctions) {
+            pdataSpanByRva[rf.beginRva] = (rf.endRva - rf.beginRva).toInt().coerceIn(16, 8192)
+        }
 
         // 1. Go pclntab functions
         go?.functions?.forEach { gf ->
@@ -38,7 +42,7 @@ object CppControlFlowLifter {
                     name = gf.fullName,
                     rawSymbol = gf.fullName,
                     rva = gf.entryRva,
-                    sizeBytes = 256,
+                    sizeBytes = pdataSpanByRva[gf.entryRva] ?: 256,
                     sourceHint = gf.packageName,
                     hasDebugSymbol = true
                 )
@@ -56,7 +60,7 @@ object CppControlFlowLifter {
                         name = dem.displayName,
                         rawSymbol = sym.name,
                         rva = rva,
-                        sizeBytes = sym.length.coerceIn(64, 2048),
+                        sizeBytes = pdataSpanByRva[rva] ?: sym.length.coerceIn(64, 4096),
                         sourceHint = dem.ownerClass,
                         hasDebugSymbol = true
                     )
@@ -74,7 +78,7 @@ object CppControlFlowLifter {
                         name = dem.displayName,
                         rawSymbol = exp.name,
                         rva = exp.rva,
-                        sizeBytes = 256,
+                        sizeBytes = pdataSpanByRva[exp.rva] ?: 512,
                         sourceHint = dem.ownerClass,
                         hasDebugSymbol = true
                     )
@@ -82,45 +86,117 @@ object CppControlFlowLifter {
             }
         }
 
-        // 4. Entry Point
+        // 4. Entry Point (always present, enriched with true .pdata span when available)
         if (pe.entryPointRva > 0L) {
-            byRva.putIfAbsent(
-                pe.entryPointRva,
-                DiscoveredFunction(
+            val epSpan = pdataSpanByRva[pe.entryPointRva] ?: 512
+            val existingEp = byRva[pe.entryPointRva]
+            if (existingEp != null) {
+                byRva[pe.entryPointRva] = existingEp.copy(sizeBytes = epSpan)
+            } else {
+                byRva[pe.entryPointRva] = DiscoveredFunction(
                     name = if (pe.isDll) "DllMain_entry" else "mainCRTStartup",
                     rawSymbol = "entry_0x${pe.entryPointRva.toString(16)}",
                     rva = pe.entryPointRva,
-                    sizeBytes = 256,
+                    sizeBytes = epSpan,
                     hasDebugSymbol = false
                 )
-            )
+            }
         }
 
         // 5. .pdata RUNTIME_FUNCTION boundaries (exact x64 unwind table functions)
-        pe.runtimeFunctions.forEach { rf ->
-            if (byRva.size < limit) {
-                val span = (rf.endRva - rf.beginRva).toInt().coerceIn(16, 2048)
-                val existing = byRva[rf.beginRva]
-                if (existing != null) {
-                    byRva[rf.beginRva] = existing.copy(sizeBytes = span)
+        if (pe.runtimeFunctions.isNotEmpty() && byRva.size < limit) {
+            val remaining = limit - byRva.size
+            val selectedRfs = if (pe.runtimeFunctions.size <= remaining) {
+                pe.runtimeFunctions
+            } else {
+                // Avoid crowding the function list with tiny early CRT/EH funclets (`lea rbp, [rdx+disp]`).
+                val substantive = ArrayList<PeBinaryAnalyzer.RuntimeFunction>()
+                val others = ArrayList<PeBinaryAnalyzer.RuntimeFunction>()
+                for (rf in pe.runtimeFunctions) {
+                    if (rf.beginRva in byRva) continue
+                    val span = (rf.endRva - rf.beginRva).toInt()
+                    if (span >= 96 && !isLikelyEhFunclet(bytes, pe, rf)) {
+                        substantive += rf
+                    } else {
+                        others += rf
+                    }
+                }
+                val picked = ArrayList<PeBinaryAnalyzer.RuntimeFunction>(remaining)
+                if (substantive.size <= remaining) {
+                    picked += substantive
                 } else {
-                    byRva[rf.beginRva] = DiscoveredFunction(
-                        name = "sub_%X".format(rf.beginRva),
-                        rawSymbol = "sub_%X".format(rf.beginRva),
-                        rva = rf.beginRva,
-                        sizeBytes = span,
-                        hasDebugSymbol = false
-                    )
+                    // Always include a neighborhood around entryPointRva + even sample across full .text
+                    val nearEntry = substantive.filter {
+                        pe.entryPointRva > 0L && kotlin.math.abs(it.beginRva - pe.entryPointRva) <= 0x4000L
+                    }.take(remaining / 4)
+                    val pickedSet = HashSet<Long>(remaining)
+                    nearEntry.forEach {
+                        if (picked.size < remaining && pickedSet.add(it.beginRva)) picked += it
+                    }
+                    val slotsLeft = remaining - picked.size
+                    if (slotsLeft > 0) {
+                        val stride = (substantive.size.toDouble() / slotsLeft.toDouble()).coerceAtLeast(1.0)
+                        var idx = 0.0
+                        while (picked.size < remaining && idx.toInt() < substantive.size) {
+                            val cand = substantive[idx.toInt()]
+                            if (pickedSet.add(cand.beginRva)) picked += cand
+                            idx += stride
+                        }
+                    }
+                }
+                if (picked.size < remaining) {
+                    for (rf in others) {
+                        if (picked.size >= remaining) break
+                        picked += rf
+                    }
+                }
+                picked
+            }
+
+            selectedRfs.forEach { rf ->
+                if (byRva.size < limit) {
+                    val span = (rf.endRva - rf.beginRva).toInt().coerceIn(16, 8192)
+                    val existing = byRva[rf.beginRva]
+                    if (existing != null) {
+                        byRva[rf.beginRva] = existing.copy(sizeBytes = span)
+                    } else {
+                        byRva[rf.beginRva] = DiscoveredFunction(
+                            name = "sub_%X".format(rf.beginRva),
+                            rawSymbol = "sub_%X".format(rf.beginRva),
+                            rva = rf.beginRva,
+                            sizeBytes = span,
+                            hasDebugSymbol = false
+                        )
+                    }
                 }
             }
         }
 
         // 6. Prologue sweep in executable sections (for x86 or stripped sections without .pdata)
-        if (byRva.size < 32) {
-            scanPrologues(bytes, pe, byRva, limit = minOf(limit, 80))
+        if (pe.runtimeFunctions.isEmpty() && byRva.size < 32) {
+            scanPrologues(bytes, pe, byRva, limit = minOf(limit, 160))
         }
 
         return byRva.values.sortedBy { it.rva }
+    }
+
+    private fun isLikelyEhFunclet(
+        bytes: ByteArray,
+        pe: PeBinaryAnalyzer.PeBinaryInfo,
+        rf: PeBinaryAnalyzer.RuntimeFunction
+    ): Boolean {
+        val span = (rf.endRva - rf.beginRva).toInt()
+        if (span > 192) return false
+        val off = pe.rvaToOffset(rf.beginRva) ?: return false
+        if (off + 4 >= bytes.size) return false
+        val b0 = bytes[off].toInt() and 0xFF
+        val b1 = bytes[off + 1].toInt() and 0xFF
+        val b2 = bytes[off + 2].toInt() and 0xFF
+        // MSVC x64 C++ EH funclet / catchlet starts with `lea rbp, [rdx+disp8/disp32]` (48 8D 6A .. / 48 8D AA ..)
+        if (b0 == 0x48 && b1 == 0x8D && (b2 == 0x6A || b2 == 0xAA)) return true
+        // Single jump/import thunk
+        if (span <= 24 && (b0 == 0xFF && b1 == 0x25 || b0 == 0xE9)) return true
+        return false
     }
 
     private fun scanPrologues(
@@ -129,40 +205,59 @@ object CppControlFlowLifter {
         byRva: MutableMap<Long, DiscoveredFunction>,
         limit: Int
     ) {
+        val foundRvas = ArrayList<Long>()
         for (sec in pe.sections) {
             if (!sec.isExecutable || sec.rawSize <= 8 || sec.rawOffset < 0) continue
             val start = sec.rawOffset
-            val end = minOf(bytes.size - 6, start + sec.rawSize, start + 512 * 1024)
+            val end = minOf(bytes.size - 6, start + sec.rawSize, start + 4 * 1024 * 1024)
             var i = start
-            while (i < end && byRva.size < limit) {
+            while (i < end && (byRva.size + foundRvas.size) < limit) {
                 val b0 = bytes[i].toInt() and 0xFF
                 val b1 = bytes[i + 1].toInt() and 0xFF
                 val b2 = bytes[i + 2].toInt() and 0xFF
                 val b3 = bytes[i + 3].toInt() and 0xFF
+                val prev = if (i > start) (bytes[i - 1].toInt() and 0xFF) else 0xCC
+                val atBoundary = (i == start) || ((i and 0xF) == 0) ||
+                    prev == 0xCC || prev == 0x90 || prev == 0xC3 || prev == 0x00
+
                 val isWin64Prologue = pe.is64Bit && (
-                    (b0 == 0x48 && b1 == 0x89 && b2 == 0x5C && b3 == 0x24) || // mov [rsp+..], rbx
-                        (b0 == 0x48 && b1 == 0x83 && b2 == 0xEC) || // sub rsp, imm8
-                        (b0 == 0x48 && b1 == 0x81 && b2 == 0xEC) || // sub rsp, imm32
+                    (b0 == 0x48 && b1 == 0x89 && (b2 == 0x5C || b2 == 0x54 || b2 == 0x4C) && b3 == 0x24) || // mov [rsp+..], rbx/rdx/rcx
+                        (b0 == 0x4C && b1 == 0x89 && b2 == 0x44 && b3 == 0x24) || // mov [rsp+..], r8
+                        (b0 == 0x48 && b1 == 0x8B && b2 == 0xC4) || // mov rax, rsp
+                        (atBoundary && b0 == 0x40 && b1 in 0x53..0x57) || // push rbx/rbp/rsi/rdi (REX)
+                        (atBoundary && b0 == 0x48 && b1 == 0x83 && b2 == 0xEC) || // sub rsp, imm8 (only at boundary)
+                        (atBoundary && b0 == 0x48 && b1 == 0x81 && b2 == 0xEC) || // sub rsp, imm32 (only at boundary)
                         (b0 == 0x55 && b1 == 0x48 && b2 == 0x8B && b3 == 0xEC) // push rbp; mov rbp, rsp
                     )
                 val isX86Prologue = !pe.is64Bit && b0 == 0x55 && b1 == 0x8B && b2 == 0xEC
                 if (isWin64Prologue || isX86Prologue) {
                     val rva = sec.virtualAddress + (i - sec.rawOffset)
-                    byRva.putIfAbsent(
-                        rva,
-                        DiscoveredFunction(
-                            name = "sub_%X".format(rva),
-                            rawSymbol = "sub_%X".format(rva),
-                            rva = rva,
-                            sizeBytes = 192,
-                            hasDebugSymbol = false
-                        )
-                    )
+                    if (rva !in byRva) {
+                        foundRvas += rva
+                    }
                     i += 16
                 } else {
                     i++
                 }
             }
+        }
+        for (idx in foundRvas.indices) {
+            if (byRva.size >= limit) break
+            val rva = foundRvas[idx]
+            val nextRva = foundRvas.getOrNull(idx + 1)
+            val estSize = if (nextRva != null && nextRva > rva) {
+                (nextRva - rva).toInt().coerceIn(48, 2048)
+            } else 256
+            byRva.putIfAbsent(
+                rva,
+                DiscoveredFunction(
+                    name = "sub_%X".format(rva),
+                    rawSymbol = "sub_%X".format(rva),
+                    rva = rva,
+                    sizeBytes = estSize,
+                    hasDebugSymbol = false
+                )
+            )
         }
     }
 
@@ -170,9 +265,12 @@ object CppControlFlowLifter {
         pe: PeBinaryAnalyzer.PeBinaryInfo,
         functions: List<DiscoveredFunction>
     ): Map<Long, String> {
-        val map = HashMap<Long, String>(pe.imports.size + functions.size + 16)
+        val map = HashMap<Long, String>(pe.imports.size + pe.exports.size + functions.size + 16)
         pe.imports.forEach { imp ->
             map[imp.iatSlotRva] = "${imp.dllName}!${imp.functionName}"
+        }
+        pe.exports.forEach { exp ->
+            if (exp.rva > 0L) map.putIfAbsent(exp.rva, exp.name)
         }
         functions.forEach { fn ->
             map[fn.rva] = fn.name
@@ -228,7 +326,7 @@ object CppControlFlowLifter {
         go: GoAndRustPeAnalyzer.GoAnalysis?,
         rust: GoAndRustPeAnalyzer.RustAnalysis?,
         targetLanguage: TargetLanguage,
-        maxFunctionsToLift: Int = 20,
+        maxFunctionsToLift: Int = 30,
         deobfuscate: Boolean = true
     ): String {
         val functions = discoverFunctions(bytes, pe, pdb, go)
@@ -324,6 +422,9 @@ object CppControlFlowLifter {
                         appendLine(" *                         Static CFG/MBA passes clean visible stubs/wrappers, while stripped VM bytecode")
                         appendLine(" *                         handlers cannot be faithfully devirtualized without a memory dump / runtime trace.")
                     }
+                    if (hints?.isTruncatedSlice == true) {
+                        appendLine(" * NOTE (Truncated PE)   : Binary exceeded the 48 MB analysis cap and was sliced; tail sections may be partial.")
+                    }
                     appendLine(" */")
                     appendLine()
                 }
@@ -342,8 +443,9 @@ object CppControlFlowLifter {
                         when {
                             it.name.startsWith("main.main") -> 100
                             it.hasDebugSymbol && !it.name.startsWith("_") && !it.name.startsWith("runtime.") -> 90
-                            it.rva == pe.entryPointRva -> 80
+                            it.rva == pe.entryPointRva -> 85
                             it.hasDebugSymbol -> 70
+                            it.sizeBytes >= 256 -> 35
                             else -> 10
                         }
                     }.thenBy { it.rva }
@@ -355,9 +457,10 @@ object CppControlFlowLifter {
                         bytes = bytes,
                         startOffset = off,
                         startRva = fn.rva,
-                        maxBytes = fn.sizeBytes.coerceIn(64, 1536),
+                        maxBytes = fn.sizeBytes.coerceIn(64, 4096),
                         is64Bit = pe.is64Bit,
-                        maxInstructions = 140
+                        maxInstructions = 220,
+                        stopAtFunctionEnd = true
                     )
                     append(liftSingleFunction(fn, insns, pe, symLookup, targetLanguage))
                     appendLine()
@@ -379,13 +482,23 @@ object CppControlFlowLifter {
     ): String {
         val functions = discoverFunctions(bytes, pe, pdb, go)
         val symLookup = buildSymbolLookup(pe, functions)
+        val prioritizedAsm = functions.sortedWith(
+            compareByDescending<DiscoveredFunction> {
+                when {
+                    it.rva == pe.entryPointRva -> 100
+                    it.hasDebugSymbol -> 85
+                    it.sizeBytes in 128..4096 -> 50
+                    else -> 10
+                }
+            }.thenBy { it.rva }
+        ).take(8)
         return buildString {
             appendLine("; ByteLab x86/x64 PE Disassembly")
             appendLine("; File    : $binaryName (${pe.machineLabel}, ImageBase 0x${pe.imageBase.toString(16)})")
             appendLine("; Sections: ${pe.sections.joinToString { "${it.name}@0x${it.virtualAddress.toString(16)}" }}")
-            appendLine("; Imports : ${pe.imports.size} IAT thunks • Exports: ${pe.exports.size}")
+            appendLine("; Imports : ${pe.imports.size} IAT thunks • Exports: ${pe.exports.size} • .pdata: ${pe.runtimeFunctions.size}")
             appendLine()
-            functions.take(12).forEach { fn ->
+            prioritizedAsm.forEach { fn ->
                 val off = pe.rvaToOffset(fn.rva) ?: return@forEach
                 appendLine("; ------------------------------------------------------------")
                 appendLine("; ${fn.name}  (RVA 0x${fn.rva.toString(16)}, size ~${fn.sizeBytes}B)")
@@ -393,9 +506,10 @@ object CppControlFlowLifter {
                     bytes = bytes,
                     startOffset = off,
                     startRva = fn.rva,
-                    maxBytes = fn.sizeBytes.coerceIn(48, 512),
+                    maxBytes = fn.sizeBytes.coerceIn(48, 1024),
                     is64Bit = pe.is64Bit,
-                    maxInstructions = 70
+                    maxInstructions = 90,
+                    stopAtFunctionEnd = true
                 )
                 insns.forEach { ins ->
                     appendLine(

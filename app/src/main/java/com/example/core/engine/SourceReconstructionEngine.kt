@@ -508,7 +508,7 @@ class SourceReconstructionEngine(
                 ) {
                     onProgress(AnalysisProgress.Working("Parsing PE / CLR", "Inspecting ${localFile.name}…", 0.58f))
                     runCatching {
-                        val len = fileSize.coerceAtMost(DotNetPeParser.MAX_PE_INSPECT_BYTES.toLong()).toInt()
+                        val len = fileSize.coerceAtMost(com.example.core.engine.pe.PeBinaryAnalyzer.MAX_NATIVE_PE_BYTES.toLong()).toInt()
                         val bytes = localFile.inputStream().use { inp ->
                             val b = ByteArray(len)
                             var off = 0
@@ -526,7 +526,11 @@ class SourceReconstructionEngine(
                 } else if (isZip && signals.peAssemblies.isNotEmpty() && signals.dexEntries.isEmpty()) {
                     signals.peAssemblies.take(12).forEach { peEntry ->
                         runCatching {
-                            val bytes = archiveReader.readEntryBounded(localFile, peEntry.path, DotNetPeParser.MAX_PE_INSPECT_BYTES).bytes
+                            val bytes = archiveReader.readEntryBounded(
+                                localFile,
+                                peEntry.path,
+                                com.example.core.engine.pe.PeBinaryAnalyzer.MAX_NATIVE_PE_BYTES
+                            ).bytes
                             peByteBlobs += Triple(peEntry.path, peEntry.uncompressedSize.coerceAtLeast(bytes.size.toLong()), bytes)
                         }
                     }

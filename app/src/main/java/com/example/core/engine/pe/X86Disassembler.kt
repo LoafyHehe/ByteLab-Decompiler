@@ -54,24 +54,60 @@ object X86Disassembler {
         startRva: Long,
         maxBytes: Int,
         is64Bit: Boolean,
-        maxInstructions: Int = 400
+        maxInstructions: Int = 400,
+        stopAtFunctionEnd: Boolean = false
     ): List<DecodedInstruction> {
         val out = ArrayList<DecodedInstruction>(minOf(maxInstructions, 128))
         var off = startOffset
         val endOffset = minOf(bytes.size, startOffset + maxBytes)
+        var maxBranchTarget = startRva
         while (off < endOffset && out.size < maxInstructions) {
             val rva = startRva + (off - startOffset)
             val insn = decodeOne(bytes, off, endOffset, rva, is64Bit)
             out += insn
             off += insn.length
+            if (insn.flowKind == FlowKind.CONDITIONAL_JUMP || insn.flowKind == FlowKind.UNCONDITIONAL_JUMP) {
+                insn.targetRva?.let { tgt ->
+                    if (tgt > maxBranchTarget && tgt < startRva + maxBytes) {
+                        maxBranchTarget = tgt
+                    }
+                }
+            }
             // Stop trailing int3 padding runs
             if (insn.mnemonic == "int3" && off < endOffset && (bytes[off].toInt() and 0xFF) == 0xCC) {
                 var pad = 0
                 while (off + pad < endOffset && (bytes[off + pad].toInt() and 0xFF) == 0xCC) pad++
                 if (pad >= 2) break
             }
+            // Stop cleanly at function exit (ret/ud2/hlt) once all internal forward branches have been passed
+            if (stopAtFunctionEnd && insn.flowKind == FlowKind.RETURN && insn.nextRva > maxBranchTarget) {
+                if (off >= endOffset || looksLikeInterFunctionBoundary(bytes, off, endOffset, is64Bit)) {
+                    break
+                }
+            }
         }
         return out
+    }
+
+    private fun looksLikeInterFunctionBoundary(bytes: ByteArray, pos: Int, end: Int, is64Bit: Boolean): Boolean {
+        if (pos >= end) return true
+        val b0 = bytes[pos].toInt() and 0xFF
+        val b1 = if (pos + 1 < end) bytes[pos + 1].toInt() and 0xFF else 0
+        val b2 = if (pos + 2 < end) bytes[pos + 2].toInt() and 0xFF else 0
+        val b3 = if (pos + 3 < end) bytes[pos + 3].toInt() and 0xFF else 0
+        if (b0 == 0xCC || b0 == 0x90) return true
+        if (b0 == 0x66 && (b1 == 0x90 || b1 == 0x66 || b1 == 0x2E || b1 == 0x0F)) return true
+        if (b0 == 0x0F && b1 == 0x1F) return true
+        if (is64Bit) {
+            // Common aligned Win64 / EH funclet prologues immediately following ret
+            if (b0 == 0x48 && b1 == 0x89 && (b2 == 0x54 || b2 == 0x4C || b2 == 0x5C)) return true
+            if (b0 == 0x4C && b1 == 0x89) return true
+            if (b0 == 0x40 && b1 in 0x53..0x57) return true
+            if (b0 == 0x48 && b1 == 0x83 && b2 == 0xEC) return true
+            if (b0 == 0x48 && b1 == 0x81 && b2 == 0xEC) return true
+            if (b0 == 0x55 && b1 == 0x48 && b2 == 0x8B && b3 == 0xEC) return true
+        }
+        return false
     }
 
     private fun decodeOne(
@@ -90,8 +126,8 @@ object X86Disassembler {
         var rexX = 0
         var rexB = 0
 
-        // Prefixes
-        while (pos < end && pos - start < 5) {
+        // Prefixes (up to 14 bytes to absorb MSVC 15-byte 66 66 ... 2E 0F 1F NOP sleds)
+        while (pos < end && pos - start < 14) {
             val b = bytes[pos].toInt() and 0xFF
             when (b) {
                 0x66 -> { has66 = true; pos++ }
@@ -169,6 +205,7 @@ object X86Disassembler {
             }
             0xC9 -> return finish(pos - start, "leave", "")
             0xCC -> return finish(pos - start, "int3", "")
+            0xF4 -> return finish(pos - start, "hlt", "", FlowKind.RETURN)
             0xCD -> {
                 val imm = readU8(bytes, pos, end)
                 return finish((pos + 1) - start, "int", "0x${imm.toString(16)}")
@@ -245,6 +282,7 @@ object X86Disassembler {
             pos++
             when (op2) {
                 0x05 -> return finish(pos - start, "syscall", "")
+                0x0B -> return finish(pos - start, "ud2", "", FlowKind.RETURN)
                 0x31 -> return finish(pos - start, "rdtsc", "")
                 0xA2 -> return finish(pos - start, "cpuid", "")
                 0x1F -> {

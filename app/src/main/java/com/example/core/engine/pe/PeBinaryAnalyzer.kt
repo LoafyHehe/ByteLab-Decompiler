@@ -11,6 +11,8 @@ import java.nio.ByteOrder
  */
 object PeBinaryAnalyzer {
 
+    const val MAX_NATIVE_PE_BYTES = 48 * 1024 * 1024
+
     data class PeSection(
         val name: String,
         val virtualSize: Int,
@@ -59,7 +61,8 @@ object PeBinaryAnalyzer {
         val tlsCallbackCount: Int,
         val antiDebugImports: List<String>,
         val hasSparseIat: Boolean,
-        val maxCodeEntropy: Double = 0.0
+        val maxCodeEntropy: Double = 0.0,
+        val isTruncatedSlice: Boolean = false
     )
 
     data class PeBinaryInfo(
@@ -190,6 +193,7 @@ object PeBinaryAnalyzer {
         val (pdataRva, pdataSize) = readDataDir(3)
         val (debugRva, debugSize) = readDataDir(6)
         val (tlsRva, tlsSize) = readDataDir(9)
+        val (delayImportRva, _) = readDataDir(13)
         val (clrRva, clrSize) = readDataDir(14)
 
         val tempInfo = PeBinaryInfo(
@@ -210,12 +214,16 @@ object PeBinaryAnalyzer {
         )
 
         val exports = parseExports(bytes, buf, tempInfo, exportRva, exportSize)
-        val imports = parseImports(bytes, buf, tempInfo, importRva, is64)
+        val stdImports = parseImports(bytes, buf, tempInfo, importRva, is64)
+        val delayImports = parseDelayImports(bytes, buf, tempInfo, delayImportRva, is64)
+        val imports = (stdImports + delayImports).distinctBy { it.iatSlotRva to it.functionName }
         val debugPdb = parseDebugPdb(bytes, buf, tempInfo, debugRva, debugSize)
         val runtimeFunctions = parsePdata(bytes, buf, tempInfo, pdataRva, pdataSize, is64)
         val strings = extractRvaStrings(bytes, sections)
         val tlsCount = countTlsCallbacks(bytes, buf, tempInfo, tlsRva, tlsSize, is64)
-        val protectionHints = detectProtectors(bytes.size, sections, imports, tlsCount)
+        val expectedRawEnd = sections.maxOfOrNull { it.rawOffset.toLong() + it.rawSize.toLong() } ?: 0L
+        val isTruncated = expectedRawEnd > bytes.size.toLong()
+        val protectionHints = detectProtectors(bytes.size, sections, imports, tlsCount, isTruncated)
 
         return tempInfo.copy(
             imports = imports,
@@ -229,15 +237,35 @@ object PeBinaryAnalyzer {
 
     private fun shannonEntropy(bytes: ByteArray, offset: Int, rawSize: Int): Double {
         if (offset < 0 || rawSize <= 0 || offset >= bytes.size) return 0.0
-        val end = minOf(bytes.size, offset + rawSize, offset + 512 * 1024)
-        val len = end - offset
-        if (len <= 0) return 0.0
+        val availEnd = minOf(bytes.size, offset + rawSize)
+        val availLen = availEnd - offset
+        if (availLen <= 0) return 0.0
         val counts = IntArray(256)
-        for (i in offset until end) {
-            counts[bytes[i].toInt() and 0xFF]++
+        var totalSampled = 0
+        if (availLen <= 512 * 1024) {
+            for (i in offset until availEnd) {
+                counts[bytes[i].toInt() and 0xFF]++
+            }
+            totalSampled = availLen
+        } else {
+            // Sample start, middle, and tail windows so packed/VM stubs late in a large .text section are caught in O(1)
+            val win = 192 * 1024
+            val wStarts = intArrayOf(
+                offset,
+                offset + (availLen - win) / 2,
+                availEnd - win
+            )
+            for (ws in wStarts) {
+                val we = minOf(availEnd, ws + win)
+                for (i in ws until we) {
+                    counts[bytes[i].toInt() and 0xFF]++
+                }
+                totalSampled += (we - ws)
+            }
         }
+        if (totalSampled <= 0) return 0.0
         var ent = 0.0
-        val invLen = 1.0 / len.toDouble()
+        val invLen = 1.0 / totalSampled.toDouble()
         for (c in counts) {
             if (c == 0) continue
             val p = c * invLen
@@ -279,7 +307,8 @@ object PeBinaryAnalyzer {
         fileSize: Int,
         sections: List<PeSection>,
         imports: List<PeImport>,
-        tlsCount: Int
+        tlsCount: Int,
+        isTruncatedSlice: Boolean = false
     ): PeProtectionHints {
         val detected = LinkedHashSet<String>()
         var highEnt = false
@@ -303,7 +332,7 @@ object PeBinaryAnalyzer {
         }
         if (highEnt && hasRwx) detected += "Packed / Self-Decrypting RWX Stub"
         val antiDbg = imports.map { it.functionName }.filter { it in ANTI_DEBUG_APIS }.distinct()
-        val sparseIat = fileSize >= 64 * 1024 && imports.size in 1..6
+        val sparseIat = !isTruncatedSlice && fileSize >= 64 * 1024 && imports.size <= 6
         if (sparseIat) detected += "Sparse IAT (Likely Dynamic API Hashing / PEB Walk)"
         if (tlsCount > 0) detected += "TLS Pre-Main Callbacks ($tlsCount)"
         return PeProtectionHints(
@@ -313,7 +342,8 @@ object PeBinaryAnalyzer {
             tlsCallbackCount = tlsCount,
             antiDebugImports = antiDbg,
             hasSparseIat = sparseIat,
-            maxCodeEntropy = maxEnt
+            maxCodeEntropy = maxEnt,
+            isTruncatedSlice = isTruncatedSlice
         )
     }
 
@@ -417,6 +447,62 @@ object PeBinaryAnalyzer {
         return out
     }
 
+    private fun parseDelayImports(
+        bytes: ByteArray,
+        buf: ByteBuffer,
+        info: PeBinaryInfo,
+        delayRva: Long,
+        is64: Boolean
+    ): List<PeImport> {
+        if (delayRva <= 0L) return emptyList()
+        var descOff = info.rvaToOffset(delayRva) ?: return emptyList()
+        val out = ArrayList<PeImport>(64)
+        var guard = 0
+        while (descOff + 32 <= bytes.size && guard++ < 128) {
+            val attrs = buf.getInt(descOff)
+            val dllNameVal = buf.getInt(descOff + 4).toLong() and 0xFFFFFFFFL
+            val iatVal = buf.getInt(descOff + 12).toLong() and 0xFFFFFFFFL
+            val intVal = buf.getInt(descOff + 16).toLong() and 0xFFFFFFFFL
+            if (dllNameVal == 0L && iatVal == 0L && intVal == 0L) break
+
+            val isRva = (attrs and 1) != 0
+            fun resolveField(v: Long): Long = if (isRva) v else (info.vaToRva(v) ?: v)
+            val dllNameRva = resolveField(dllNameVal)
+            val iatRva = resolveField(iatVal)
+            val intRva = resolveField(intVal)
+
+            val dllNameOff = info.rvaToOffset(dllNameRva)
+            val dllName = if (dllNameOff != null) readCString(bytes, dllNameOff, 128) else "delay.dll"
+            val intOff = info.rvaToOffset(intRva)
+            if (intOff != null && iatRva != 0L) {
+                val stride = if (is64) 8 else 4
+                var idx = 0
+                while (intOff + idx * stride + stride <= bytes.size && idx < 512 && out.size < 2048) {
+                    val slotRva = iatRva + idx * stride
+                    val entry = if (is64) buf.getLong(intOff + idx * 8) else (buf.getInt(intOff + idx * 4).toLong() and 0xFFFFFFFFL)
+                    if (entry == 0L) break
+                    val isOrdinal = if (is64) (entry ushr 63) != 0L else (entry and 0x80000000L) != 0L
+                    if (isOrdinal) {
+                        val ord = (entry and 0xFFFFL).toInt()
+                        out += PeImport(dllName, "Ordinal_$ord", ord, slotRva)
+                    } else {
+                        val hintRva = resolveField(entry and 0x7FFFFFFFL)
+                        val hintOff = info.rvaToOffset(hintRva)
+                        if (hintOff != null && hintOff + 2 < bytes.size) {
+                            val fnName = readCString(bytes, hintOff + 2, 256)
+                            if (fnName.isNotEmpty()) {
+                                out += PeImport(dllName, fnName, null, slotRva)
+                            }
+                        }
+                    }
+                    idx++
+                }
+            }
+            descOff += 32
+        }
+        return out
+    }
+
     private fun parseDebugPdb(
         bytes: ByteArray,
         buf: ByteBuffer,
@@ -467,7 +553,7 @@ object PeBinaryAnalyzer {
     ): List<RuntimeFunction> {
         if (!is64 || pdataRva <= 0L || pdataSize < 12) return emptyList()
         val off = info.rvaToOffset(pdataRva) ?: return emptyList()
-        val count = minOf(pdataSize / 12, 8192)
+        val count = minOf(pdataSize / 12, 65_536)
         val out = ArrayList<RuntimeFunction>(count)
         for (i in 0 until count) {
             val e = off + i * 12
@@ -488,9 +574,9 @@ object PeBinaryAnalyzer {
             // Scan read-only / initialized data sections and code sections (skip huge .rsrc)
             if (sec.name == ".rsrc" || sec.name == ".reloc") continue
             val start = sec.rawOffset
-            val end = minOf(bytes.size, start + sec.rawSize, start + 2 * 1024 * 1024)
+            val end = minOf(bytes.size, start + sec.rawSize, start + 8 * 1024 * 1024)
             var i = start
-            while (i < end && out.size < 4096) {
+            while (i < end && out.size < 8192) {
                 val b = bytes[i].toInt() and 0xFF
                 if (b in 0x20..0x7E) {
                     val runStart = i
