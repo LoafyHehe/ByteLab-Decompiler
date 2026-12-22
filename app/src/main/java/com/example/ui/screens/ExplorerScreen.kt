@@ -587,7 +587,7 @@ private fun ExplorerNodeRow(
                     NodeKind.IOS_SYMBOL, NodeKind.SCRIPT_SOURCE -> Icons.Rounded.Code
                     NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.PLIST -> Icons.Rounded.Description
                     NodeKind.NATIVE_LIB, NodeKind.DOTNET_ASSEMBLY, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> Icons.Rounded.Memory
-                    NodeKind.GRADLE_META, NodeKind.UNITY_META -> Icons.Rounded.DataObject
+                    NodeKind.GRADLE_META, NodeKind.UNITY_META, NodeKind.DOTNET_PROJECT -> Icons.Rounded.DataObject
                     NodeKind.RESOURCE_TABLE -> Icons.Rounded.Security
                     NodeKind.FLASH_SWF, NodeKind.ELECTRON_FILE -> Icons.Rounded.Archive
                     else -> Icons.AutoMirrored.Rounded.InsertDriveFile
@@ -595,6 +595,7 @@ private fun ExplorerNodeRow(
                 val tint = when (node.kind) {
                     NodeKind.DEX_CLASS -> if (node.summary.contains("@Metadata") || node.summary.contains("Kotlin")) CxTilePurple else CxTileTeal
                     NodeKind.DOTNET_CLASS, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB -> CxTilePurple
+                    NodeKind.DOTNET_PROJECT -> CxTileTeal
                     NodeKind.JVM_CLASS -> CxTileTeal
                     NodeKind.PYTHON_MODULE -> CxTileCobalt
                     NodeKind.LUA_SCRIPT -> CxTileCobalt
@@ -692,6 +693,7 @@ private fun ExplorerGridTile(
                         NodeKind.IOS_SYMBOL, NodeKind.SCRIPT_SOURCE -> Icons.Rounded.Code
                         NodeKind.NATIVE_LIB, NodeKind.DOTNET_ASSEMBLY, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY -> Icons.Rounded.Memory
                         NodeKind.MANIFEST, NodeKind.RESOURCE_XML, NodeKind.PLIST -> Icons.Rounded.Description
+                        NodeKind.GRADLE_META, NodeKind.UNITY_META, NodeKind.DOTNET_PROJECT -> Icons.Rounded.DataObject
                         NodeKind.FLASH_SWF, NodeKind.ELECTRON_FILE -> Icons.Rounded.Archive
                         else -> Icons.AutoMirrored.Rounded.InsertDriveFile
                     },
@@ -700,7 +702,7 @@ private fun ExplorerGridTile(
                         NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY,
                         NodeKind.CPP_UNIT, NodeKind.CPP_HEADER, NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE -> CxTileCrimson
                         NodeKind.DOTNET_CLASS, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB -> CxTilePurple
-                        NodeKind.JVM_CLASS -> CxTileTeal
+                        NodeKind.DOTNET_PROJECT, NodeKind.JVM_CLASS -> CxTileTeal
                         NodeKind.PYTHON_MODULE, NodeKind.LUA_SCRIPT -> CxTileCobalt
                         NodeKind.FLASH_SWF, NodeKind.ACTIONSCRIPT -> CxTileAmber
                         NodeKind.ELECTRON_FILE -> CxTileEmerald

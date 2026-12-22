@@ -37,22 +37,28 @@ import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhoneIphone
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -138,6 +144,8 @@ fun DeviceFileExplorerScreen(
     onRenameEntry: (DeviceFileEntry, String) -> Unit,
     onDeleteEntry: (DeviceFileEntry) -> Unit,
     onRefresh: () -> Unit,
+    onExtractEntry: ((DeviceFileEntry) -> Unit)? = null,
+    onOpenInstalledApps: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler {
@@ -357,7 +365,7 @@ fun DeviceFileExplorerScreen(
                         DropdownMenuItem(
                             text = { Text("New Folder") },
                             leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
-                            enabled = state.mode != DeviceBrowseMode.QUICK_SCAN,
+                            enabled = state.mode == DeviceBrowseMode.LOCAL_DIR || state.mode == DeviceBrowseMode.MOUNTED_TREE,
                             onClick = {
                                 overflowOpen = false
                                 folderNameInput = ""
@@ -398,6 +406,15 @@ fun DeviceFileExplorerScreen(
                 onClick = onOpenInternalRoot,
                 testTag = "place_internal"
             )
+            if (onOpenInstalledApps != null) {
+                PlaceChip(
+                    label = "Apps",
+                    icon = Icons.Rounded.Apps,
+                    selected = false,
+                    onClick = onOpenInstalledApps,
+                    testTag = "place_installed_apps"
+                )
+            }
             PlaceChip(
                 label = "Documents",
                 icon = Icons.Rounded.FolderOpen,
@@ -633,7 +650,8 @@ fun DeviceFileExplorerScreen(
                                 entry = entry,
                                 fileSizeUnit = fileSizeUnit,
                                 onClick = {
-                                    if (entry.isDirectory || entry.isInspectable) onEntryClick(entry)
+                                    if (entry.isDirectory || entry.isArchive) onEntryClick(entry)
+                                    else if (entry.isInspectable) onInspectEntry(entry)
                                     else onPreviewEntry(entry)
                                 },
                                 modifier = Modifier.animateItem()
@@ -652,7 +670,7 @@ fun DeviceFileExplorerScreen(
                                 entry = entry,
                                 fileSizeUnit = fileSizeUnit,
                                 onClick = {
-                                    if (entry.isDirectory) onEntryClick(entry)
+                                    if (entry.isDirectory || entry.isArchive) onEntryClick(entry)
                                     else if (entry.isInspectable) onInspectEntry(entry)
                                     else onPreviewEntry(entry)
                                 },
@@ -663,6 +681,7 @@ fun DeviceFileExplorerScreen(
                                     entryToRename = entry
                                 },
                                 onDeleteClick = { entryToDelete = entry },
+                                onExtractClick = { onExtractEntry?.invoke(entry) },
                                 modifier = Modifier.animateItem()
                             )
                         }
@@ -725,6 +744,7 @@ private fun DeviceFileListRow(
     onPreviewClick: () -> Unit,
     onRenameClick: () -> Unit,
     onDeleteClick: () -> Unit,
+    onExtractClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -827,6 +847,18 @@ private fun DeviceFileListRow(
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (entry.isArchive) {
+                        DropdownMenuItem(
+                            text = { Text("Browse Archive") },
+                            leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
+                            onClick = { menuOpen = false; onClick() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Extract Here") },
+                            leadingIcon = { Icon(Icons.Rounded.Unarchive, contentDescription = null) },
+                            onClick = { menuOpen = false; onExtractClick() }
+                        )
+                    }
                     if (!entry.isDirectory) {
                         DropdownMenuItem(
                             text = { Text("Decompile / Inspect") },
@@ -910,12 +942,17 @@ private fun DeviceFileGridTile(
 }
 
 private fun iconForDeviceFile(entry: DeviceFileEntry): Pair<ImageVector, Color> {
-    return when (entry.extension.lowercase(Locale.US)) {
-        "apk", "apks", "xapk", "aab", "dex" -> Icons.Rounded.Android to CxTileOrange
-        "dll", "exe", "winmd" -> Icons.Rounded.Code to CxTileCobalt
-        "ipa", "dylib", "plist", "mobileprovision" -> Icons.Rounded.PhoneIphone to CxTilePurple
-        "zip", "jar", "pck" -> Icons.Rounded.Archive to CxTileAmber
-        "so" -> Icons.Rounded.Memory to CxTileTeal
+    val ext = entry.extension.lowercase(Locale.US)
+    return when {
+        ext in setOf("apk", "apks", "xapk", "aab", "dex", "smali") -> Icons.Rounded.Android to CxTileOrange
+        ext in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "zst", "jar", "war", "ear", "aar", "asar", "pck") -> Icons.Rounded.Archive to CxTileAmber
+        ext in setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff", "heic") -> Icons.Rounded.Image to CxTileTeal
+        ext in setOf("mp4", "mkv", "webm", "avi", "mov", "wmv", "3gp", "flv", "m4v") -> Icons.Rounded.Videocam to AlertRose
+        ext in setOf("mp3", "wav", "ogg", "m4a", "aac", "flac", "opus", "wma", "mid") -> Icons.Rounded.AudioFile to CxTileOrange
+        ext in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "odt", "ods", "odp", "csv", "tsv", "log") -> Icons.Rounded.Description to CxTileCobalt
+        ext in setOf("java", "kt", "kts", "py", "pyc", "cs", "fs", "vb", "cpp", "cc", "c", "h", "hpp", "js", "ts", "html", "css", "json", "xml", "yaml", "yml", "toml", "lua", "rs", "go", "swf", "sh", "bat", "ps1") -> Icons.Rounded.Code to CxTilePurple
+        ext in setOf("dll", "exe", "winmd", "so", "dylib", "class", "bin", "elf") -> Icons.Rounded.Memory to CxTileTeal
+        ext in setOf("ipa", "mobileprovision", "plist") -> Icons.Rounded.PhoneIphone to CxTilePurple
         else -> Icons.AutoMirrored.Rounded.InsertDriveFile to CxTileCobalt
     }
 }

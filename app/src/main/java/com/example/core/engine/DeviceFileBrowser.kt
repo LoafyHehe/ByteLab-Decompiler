@@ -15,12 +15,28 @@ import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
 
+enum class FileCategory(val label: String) {
+    ALL("All Files"),
+    ARCHIVES("Archives / Zip"),
+    DOCUMENTS("Documents"),
+    MEDIA("Photos & Videos"),
+    AUDIO("Audio"),
+    CODE("Code & Scripts"),
+    APKS("APKs / DEX"),
+    DOTNET_PE("DLL / EXE"),
+    IOS_IPA("iOS IPA")
+}
+
 enum class DeviceCategoryFilter(val label: String) {
     ALL("All Files"),
     APKS("APKs / DEX"),
     DOTNET_PE("DLL / EXE"),
     IOS_IPA("iOS IPA"),
-    ARCHIVES("Archives / Native")
+    ARCHIVES("Archives / Zip"),
+    DOCUMENTS("Documents"),
+    MEDIA("Media"),
+    AUDIO("Audio"),
+    CODE("Code")
 }
 
 enum class DeviceSortMode(val label: String) {
@@ -49,7 +65,10 @@ data class DeviceFileEntry(
     val documentId: String? = null,
     val isInspectable: Boolean = false,
     val categoryBadge: String? = null,
-    val subtitleHint: String? = null
+    val subtitleHint: String? = null,
+    val isArchive: Boolean = false,
+    val archiveInternalPath: String? = null,
+    val category: FileCategory = FileCategory.ALL
 )
 
 data class DeviceDirectoryListing(
@@ -168,7 +187,9 @@ class DeviceFileBrowser(private val context: Context) {
                 localPath = file.absolutePath,
                 isInspectable = inspectable,
                 categoryBadge = if (isDir) null else categoryBadgeFor(file.name),
-                subtitleHint = childCountHint
+                subtitleHint = childCountHint,
+                isArchive = !isDir && isArchiveFile(file.name),
+                category = if (isDir) FileCategory.ALL else classifyCategory(file.name, ext)
             )
         }
 
@@ -245,7 +266,9 @@ class DeviceFileBrowser(private val context: Context) {
                             treeRootUri = treeUri,
                             documentId = childId,
                             isInspectable = !isDir && isInspectableBinary(name),
-                            categoryBadge = if (isDir) null else categoryBadgeFor(name)
+                            categoryBadge = if (isDir) null else categoryBadgeFor(name),
+                            isArchive = !isDir && isArchiveFile(name),
+                            category = if (isDir) FileCategory.ALL else classifyCategory(name, ext)
                         )
                     )
                 }
@@ -569,23 +592,215 @@ class DeviceFileBrowser(private val context: Context) {
         return cleaned
     }
 
+    /**
+     * Browse inside ZIP/archive files (.zip, .jar, .apk, .aar, etc.) as virtual directory hierarchies.
+     */
+    fun listZipArchive(
+        zipFile: File,
+        virtualPath: String = "",
+        searchQuery: String = "",
+        sortMode: DeviceSortMode = DeviceSortMode.NAME_ASC
+    ): DeviceDirectoryListing {
+        val normalizedVirtual = virtualPath.trim('/').let { if (it.isEmpty()) "" else "$it/" }
+        val prefix = normalizedVirtual
+        val childDirs = LinkedHashMap<String, Int>()
+        val childFiles = ArrayList<DeviceFileEntry>()
+
+        runCatching {
+            java.util.zip.ZipFile(zipFile).use { zf ->
+                val entries = zf.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val path = entry.name.trimStart('/')
+                    if (path.isEmpty()) continue
+                    if (prefix.isNotEmpty() && !path.startsWith(prefix)) continue
+
+                    val remainder = path.removePrefix(prefix)
+                    if (remainder.isEmpty()) continue
+
+                    val slashIdx = remainder.indexOf('/')
+                    if (slashIdx != -1) {
+                        val dirName = remainder.substring(0, slashIdx)
+                        childDirs[dirName] = (childDirs[dirName] ?: 0) + 1
+                    } else if (!entry.isDirectory) {
+                        val fileName = remainder
+                        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+                        if (searchQuery.isNotBlank() && !fileName.contains(searchQuery.trim(), ignoreCase = true)) {
+                            continue
+                        }
+                        childFiles.add(
+                            DeviceFileEntry(
+                                id = "zip:${zipFile.absolutePath}!/$path",
+                                name = fileName,
+                                isDirectory = false,
+                                sizeBytes = entry.size.coerceAtLeast(0L),
+                                lastModifiedMs = entry.time.coerceAtLeast(zipFile.lastModified()),
+                                extension = ext,
+                                localPath = zipFile.absolutePath,
+                                archiveInternalPath = path,
+                                isArchive = isArchiveFile(fileName),
+                                isInspectable = isInspectableBinary(fileName),
+                                categoryBadge = categoryBadgeFor(fileName),
+                                category = classifyCategory(fileName, ext)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        val dirEntries = childDirs.map { (dirName, count) ->
+            val subVirtual = if (prefix.isEmpty()) dirName else "$prefix$dirName"
+            DeviceFileEntry(
+                id = "zip:${zipFile.absolutePath}!/$subVirtual",
+                name = dirName,
+                isDirectory = true,
+                sizeBytes = 0L,
+                lastModifiedMs = zipFile.lastModified(),
+                extension = "",
+                localPath = zipFile.absolutePath,
+                archiveInternalPath = subVirtual,
+                isArchive = false,
+                subtitleHint = "$count items",
+                category = FileCategory.ALL
+            )
+        }
+
+        val allEntries = sortEntries(dirEntries + childFiles, sortMode)
+        val breadcrumbs = ArrayList<Pair<String, String>>()
+        breadcrumbs.add(zipFile.name to "")
+        if (normalizedVirtual.isNotEmpty()) {
+            var cur = ""
+            for (seg in normalizedVirtual.trimEnd('/').split('/')) {
+                cur = if (cur.isEmpty()) seg else "$cur/$seg"
+                breadcrumbs.add(seg to cur)
+            }
+        }
+
+        return DeviceDirectoryListing(
+            title = if (virtualPath.isBlank()) zipFile.name else virtualPath.substringAfterLast('/'),
+            pathLabel = if (virtualPath.isBlank()) zipFile.name else "${zipFile.name}/$virtualPath",
+            breadcrumbs = breadcrumbs,
+            entries = allEntries,
+            accessRestricted = !zipFile.exists() || !zipFile.canRead(),
+            restrictionHint = if (!zipFile.exists() || !zipFile.canRead()) "Cannot read archive ${zipFile.name}" else null,
+            isWritable = false
+        )
+    }
+
+    /**
+     * Extract archive to destination directory with Zip Slip path-traversal prevention.
+     */
+    fun extractZipArchive(
+        zipFile: File,
+        destinationDir: File,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): Int {
+        destinationDir.mkdirs()
+        val destCanonical = destinationDir.canonicalPath
+        var extractedCount = 0
+
+        java.util.zip.ZipFile(zipFile).use { zf ->
+            val total = zf.size()
+            val entries = zf.entries()
+            var current = 0
+            val buf = ByteArray(32 * 1024)
+
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                current++
+                val outFile = File(destinationDir, entry.name)
+                val outCanonical = outFile.canonicalPath
+                if (!outCanonical.startsWith(destCanonical + File.separator) && outCanonical != destCanonical) {
+                    continue
+                }
+                if (entry.isDirectory) {
+                    outFile.mkdirs()
+                } else {
+                    outFile.parentFile?.mkdirs()
+                    zf.getInputStream(entry).use { input ->
+                        outFile.outputStream().use { output ->
+                            var read = input.read(buf)
+                            while (read > 0) {
+                                output.write(buf, 0, read)
+                                read = input.read(buf)
+                            }
+                        }
+                    }
+                    extractedCount++
+                }
+                onProgress?.invoke(current, total)
+            }
+        }
+        return extractedCount
+    }
+
+    /**
+     * Extract single archive entry to a designated destination file.
+     */
+    fun extractSingleZipEntry(
+        zipFile: File,
+        entryPath: String,
+        destinationFile: File
+    ): Boolean {
+        return runCatching {
+            destinationFile.parentFile?.mkdirs()
+            java.util.zip.ZipFile(zipFile).use { zf ->
+                val entry = zf.getEntry(entryPath) ?: return false
+                val buf = ByteArray(32 * 1024)
+                zf.getInputStream(entry).use { input ->
+                    destinationFile.outputStream().use { output ->
+                        var read = input.read(buf)
+                        while (read > 0) {
+                            output.write(buf, 0, read)
+                            read = input.read(buf)
+                        }
+                    }
+                }
+            }
+            true
+        }.getOrDefault(false)
+    }
+
     companion object {
         private const val PREFS_NAME = "bytelab_device_mounts"
         private const val KEY_MOUNTED_TREES = "mounted_trees_json"
 
-        private val APK_EXTS = setOf("apk", "apks", "xapk", "apkm", "aab", "aar", "dex")
-        private val DOTNET_EXTS = setOf("dll", "exe", "winmd", "fs", "fsi", "fsx", "vb")
-        private val IOS_EXTS = setOf("ipa", "dylib", "mobileprovision", "plist")
-        private val ARCHIVE_EXTS = setOf(
-            "zip", "jar", "war", "ear", "class", "so", "pck",
-            "py", "pyc", "pyo", "lua", "luac", "lub", "swf", "asar",
-            "cpp", "cc", "c", "hpp", "h", "rs", "go"
-        )
-        private val BINARY_EXTENSIONS = APK_EXTS + DOTNET_EXTS + IOS_EXTS + ARCHIVE_EXTS
+        val APK_EXTS = setOf("apk", "apks", "xapk", "apkm", "aab", "aar", "dex")
+        val DOTNET_EXTS = setOf("dll", "exe", "winmd", "fs", "fsi", "fsx", "vb", "sys", "ocx")
+        val IOS_EXTS = setOf("ipa", "dylib", "mobileprovision", "plist")
+        val ARCHIVE_CONTAINER_EXTS = setOf("zip", "jar", "war", "ear", "aar", "apk", "xapk", "apks", "apkm", "aab", "tar", "gz", "7z", "rar", "bz2", "xz", "tgz", "zst", "asar", "pck")
+        val DOC_EXTS = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "odt", "ods", "odp", "csv", "tsv", "log", "md", "markdown")
+        val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff", "heic", "heif", "raw")
+        val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "avi", "mov", "wmv", "3gp", "flv", "m4v", "ts")
+        val AUDIO_EXTS = setOf("mp3", "wav", "ogg", "m4a", "aac", "flac", "opus", "wma", "mid", "midi")
+        val CODE_EXTS = setOf("java", "kt", "kts", "py", "pyc", "pyo", "cs", "fs", "fsi", "fsx", "vb", "cpp", "cc", "c", "cxx", "hpp", "h", "js", "jsx", "ts", "tsx", "html", "htm", "css", "scss", "json", "xml", "yaml", "yml", "toml", "lua", "luac", "lub", "rs", "go", "swf", "rb", "php", "sh", "bat", "ps1", "sql")
+
+        private val BINARY_EXTENSIONS = APK_EXTS + DOTNET_EXTS + IOS_EXTS + ARCHIVE_CONTAINER_EXTS + setOf("so", "dylib", "class", "bin", "o", "obj", "elf")
 
         fun isInspectableBinary(name: String): Boolean {
             val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
-            return ext in APK_EXTS || ext in DOTNET_EXTS || ext in IOS_EXTS || ext in ARCHIVE_EXTS
+            return ext in APK_EXTS || ext in DOTNET_EXTS || ext in IOS_EXTS || ext in ARCHIVE_CONTAINER_EXTS || ext in CODE_EXTS || ext == "so" || ext == "dylib"
+        }
+
+        fun isArchiveFile(name: String): Boolean {
+            val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+            return ext in ARCHIVE_CONTAINER_EXTS
+        }
+
+        fun classifyCategory(name: String, ext: String): FileCategory {
+            val e = ext.lowercase(Locale.US)
+            return when {
+                e in APK_EXTS -> FileCategory.APKS
+                e in DOTNET_EXTS -> FileCategory.DOTNET_PE
+                e in IOS_EXTS -> FileCategory.IOS_IPA
+                e in ARCHIVE_CONTAINER_EXTS -> FileCategory.ARCHIVES
+                e in DOC_EXTS -> FileCategory.DOCUMENTS
+                e in IMAGE_EXTS || e in VIDEO_EXTS -> FileCategory.MEDIA
+                e in AUDIO_EXTS -> FileCategory.AUDIO
+                e in CODE_EXTS -> FileCategory.CODE
+                else -> FileCategory.ALL
+            }
         }
 
         fun matchesCategory(name: String, ext: String, category: DeviceCategoryFilter): Boolean {
@@ -595,7 +810,11 @@ class DeviceFileBrowser(private val context: Context) {
                 DeviceCategoryFilter.APKS -> e in APK_EXTS
                 DeviceCategoryFilter.DOTNET_PE -> e in DOTNET_EXTS
                 DeviceCategoryFilter.IOS_IPA -> e in IOS_EXTS
-                DeviceCategoryFilter.ARCHIVES -> e in ARCHIVE_EXTS
+                DeviceCategoryFilter.ARCHIVES -> e in ARCHIVE_CONTAINER_EXTS
+                DeviceCategoryFilter.DOCUMENTS -> e in DOC_EXTS
+                DeviceCategoryFilter.MEDIA -> e in IMAGE_EXTS || e in VIDEO_EXTS
+                DeviceCategoryFilter.AUDIO -> e in AUDIO_EXTS
+                DeviceCategoryFilter.CODE -> e in CODE_EXTS
             }
         }
 
@@ -628,6 +847,22 @@ class DeviceFileBrowser(private val context: Context) {
                 "so" -> "ELF"
                 "pck" -> "PCK"
                 "zip" -> "ZIP"
+                "tar" -> "TAR"
+                "gz", "tgz" -> "GZ"
+                "7z" -> "7Z"
+                "rar" -> "RAR"
+                "pdf" -> "PDF"
+                "doc", "docx" -> "DOC"
+                "xls", "xlsx" -> "XLS"
+                "ppt", "pptx" -> "PPT"
+                "txt" -> "TXT"
+                "md" -> "MD"
+                "json" -> "JSON"
+                "xml" -> "XML"
+                "yaml", "yml" -> "YML"
+                "mp3", "wav", "flac", "ogg", "m4a" -> "AUDIO"
+                "mp4", "mkv", "webm", "avi", "mov" -> "VIDEO"
+                "jpg", "jpeg", "png", "webp", "gif", "svg" -> "IMG"
                 else -> null
             }
         }

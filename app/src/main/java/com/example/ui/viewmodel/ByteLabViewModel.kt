@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
@@ -25,12 +26,17 @@ import com.example.core.engine.ReferenceCorpusManager
 import com.example.core.engine.SentinelDetectedException
 import com.example.core.engine.SourceProvenance
 import com.example.core.engine.WorkspacePaths
+import com.example.core.engine.apps.AndroidInstalledAppProvider
+import com.example.core.engine.apps.InstalledAppEntry
 import com.example.core.engine.backends.NativeCppBackend
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.security.SecurityManager
 import com.example.core.security.SentinelGuard
 import com.example.data.ProjectEntity
 import com.example.data.SymbolEntity
+import com.example.ui.screens.InstalledAppFilter
+import com.example.ui.screens.InstalledAppSort
+import com.example.ui.screens.InstalledAppsUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -61,7 +67,8 @@ data class InspectorState(
 enum class DeviceBrowseMode {
     LOCAL_DIR,
     MOUNTED_TREE,
-    QUICK_SCAN
+    QUICK_SCAN,
+    ZIP_ARCHIVE
 }
 
 data class DeviceBrowserUiState(
@@ -91,6 +98,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     private val securityManager = app.securityManager
     private val shizukuManager = app.shizukuManager
     private val deviceBrowser = DeviceFileBrowser(application)
+    private val installedAppProvider = AndroidInstalledAppProvider(application)
     private val workspacesRoot = WorkspacePaths.workspacesDir(application.filesDir)
 
     val projects: StateFlow<List<ProjectEntity>> = repo.projects
@@ -160,11 +168,16 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     private var currentTreeDocId: String? = null
     private var currentTreeBreadcrumbs: List<Pair<String, String>> = emptyList()
     private var currentBrowseMode: DeviceBrowseMode = DeviceBrowseMode.LOCAL_DIR
+    private var currentZipFile: File? = null
+    private var currentZipVirtualPath: String = ""
 
     private val _deviceBrowserState = MutableStateFlow(
         DeviceBrowserUiState(mountedTrees = deviceBrowser.loadMountedTrees())
     )
     val deviceBrowserState: StateFlow<DeviceBrowserUiState> = _deviceBrowserState.asStateFlow()
+
+    private val _installedAppsState = MutableStateFlow(InstalledAppsUiState())
+    val installedAppsState: StateFlow<InstalledAppsUiState> = _installedAppsState.asStateFlow()
 
     init {
         resourceManager.refreshMemoryState()
@@ -274,7 +287,28 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         refreshDeviceListing()
     }
 
+    fun openZipArchive(zipFile: File, virtualPath: String = "") {
+        currentBrowseMode = DeviceBrowseMode.ZIP_ARCHIVE
+        currentZipFile = zipFile
+        currentZipVirtualPath = virtualPath
+        refreshDeviceListing()
+    }
+
     fun openDeviceEntry(entry: DeviceFileEntry) {
+        if (currentBrowseMode == DeviceBrowseMode.ZIP_ARCHIVE) {
+            val zip = currentZipFile ?: return
+            if (entry.isDirectory) {
+                currentZipVirtualPath = entry.archiveInternalPath.orEmpty()
+                refreshDeviceListing()
+            } else {
+                inspectDeviceEntry(entry)
+            }
+            return
+        }
+        if (entry.isArchive && entry.localPath != null && !entry.isDirectory) {
+            openZipArchive(File(entry.localPath), "")
+            return
+        }
         if (!entry.isDirectory) {
             inspectDeviceEntry(entry)
             return
@@ -311,6 +345,10 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                     refreshDeviceListing()
                 }
             }
+            DeviceBrowseMode.ZIP_ARCHIVE -> {
+                currentZipVirtualPath = targetKey
+                refreshDeviceListing()
+            }
             DeviceBrowseMode.QUICK_SCAN -> Unit
         }
     }
@@ -340,7 +378,37 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                     true
                 }
             }
+            DeviceBrowseMode.ZIP_ARCHIVE -> {
+                val cur = currentZipVirtualPath.trim('/')
+                if (cur.isEmpty()) {
+                    currentBrowseMode = DeviceBrowseMode.LOCAL_DIR
+                    currentLocalDir = currentZipFile?.parentFile ?: deviceBrowser.internalStorageRoot()
+                    currentZipFile = null
+                    refreshDeviceListing()
+                    true
+                } else {
+                    currentZipVirtualPath = if (cur.contains('/')) cur.substringBeforeLast('/') else ""
+                    refreshDeviceListing()
+                    true
+                }
+            }
             DeviceBrowseMode.QUICK_SCAN -> false
+        }
+    }
+
+    fun extractDeviceArchive(entry: DeviceFileEntry, targetDir: File? = null) {
+        val path = entry.localPath ?: return
+        val zipFile = File(path)
+        if (!zipFile.exists()) return
+        val dest = targetDir ?: File(zipFile.parentFile ?: currentLocalDir, zipFile.nameWithoutExtension + "_extracted")
+        viewModelScope.launch {
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(isLoading = true)
+            val count = withContext(Dispatchers.IO) {
+                deviceBrowser.extractZipArchive(zipFile, dest)
+            }
+            _statusMessage.value = "Extracted $count items to ${dest.name}"
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(isLoading = false)
+            refreshDeviceListing()
         }
     }
 
@@ -387,6 +455,24 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                             deviceBrowser.scanQuickCategory(state.categoryFilter, state.sortMode, state.searchQuery)
                         }
                     }
+                    DeviceBrowseMode.ZIP_ARCHIVE -> {
+                        val zip = currentZipFile
+                        if (zip != null && zip.exists()) {
+                            deviceBrowser.listZipArchive(
+                                zipFile = zip,
+                                virtualPath = currentZipVirtualPath,
+                                searchQuery = state.searchQuery,
+                                sortMode = state.sortMode
+                            )
+                        } else {
+                            deviceBrowser.listLocalDirectory(
+                                dir = currentLocalDir,
+                                categoryFilter = state.categoryFilter,
+                                sortMode = state.sortMode,
+                                searchQuery = state.searchQuery
+                            )
+                        }
+                    }
                     DeviceBrowseMode.QUICK_SCAN -> deviceBrowser.scanQuickCategory(
                         categoryFilter = state.categoryFilter,
                         sortMode = state.sortMode,
@@ -415,6 +501,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                             ?: return@withContext Result.failure(IllegalStateException("Missing parent folder ID."))
                         deviceBrowser.createMountedFolder(tree, docId, name).map { }
                     }
+                    DeviceBrowseMode.ZIP_ARCHIVE -> Result.failure(IllegalStateException("Extract this archive first to create folders inside it."))
                     DeviceBrowseMode.QUICK_SCAN -> Result.failure(IllegalStateException("Switch to Internal or a mounted folder to create folders."))
                 }
             }
@@ -470,6 +557,205 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
             previewTitle = null,
             previewContent = null
         )
+    }
+
+    // ---- Installed Apps Discovery, Extraction & Direct Decompilation ----
+
+    fun loadInstalledApps(force: Boolean = false) {
+        if (!force && _installedAppsState.value.apps.isNotEmpty()) return
+        if (_installedAppsState.value.isLoading) return
+        viewModelScope.launch {
+            _installedAppsState.value = _installedAppsState.value.copy(isLoading = true, error = null)
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    installedAppProvider.listInstalledApps(includeSystemApps = true)
+                }
+            }.onSuccess { apps ->
+                _installedAppsState.value = _installedAppsState.value.copy(
+                    apps = apps,
+                    isLoading = false,
+                    error = null
+                )
+            }.onFailure { ex ->
+                _installedAppsState.value = _installedAppsState.value.copy(
+                    isLoading = false,
+                    error = ex.message ?: "Unable to read installed apps."
+                )
+            }
+        }
+    }
+
+    fun setInstalledAppSearch(query: String) {
+        _installedAppsState.value = _installedAppsState.value.copy(searchQuery = query)
+    }
+
+    fun setInstalledAppFilter(filter: InstalledAppFilter) {
+        _installedAppsState.value = _installedAppsState.value.copy(filter = filter)
+    }
+
+    fun setInstalledAppSort(sort: InstalledAppSort) {
+        _installedAppsState.value = _installedAppsState.value.copy(sortMode = sort)
+    }
+
+    fun loadInstalledAppIcon(packageName: String): Drawable? =
+        installedAppProvider.loadAppIcon(packageName)
+
+    fun extractInstalledApp(entry: InstalledAppEntry, forceBaseOnly: Boolean = false) {
+        if (_installedAppsState.value.extractingPackageId != null) {
+            _statusMessage.value = "Another extraction is already in progress."
+            return
+        }
+        viewModelScope.launch {
+            _installedAppsState.value = _installedAppsState.value.copy(
+                extractingPackageId = entry.packageId,
+                extractionProgress = 0.02f
+            )
+            val result = withContext(Dispatchers.IO) {
+                installedAppProvider.extractToDefaultDownloads(
+                    entry = entry,
+                    forceBaseOnly = forceBaseOnly,
+                    onProgress = { pct ->
+                        _installedAppsState.value = _installedAppsState.value.copy(extractionProgress = pct)
+                    }
+                )
+            }
+            _installedAppsState.value = _installedAppsState.value.copy(
+                extractingPackageId = null,
+                extractionProgress = 0f
+            )
+            result.onSuccess { res ->
+                val kind = if (res.isSplitBundle) "bundle (${res.entryCount} APKs)" else "APK"
+                val where = if (res.usedAppPrivateFallback) {
+                    "app storage: ${res.outputPath}"
+                } else {
+                    "Downloads/ByteLab_APKs/${File(res.outputPath).name}"
+                }
+                _statusMessage.value = "Extracted ${res.appName} $kind to $where"
+            }.onFailure { ex ->
+                _statusMessage.value = "Extract failed: ${ex.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun exportInstalledAppToUri(entry: InstalledAppEntry, uri: Uri, forceBaseOnly: Boolean = false) {
+        if (_installedAppsState.value.extractingPackageId != null) {
+            _statusMessage.value = "Another extraction is already in progress."
+            return
+        }
+        viewModelScope.launch {
+            _installedAppsState.value = _installedAppsState.value.copy(
+                extractingPackageId = entry.packageId,
+                extractionProgress = 0.02f
+            )
+            val result = withContext(Dispatchers.IO) {
+                installedAppProvider.exportToUri(
+                    entry = entry,
+                    outputUri = uri,
+                    forceBaseOnly = forceBaseOnly,
+                    onProgress = { pct ->
+                        _installedAppsState.value = _installedAppsState.value.copy(extractionProgress = pct)
+                    }
+                )
+            }
+            _installedAppsState.value = _installedAppsState.value.copy(
+                extractingPackageId = null,
+                extractionProgress = 0f
+            )
+            result.onSuccess {
+                val label = if (entry.hasSplitPackages && !forceBaseOnly) "split bundle (.apks)" else "APK"
+                _statusMessage.value = "Saved ${entry.appName} $label"
+            }.onFailure { ex ->
+                _statusMessage.value = "Save failed: ${ex.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun decompileInstalledApp(entry: InstalledAppEntry, onReady: () -> Unit = {}) {
+        viewModelScope.launch {
+            val baseFile = File(entry.primaryPackagePath)
+            if (entry.isSelfApp || entry.packageId == app.packageName) {
+                triggerSentinelBlock(SentinelGuard.REFUSAL_MESSAGE)
+                return@launch
+            }
+            if (!baseFile.exists() || !baseFile.canRead()) {
+                _statusMessage.value = "Cannot read APK for ${entry.appName}."
+                return@launch
+            }
+            val sentinel = withContext(Dispatchers.IO) { SentinelGuard.scanFile(baseFile) }
+            if (sentinel.detected) {
+                triggerSentinelBlock(SentinelGuard.REFUSAL_MESSAGE)
+                return@launch
+            }
+
+            val safeId = "app-${entry.packageId.replace(Regex("[^A-Za-z0-9._-]"), "_")}"
+            val projectDir = File(workspacesRoot, safeId).apply { mkdirs() }
+            try {
+                val targetFile = if (entry.hasSplitPackages) {
+                    _progress.value = AnalysisProgress.Working(
+                        "Preparing Bundle",
+                        "Bundling ${entry.appName} (${entry.splitPackagePaths.size + 1} APKs)…",
+                        0.06f
+                    )
+                    _installedAppsState.value = _installedAppsState.value.copy(
+                        extractingPackageId = entry.packageId,
+                        extractionProgress = 0.02f
+                    )
+                    val bundled = withContext(Dispatchers.IO) {
+                        installedAppProvider.extractAppPackage(
+                            entry = entry,
+                            destinationDir = projectDir,
+                            forceBaseOnly = false,
+                            onProgress = { pct ->
+                                _installedAppsState.value = _installedAppsState.value.copy(extractionProgress = pct)
+                            }
+                        )
+                    }
+                    _installedAppsState.value = _installedAppsState.value.copy(
+                        extractingPackageId = null,
+                        extractionProgress = 0f
+                    )
+                    File(bundled.getOrThrow().outputPath)
+                } else {
+                    baseFile
+                }
+
+                _progress.value = AnalysisProgress.Working(
+                    "Opening App",
+                    "Analyzing ${entry.appName}…",
+                    0.10f
+                )
+                val displayName = "${entry.appName} (${entry.versionName})"
+                val bundle = engine.analyzeLocalFile(
+                    projectId = safeId,
+                    displayName = displayName,
+                    localFile = targetFile,
+                    projectDir = projectDir,
+                    onProgress = { _progress.value = it }
+                )
+                val extraSymbols = withContext(Dispatchers.IO) { buildExtraSymbols(bundle) }
+                repo.persistAnalysis(bundle, extraSymbols)
+                _lastBenchmark.value = bundle.benchmark
+                selectProject(bundle.projectId)
+                _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
+                _statusMessage.value = "Analyzed ${entry.appName} (${bundle.nodes.size} nodes)"
+                onReady()
+            } catch (se: SentinelDetectedException) {
+                _installedAppsState.value = _installedAppsState.value.copy(
+                    extractingPackageId = null,
+                    extractionProgress = 0f
+                )
+                triggerSentinelBlock(se.message ?: SentinelGuard.REFUSAL_MESSAGE)
+            } catch (ex: Exception) {
+                _installedAppsState.value = _installedAppsState.value.copy(
+                    extractingPackageId = null,
+                    extractionProgress = 0f
+                )
+                val msg = ex.message ?: "Failed to decompile ${entry.appName}."
+                _progress.value = AnalysisProgress.Error(msg)
+                _statusMessage.value = msg
+            }
+            resourceManager.refreshMemoryState()
+        }
     }
 
     /**

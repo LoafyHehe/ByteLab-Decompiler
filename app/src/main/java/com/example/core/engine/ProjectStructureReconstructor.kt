@@ -128,6 +128,25 @@ class ProjectStructureReconstructor(
             )
         )
 
+        if (dexClasses.any { !it.isFrameworkCode }) {
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = "decompiled_sources.txt",
+                    rawArchivePath = "decompiled_sources.txt",
+                    displayName = "decompiled_sources.txt",
+                    parentPath = "",
+                    kind = NodeKind.SCRIPT_SOURCE,
+                    provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                    recommendedBackend = BackendType.RAW_INFO,
+                    sizeBytes = 0L,
+                    confidence = 0.90f,
+                    isFrameworkGenerated = false,
+                    summary = "Pre-loaded on-disk Java sources (low-RAM storage stream)"
+                )
+            )
+        }
+
         // 2. Archive entries (APK, AAB, IPA, ZIP, or standalone binary)
         val appPrefix = signals.ipaAppDir
         for (entry in entries) {
@@ -598,6 +617,39 @@ class ProjectStructureReconstructor(
                     confidence = 0.92f,
                     isFrameworkGenerated = false,
                     summary = "${dialect.label} • ${ins.clrVersion} • ${ins.types.size} types"
+                )
+            )
+            val genProj = DotNetProjectGenerator.generate(ins, dialect)
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = genProj.solutionFileName,
+                    rawArchivePath = asm.archivePath,
+                    displayName = genProj.solutionFileName,
+                    parentPath = "",
+                    kind = NodeKind.DOTNET_PROJECT,
+                    provenance = SourceProvenance.GENERATED_APPROXIMATION,
+                    recommendedBackend = preferredBackend,
+                    sizeBytes = genProj.solutionContent.length.toLong(),
+                    confidence = 0.96f,
+                    isFrameworkGenerated = false,
+                    summary = "Visual Studio 2022 Solution • ${genProj.projectFileName}"
+                )
+            )
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = genProj.projectRelativePath,
+                    rawArchivePath = asm.archivePath,
+                    displayName = genProj.projectFileName,
+                    parentPath = genProj.projectRelativePath.substringBeforeLast('/'),
+                    kind = NodeKind.DOTNET_PROJECT,
+                    provenance = SourceProvenance.GENERATED_APPROXIMATION,
+                    recommendedBackend = preferredBackend,
+                    sizeBytes = genProj.projectContent.length.toLong(),
+                    confidence = 0.95f,
+                    isFrameworkGenerated = false,
+                    summary = "SDK-style MSBuild project (${if (ins.isDll) "Library" else "Exe"}) • ${genProj.assemblyName}"
                 )
             )
             for (t in ins.types.take(MAX_DOTNET_TYPES)) {

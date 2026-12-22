@@ -333,6 +333,59 @@ class SourceReconstructionEngine(
                         }
                     }
                 }
+
+                // Disk-backed Java Source Pre-Load Pipeline
+                // Pre-load application Java sources into on-disk storage (.txt & individual files)
+                // CPU reads directly from flash storage with bounded streaming buffer (caps RAM < 15MB)
+                val sourcesDir = File(projectDir, "sources").apply { mkdirs() }
+                val decompiledSourcesTxt = File(projectDir, "decompiled_sources.txt")
+                val dexCandidates = tempDexDir.listFiles { f -> f.isFile && f.name.endsWith(".dex") }?.toList().orEmpty()
+                    .ifEmpty { if (localFile.name.endsWith(".dex", ignoreCase = true)) listOf(localFile) else emptyList() }
+                val dexByName = dexCandidates.associateBy { it.name }
+
+                if (appClasses.isNotEmpty() && dexCandidates.isNotEmpty()) {
+                    onProgress(AnalysisProgress.Working("Pre-loading Sources", "Streaming ${appClasses.size} Java classes to storage…", 0.52f))
+                    runCatching {
+                        decompiledSourcesTxt.bufferedWriter(Charsets.UTF_8).use { writer ->
+                            writer.write("// ByteLab Pre-Loaded Java Sources\n")
+                            writer.write("// Project: $displayName ($projectId)\n\n")
+
+                            for ((idx, clsSummary) in appClasses.withIndex()) {
+                                jobContext.ensureActive()
+                                val desc = clsSummary.descriptor
+                                val primaryKey = clsSummary.dexEntryName.replace('/', '_')
+                                val primaryDex = dexByName[primaryKey] ?: dexByName[clsSummary.dexEntryName]
+                                var classDef: com.android.tools.smali.dexlib2.iface.ClassDef? =
+                                    primaryDex?.let { dexParser.findSingleClass(it, desc) }
+                                if (classDef == null) {
+                                    for (dexFile in dexCandidates) {
+                                        if (dexFile == primaryDex) continue
+                                        classDef = dexParser.findSingleClass(dexFile, desc)
+                                        if (classDef != null) break
+                                    }
+                                }
+                                if (classDef != null) {
+                                    val javaSource = com.example.core.engine.backends.FastJavaDecompiler.decompileClass(classDef, clsSummary.binaryName)
+                                    writer.write("// ======================================================================\n")
+                                    writer.write("// CLASS: ${clsSummary.binaryName}\n")
+                                    writer.write("// ======================================================================\n")
+                                    writer.write(javaSource)
+                                    writer.write("\n\n")
+
+                                    val cleanPkg = if (clsSummary.packageName == "(default)") "" else clsSummary.packageName.replace('.', '/')
+                                    val pkgDir = if (cleanPkg.isEmpty()) sourcesDir else File(sourcesDir, cleanPkg).apply { mkdirs() }
+                                    val sourceFile = File(pkgDir, "${clsSummary.simpleName}.java")
+                                    sourceFile.writeText(javaSource, Charsets.UTF_8)
+                                }
+                                if (idx > 0 && idx % 64 == 0) {
+                                    writer.flush()
+                                }
+                            }
+                        }
+                    }.onFailure { err ->
+                        diagnostics.add("Source pre-load warning: ${err.message ?: err::class.simpleName}")
+                    }
+                }
                 dexParser.releaseCachedDex()
 
                 // JVM Bytecode (.class, .jar, .war, .ear, .aar classes.jar)

@@ -157,6 +157,29 @@ class BackendManager(
         classSummary: DexClassSummary?
     ): ReconstructionOutput {
         val startMs = System.currentTimeMillis()
+        if (node.virtualPath == "decompiled_sources.txt" || node.rawArchivePath == "decompiled_sources.txt") {
+            val txtFile = File(workspaceArchive.parentFile ?: File("."), "decompiled_sources.txt")
+            val content = if (txtFile.exists()) {
+                val len = txtFile.length().coerceAtMost(250_000L).toInt()
+                val bytes = ByteArray(len)
+                val readBytes = txtFile.inputStream().use { it.read(bytes, 0, len) }.coerceAtLeast(0)
+                String(bytes, 0, readBytes, Charsets.UTF_8)
+            } else {
+                "// Pre-loaded sources file not found on disk."
+            }
+            return ReconstructionOutput(
+                backend = BackendType.RAW_INFO,
+                title = "decompiled_sources.txt",
+                virtualPath = node.virtualPath,
+                content = content,
+                provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                confidence = 0.95f,
+                metadataNotes = listOf("Pre-loaded consolidated Java sources streamed directly to storage during decompilation."),
+                availableBackends = listOf(BackendType.RAW_INFO, BackendType.JAVA),
+                durationMs = System.currentTimeMillis() - startMs
+            )
+        }
+
         if (node.kind == NodeKind.GRADLE_META && !projectMetaJson.isNullOrBlank()) {
             return ReconstructionOutput(
                 backend = BackendType.RAW_INFO,
@@ -345,7 +368,7 @@ class BackendManager(
             NodeKind.JVM_CLASS -> listOf(BackendType.JVM_BYTECODE, BackendType.RAW_INFO)
             NodeKind.PYTHON_MODULE -> listOf(BackendType.PYTHON, BackendType.RAW_INFO)
             NodeKind.LUA_SCRIPT -> listOf(BackendType.LUA, BackendType.RAW_INFO)
-            NodeKind.DOTNET_CLASS, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB, NodeKind.DOTNET_ASSEMBLY ->
+            NodeKind.DOTNET_CLASS, NodeKind.DOTNET_PROJECT, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB, NodeKind.DOTNET_ASSEMBLY ->
                 listOf(BackendType.DOTNET, BackendType.FSHARP, BackendType.VISUAL_BASIC, BackendType.RAW_INFO)
             NodeKind.PE_NATIVE, NodeKind.CPP_UNIT, NodeKind.CPP_HEADER, NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE ->
                 listOf(BackendType.CPP_DECOMPILER, BackendType.GO_BINARY, BackendType.RUST_BINARY, BackendType.RAW_INFO)

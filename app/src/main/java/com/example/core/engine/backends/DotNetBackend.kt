@@ -26,6 +26,7 @@ class DotNetBackend(
 
     override fun supports(node: ReconstructedNode): Boolean =
         node.kind == NodeKind.DOTNET_CLASS ||
+            node.kind == NodeKind.DOTNET_PROJECT ||
             node.kind == NodeKind.DOTNET_FSHARP ||
             node.kind == NodeKind.DOTNET_VB ||
             node.kind == NodeKind.DOTNET_ASSEMBLY ||
@@ -87,6 +88,30 @@ class DotNetBackend(
                 NodeKind.DOTNET_VB -> DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC
                 else -> if (type == BackendType.DOTNET && parsed.isManagedDotNet) detectedDialect else DotNetDialectReconstructor.DotNetLanguage.CSHARP
             }
+        }
+
+        if (node.kind == NodeKind.DOTNET_PROJECT) {
+            val generated = com.example.core.engine.DotNetProjectGenerator.generate(parsed, detectedDialect)
+            val isSln = node.displayName.endsWith(".sln", ignoreCase = true)
+            val content = if (isSln) generated.solutionContent else generated.projectContent
+            return ReconstructionOutput(
+                backend = type,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = content,
+                provenance = SourceProvenance.GENERATED_APPROXIMATION,
+                confidence = if (parsed.isManagedDotNet) 0.96f else 0.4f,
+                metadataNotes = listOf(
+                    if (isSln) {
+                        "Auto-generated Visual Studio 2022 Solution file referencing ${generated.projectRelativePath}."
+                    } else {
+                        "Auto-generated SDK-style MSBuild project file (.${generated.projectExtension}) with recovered AssemblyRef dependencies."
+                    }
+                ),
+                availableBackends = listOf(BackendType.DOTNET, BackendType.FSHARP, BackendType.VISUAL_BASIC, BackendType.RAW_INFO).distinct(),
+                durationMs = System.currentTimeMillis() - startMs,
+                peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
+            )
         }
 
         if (node.kind == NodeKind.DOTNET_CLASS || node.kind == NodeKind.DOTNET_FSHARP || node.kind == NodeKind.DOTNET_VB) {

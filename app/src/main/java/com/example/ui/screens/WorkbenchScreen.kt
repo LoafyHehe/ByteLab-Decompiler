@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
@@ -162,6 +163,7 @@ fun WorkbenchScreen(
     onOpenDeviceExplorer: () -> Unit = onOpenDocumentClick,
     onOpenDownloads: () -> Unit = onOpenDocumentClick,
     onOpenDeviceCategory: (DeviceCategoryFilter) -> Unit = { onOpenDocumentClick() },
+    onOpenInstalledApps: () -> Unit = onOpenDeviceExplorer,
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
@@ -576,6 +578,17 @@ fun WorkbenchScreen(
                                 onClick = onRequestShizuku,
                                 modifier = Modifier.weight(1f).testTag("shizuku_status_chip")
                             )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            CxCircleActionTile(
+                                label = "Apps",
+                                icon = Icons.Rounded.Apps,
+                                circleColor = CxTileAmber,
+                                onClick = onOpenInstalledApps,
+                                modifier = Modifier.weight(1f).testTag("open_installed_apps_button")
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                     1 -> {

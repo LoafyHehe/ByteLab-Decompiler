@@ -71,12 +71,14 @@ import androidx.navigation.compose.rememberNavController
 import com.example.core.diagnostics.CrashReporter
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.DeviceCategoryFilter
+import com.example.core.engine.apps.InstalledAppEntry
 import com.example.core.security.SecurityManager
 import com.example.core.security.SignatureVerifier
 import com.example.ui.screens.CodeInspectorScreen
 import com.example.ui.screens.CorpusMemoryScreen
 import com.example.ui.screens.DeviceFileExplorerScreen
 import com.example.ui.screens.ExplorerScreen
+import com.example.ui.screens.InstalledAppsScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WorkbenchScreen
@@ -92,6 +94,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object RouteWorkbench
 @Serializable data object RouteDeviceFiles
+@Serializable data object RouteInstalledApps
 @Serializable data object RouteExplorer
 @Serializable data object RouteSearch
 @Serializable data object RouteCorpus
@@ -185,10 +188,12 @@ private fun ByteLabRoot(
     val exportProgressText by viewModel.exportProgressText.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val deviceBrowserState by viewModel.deviceBrowserState.collectAsStateWithLifecycle()
+    val installedAppsState by viewModel.installedAppsState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     var pendingCrashReport by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
     var showSecurityDialog by remember { mutableStateOf(false) }
+    var pendingSaveApp by remember { mutableStateOf<Pair<InstalledAppEntry, Boolean>?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -220,6 +225,16 @@ private fun ByteLabRoot(
     ) { uri ->
         if (uri != null) {
             viewModel.exportActiveProjectToUri(uri)
+        }
+    }
+
+    val saveAppAsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val pending = pendingSaveApp
+        pendingSaveApp = null
+        if (uri != null && pending != null) {
+            viewModel.exportInstalledAppToUri(pending.first, uri, forceBaseOnly = pending.second)
         }
     }
 
@@ -430,6 +445,10 @@ private fun ByteLabRoot(
                         onOpenDeviceCategory = { category ->
                             viewModel.openDeviceCategory(category)
                             navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                        },
+                        onOpenInstalledApps = {
+                            viewModel.loadInstalledApps()
+                            navController.navigate(RouteInstalledApps) { launchSingleTop = true }
                         }
                     )
                 }
@@ -460,6 +479,40 @@ private fun ByteLabRoot(
                         onRenameEntry = { entry, newName -> viewModel.renameDeviceEntry(entry, newName) },
                         onDeleteEntry = { viewModel.deleteDeviceEntry(it) },
                         onRefresh = { viewModel.refreshDeviceListing() },
+                        onExtractEntry = { viewModel.extractDeviceArchive(it) },
+                        onOpenInstalledApps = {
+                            viewModel.loadInstalledApps()
+                            navController.navigate(RouteInstalledApps) { launchSingleTop = true }
+                        },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteInstalledApps> {
+                    InstalledAppsScreen(
+                        state = installedAppsState,
+                        fileSizeUnit = fileSizeUnit,
+                        loadIcon = { pkg -> viewModel.loadInstalledAppIcon(pkg) },
+                        onBack = { navController.popBackStack() },
+                        onRefresh = { viewModel.loadInstalledApps(force = true) },
+                        onSearchChanged = { viewModel.setInstalledAppSearch(it) },
+                        onFilterSelected = { viewModel.setInstalledAppFilter(it) },
+                        onSortSelected = { viewModel.setInstalledAppSort(it) },
+                        onDecompileApp = { appEntry ->
+                            viewModel.decompileInstalledApp(appEntry) {
+                                navController.navigate(RouteExplorer) { launchSingleTop = true }
+                            }
+                        },
+                        onExtractApp = { appEntry, baseOnly ->
+                            viewModel.extractInstalledApp(appEntry, forceBaseOnly = baseOnly)
+                        },
+                        onSaveAppAs = { appEntry, baseOnly ->
+                            pendingSaveApp = appEntry to baseOnly
+                            saveAppAsLauncher.launch(appEntry.suggestedExportFileName(forceBaseOnly = baseOnly))
+                        },
+                        onImportIpaFallback = {
+                            openDocLauncher.launch(arrayOf("*/*"))
+                        },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }

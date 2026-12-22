@@ -115,6 +115,16 @@ class MultiPlatformEngineTest {
         )
         assertEquals(SourceProvenance.DECOMPILED_REPRESENTATION, reconstructed.provenance)
         assertTrue(reconstructed.content.contains("\"PlayerReady\""))
+
+        val slnNode = bundle.nodes.firstOrNull { it.kind == NodeKind.DOTNET_PROJECT && it.displayName == "GameCore.sln" }
+        val csprojNode = bundle.nodes.firstOrNull { it.kind == NodeKind.DOTNET_PROJECT && it.displayName == "GameCore.csproj" }
+        assertNotNull("Expected generated GameCore.sln node", slnNode)
+        assertNotNull("Expected generated GameCore.csproj node", csprojNode)
+        val slnOut = engine.backendManager.reconstructNode(dllFile, tempDir, slnNode!!, null, BackendType.DOTNET, bundle.metadataJson)
+        assertTrue(slnOut.content.contains("src\\GameCore\\GameCore.csproj"))
+        val csprojOut = engine.backendManager.reconstructNode(dllFile, tempDir, csprojNode!!, null, BackendType.DOTNET, bundle.metadataJson)
+        assertTrue(csprojOut.content.contains("<Project Sdk=\"Microsoft.NET.Sdk\">"))
+        assertTrue(csprojOut.content.contains("<OutputType>Library</OutputType>"))
     }
 
     @Test

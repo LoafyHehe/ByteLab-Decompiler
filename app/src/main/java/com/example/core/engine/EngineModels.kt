@@ -80,6 +80,7 @@ enum class NodeKind(val label: String) {
     GODOT_PCK("Godot PCK"),
     GRADLE_META("Project Meta"),
     DOTNET_ASSEMBLY(".NET PE"),
+    DOTNET_PROJECT("VS Project"),
     DOTNET_CLASS("C# Class"),
     DOTNET_FSHARP("F# Unit"),
     DOTNET_VB("VB Unit"),
