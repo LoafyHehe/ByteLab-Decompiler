@@ -2,6 +2,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
   alias(libs.plugins.kotlin.jvm)
+  alias(libs.plugins.kotlin.compose)
+  alias(libs.plugins.compose.multiplatform)
   alias(libs.plugins.kotlin.serialization)
   application
 }
@@ -21,6 +23,7 @@ application {
   mainClass.set("com.example.desktop.ByteLabDesktopMainKt")
   applicationDefaultJvmArgs = listOf(
     "-Xmx1536m",
+    "-Dskiko.renderApi=SOFTWARE",
     "-Dsun.java2d.d3d=false",
     "-Dsun.java2d.noddraw=true"
   )
@@ -55,6 +58,10 @@ tasks.named<ProcessResources>("processResources") {
     into("icons")
     rename { "bytelab.png" }
   }
+  from("../app/src/main/res/font") {
+    include("*.ttf")
+    into("fonts")
+  }
 }
 
 tasks.register<Sync>("prepareJpackageInput") {
@@ -65,6 +72,9 @@ tasks.register<Sync>("prepareJpackageInput") {
 }
 
 dependencies {
+  implementation(compose.desktop.currentOs)
+  implementation("org.jetbrains.compose.material3:material3:1.9.0")
+  implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.smali.dexlib2)

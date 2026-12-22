@@ -432,6 +432,7 @@ jobs:
             "--main-jar", "desktop.jar",
             "--main-class", "com.example.desktop.ByteLabDesktopMainKt",
             "--java-options", "-Xmx1536m",
+            "--java-options", "-Dskiko.renderApi=SOFTWARE",
             "--java-options", "-Dsun.java2d.d3d=false",
             "--java-options", "-Dsun.java2d.noddraw=true",
             "--java-options", "-Djava.library.path=`$APPDIR"
@@ -486,7 +487,7 @@ jobs:
           $installerLine = if ($setupExists) { '`ByteLab-Windows-x64-Setup.exe` (non-admin per-user Inno Setup installer)' } else { 'Skipped (ISCC unavailable)' }
           @(
             '### ByteLab Windows Build'
-            '- **GUI Portable**: `ByteLab-Windows-x64-Portable.zip` (`ByteLab.exe` Kotlin Desktop GUI + bundled JRE 21 + `bytelab_core.dll`, configured with `-Dsun.java2d.d3d=false -Dsun.java2d.noddraw=true` for Winlator/Wine & standard Windows)'
+            '- **GUI Portable**: `ByteLab-Windows-x64-Portable.zip` (`ByteLab.exe` Jetpack Compose Multiplatform Desktop GUI + bundled JRE 21 + `bytelab_core.dll`, configured with `-Dskiko.renderApi=SOFTWARE -Dsun.java2d.d3d=false` for Winlator/Wine & standard Windows)'
             "- **GUI Installer**: $installerLine"
             '- **CLI Tool**: `bytelab-cli.exe` (native Rust core CLI)'
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
@@ -591,8 +592,8 @@ jobs:
             ## ByteLab ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
 
             ### Included Artifacts
-            - **Android (`.apk`)**: Full ByteLab Jetpack Compose app with bundled Rust native core (`arm64-v8a`, `armeabi-v7a`, `x86_64`).
-            - **Windows Desktop GUI (`ByteLab-Windows-x64-Setup.exe` / `ByteLab-Windows-x64-Portable.zip`)**: Full Kotlin Desktop GUI workbench (`ByteLab.exe`) powered by ByteLab's multi-backend decompiler engine + CX-style File Explorer + bundled JRE 21 + `bytelab_core.dll` (configured with `-Dsun.java2d.d3d=false -Dsun.java2d.noddraw=true` for Winlator/Wine & standard Windows).
+            - **Android (`.apk`)**: Full ByteLab Jetpack Compose app with bundled Rust native core (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and multi-obfuscator C++ PE deobfuscator.
+            - **Windows Desktop GUI (`ByteLab-Windows-x64-Setup.exe` / `ByteLab-Windows-x64-Portable.zip`)**: Full Jetpack Compose Multiplatform Desktop GUI (`ByteLab.exe`) matching Android's CX File Explorer & split-pane Decompiler UI + bundled JRE 21 + `bytelab_core.dll` (configured with `-Dskiko.renderApi=SOFTWARE` for Winlator/Wine & Windows).
             - **Windows CLI (`bytelab-cli.exe`)**: Standalone native Rust CLI (`diagnostics`, `sha256`, `archive`, `dex`, `axml`, `arsc`).
             - **iOS (`bytelab-ios-rust-core.tar.gz`)**: Compiled `libbytelab_core.a` static libraries for `aarch64-apple-ios` and `aarch64-apple-ios-sim`. *Note: an installable signed `.ipa` requires an Xcode SwiftUI/CMP app shell and Apple signing credentials.*
 

@@ -100,7 +100,14 @@ class NativePeDecompilerBackend(
         }
 
         val functions = CppControlFlowLifter.discoverFunctions(peBytes, pe, pdb, goAnalysis)
-        val available = listOf(BackendType.CPP_DECOMPILER, BackendType.GO_BINARY, BackendType.RUST_BINARY, BackendType.NATIVE_CPP, BackendType.RAW_INFO).distinct()
+        val available = listOf(
+            BackendType.CPP_DECOMPILER,
+            BackendType.CPP_RAW,
+            BackendType.GO_BINARY,
+            BackendType.RUST_BINARY,
+            BackendType.NATIVE_CPP,
+            BackendType.RAW_INFO
+        ).distinct()
 
         if (node.kind == NodeKind.CPP_HEADER) {
             val header = CppControlFlowLifter.renderHeaderFile(
@@ -124,8 +131,9 @@ class NativePeDecompilerBackend(
             )
         }
 
-        // Default or pseudocode decompilation view vs NATIVE_CPP disassembly view
+        // Default or deobfuscated pseudocode view vs CPP_RAW / NATIVE_CPP disassembly view
         val isDisasmOnly = type == BackendType.NATIVE_CPP
+        val isRawUnsimplified = type == BackendType.CPP_RAW
         val content = if (isDisasmOnly) {
             CppControlFlowLifter.renderDisassembly(rawPath.substringAfterLast('/'), peBytes, pe, pdb, goAnalysis)
         } else {
@@ -137,14 +145,17 @@ class NativePeDecompilerBackend(
                 rttiClasses = rttiClasses,
                 go = goAnalysis,
                 rust = rustAnalysis,
-                targetLanguage = targetLang
+                targetLanguage = targetLang,
+                deobfuscate = !isRawUnsimplified
             )
             val footerDisasm = CppControlFlowLifter.renderDisassembly(rawPath.substringAfterLast('/'), peBytes, pe, pdb, goAnalysis)
             "$lifted\n/* === x86/x64 Annotated Disassembly Excerpt ===\n$footerDisasm\n*/"
         }
 
+        val hints = pe.protectionHints
+        val isPackedOrVirtualized = hints != null && (hints.hasHighEntropySections || hints.suspectedProtectors.isNotEmpty())
         val hasStrongSymbols = pdb != null || (targetLang == CppControlFlowLifter.TargetLanguage.GO && goAnalysis.functions.isNotEmpty())
-        val provenance = if (hasStrongSymbols && !isDisasmOnly) {
+        val provenance = if (hasStrongSymbols && !isDisasmOnly && !isPackedOrVirtualized) {
             SourceProvenance.DECOMPILED_REPRESENTATION
         } else {
             SourceProvenance.GENERATED_APPROXIMATION
@@ -157,19 +168,26 @@ class NativePeDecompilerBackend(
             content = content,
             provenance = provenance,
             confidence = when {
+                isPackedOrVirtualized -> 0.42f
                 pdb != null -> 0.87f
                 goAnalysis.functions.isNotEmpty() -> 0.84f
                 rustAnalysis.isRustBinary -> 0.76f
                 rttiClasses.isNotEmpty() || pe.exports.isNotEmpty() -> 0.68f
-                else -> 0.52f
+                else -> 0.54f
             },
             metadataNotes = buildList {
-                add("${targetLang.label} PE analysis • ${pe.machineLabel} • ${functions.size} functions discovered")
+                val modeStr = if (isRawUnsimplified) "Raw un-simplified CFG + ASM" else "Deobfuscated CFG (CFF/BCF/MBA/xorstr/API-hash)"
+                add("${targetLang.label} PE analysis ($modeStr) • ${pe.machineLabel} • ${functions.size} functions")
                 if (pdb != null) add("Matched companion PDB (${pdb.symbols.size} symbols, ${pdb.sourceFiles.size} source paths).")
                 if (rttiClasses.isNotEmpty()) add("Recovered ${rttiClasses.size} C++ RTTI class/vtable records.")
                 if (goAnalysis.isGoBinary) add("Go binary (${goAnalysis.goVersion ?: "version unknown"}) • ${goAnalysis.functions.size} pclntab functions.")
                 if (rustAnalysis.isRustBinary) add("Rust binary • ${rustAnalysis.crates.size} crate paths • ${rustAnalysis.recoveredSymbols.size} demangled symbols.")
-                if (!hasStrongSymbols) add("Stripped native PE: pseudocode is inferred from CFG/IAT/RTTI heuristics.")
+                if (hints != null && hints.suspectedProtectors.isNotEmpty()) {
+                    add("Protectors/Packers flagged: ${hints.suspectedProtectors.joinToString(", ")} (max code entropy ${"%.2f".format(hints.maxCodeEntropy)}).")
+                } else if (hints != null && hints.hasHighEntropySections) {
+                    add("High-entropy executable section (${"%.2f".format(hints.maxCodeEntropy)} bits/byte) suggests packing or code encryption.")
+                }
+                if (!hasStrongSymbols) add("Stripped native PE: pseudocode is statically deobfuscated & lifted from CFG/IAT/RTTI.")
             },
             availableBackends = available,
             durationMs = System.currentTimeMillis() - startMs,

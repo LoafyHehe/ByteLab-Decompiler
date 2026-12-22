@@ -17,10 +17,13 @@ object PeBinaryAnalyzer {
         val virtualAddress: Long,
         val rawSize: Int,
         val rawOffset: Int,
-        val characteristics: Int
+        val characteristics: Int,
+        val entropy: Double = 0.0
     ) {
         val isExecutable: Boolean get() = (characteristics and 0x20000000) != 0
         val isReadable: Boolean get() = (characteristics and 0x40000000) != 0
+        val isWritable: Boolean get() = (characteristics and 0x80000000.toInt()) != 0
+        val isRwx: Boolean get() = isExecutable && isWritable
     }
 
     data class PeImport(
@@ -49,6 +52,16 @@ object PeBinaryAnalyzer {
         val unwindRva: Long
     )
 
+    data class PeProtectionHints(
+        val suspectedProtectors: List<String>,
+        val hasHighEntropySections: Boolean,
+        val hasRwxSections: Boolean,
+        val tlsCallbackCount: Int,
+        val antiDebugImports: List<String>,
+        val hasSparseIat: Boolean,
+        val maxCodeEntropy: Double = 0.0
+    )
+
     data class PeBinaryInfo(
         val isValidPe: Boolean,
         val is64Bit: Boolean,
@@ -63,7 +76,8 @@ object PeBinaryAnalyzer {
         val debugPdb: DebugPdbInfo?,
         val runtimeFunctions: List<RuntimeFunction>,
         val stringsByRva: Map<Long, String>,
-        val hasClrHeader: Boolean
+        val hasClrHeader: Boolean,
+        val protectionHints: PeProtectionHints? = null
     ) {
         fun rvaToOffset(rva: Long): Int? {
             if (rva < 0) return null
@@ -93,6 +107,13 @@ object PeBinaryAnalyzer {
             return if (delta in 0..0x7FFF_FFFFL) delta else null
         }
     }
+
+    private val ANTI_DEBUG_APIS = setOf(
+        "IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess",
+        "ZwQueryInformationProcess", "NtSetInformationThread", "ZwSetInformationThread",
+        "OutputDebugStringA", "OutputDebugStringW", "AddVectoredExceptionHandler",
+        "GetThreadContext", "SetThreadContext", "QueryPerformanceCounter"
+    )
 
     fun analyze(bytes: ByteArray): PeBinaryInfo? {
         if (bytes.size < 0x40 || bytes[0] != 'M'.code.toByte() || bytes[1] != 'Z'.code.toByte()) {
@@ -151,13 +172,16 @@ object PeBinaryAnalyzer {
             if (s + 40 > bytes.size) break
             val nameBytes = bytes.copyOfRange(s, s + 8)
             val name = nameBytes.takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.US_ASCII)
+            val rawSz = buf.getInt(s + 16)
+            val rawOff = buf.getInt(s + 20)
             sections += PeSection(
                 name = name,
                 virtualSize = buf.getInt(s + 8),
                 virtualAddress = buf.getInt(s + 12).toLong() and 0xFFFFFFFFL,
-                rawSize = buf.getInt(s + 16),
-                rawOffset = buf.getInt(s + 20),
-                characteristics = buf.getInt(s + 36)
+                rawSize = rawSz,
+                rawOffset = rawOff,
+                characteristics = buf.getInt(s + 36),
+                entropy = shannonEntropy(bytes, rawOff, rawSz)
             )
         }
 
@@ -165,6 +189,7 @@ object PeBinaryAnalyzer {
         val (importRva, _) = readDataDir(1)
         val (pdataRva, pdataSize) = readDataDir(3)
         val (debugRva, debugSize) = readDataDir(6)
+        val (tlsRva, tlsSize) = readDataDir(9)
         val (clrRva, clrSize) = readDataDir(14)
 
         val tempInfo = PeBinaryInfo(
@@ -189,13 +214,106 @@ object PeBinaryAnalyzer {
         val debugPdb = parseDebugPdb(bytes, buf, tempInfo, debugRva, debugSize)
         val runtimeFunctions = parsePdata(bytes, buf, tempInfo, pdataRva, pdataSize, is64)
         val strings = extractRvaStrings(bytes, sections)
+        val tlsCount = countTlsCallbacks(bytes, buf, tempInfo, tlsRva, tlsSize, is64)
+        val protectionHints = detectProtectors(bytes.size, sections, imports, tlsCount)
 
         return tempInfo.copy(
             imports = imports,
             exports = exports,
             debugPdb = debugPdb,
             runtimeFunctions = runtimeFunctions,
-            stringsByRva = strings
+            stringsByRva = strings,
+            protectionHints = protectionHints
+        )
+    }
+
+    private fun shannonEntropy(bytes: ByteArray, offset: Int, rawSize: Int): Double {
+        if (offset < 0 || rawSize <= 0 || offset >= bytes.size) return 0.0
+        val end = minOf(bytes.size, offset + rawSize, offset + 512 * 1024)
+        val len = end - offset
+        if (len <= 0) return 0.0
+        val counts = IntArray(256)
+        for (i in offset until end) {
+            counts[bytes[i].toInt() and 0xFF]++
+        }
+        var ent = 0.0
+        val invLen = 1.0 / len.toDouble()
+        for (c in counts) {
+            if (c == 0) continue
+            val p = c * invLen
+            ent -= p * (kotlin.math.ln(p) / kotlin.math.ln(2.0))
+        }
+        return ent
+    }
+
+    private fun countTlsCallbacks(
+        bytes: ByteArray,
+        buf: ByteBuffer,
+        info: PeBinaryInfo,
+        tlsRva: Long,
+        tlsSize: Int,
+        is64: Boolean
+    ): Int {
+        if (tlsRva <= 0L || tlsSize < 16) return 0
+        val off = info.rvaToOffset(tlsRva) ?: return 0
+        val callbacksPtrVa = if (is64 && off + 32 <= bytes.size) {
+            buf.getLong(off + 24)
+        } else if (!is64 && off + 16 <= bytes.size) {
+            buf.getInt(off + 12).toLong() and 0xFFFFFFFFL
+        } else {
+            return 0
+        }
+        val callbacksRva = info.vaToRva(callbacksPtrVa) ?: return 0
+        val cbOff = info.rvaToOffset(callbacksRva) ?: return 0
+        val stride = if (is64) 8 else 4
+        var count = 0
+        while (cbOff + count * stride + stride <= bytes.size && count < 32) {
+            val v = if (is64) buf.getLong(cbOff + count * 8) else buf.getInt(cbOff + count * 4).toLong()
+            if (v == 0L) break
+            count++
+        }
+        return count
+    }
+
+    private fun detectProtectors(
+        fileSize: Int,
+        sections: List<PeSection>,
+        imports: List<PeImport>,
+        tlsCount: Int
+    ): PeProtectionHints {
+        val detected = LinkedHashSet<String>()
+        var highEnt = false
+        var hasRwx = false
+        var maxEnt = 0.0
+        for (s in sections) {
+            val lower = s.name.lowercase()
+            if (s.rawSize >= 256 && (s.isExecutable || s.entropy > maxEnt)) {
+                if (s.entropy > maxEnt) maxEnt = s.entropy
+            }
+            if (s.entropy >= 7.15 && s.rawSize >= 1024) highEnt = true
+            if (s.isRwx) hasRwx = true
+            when {
+                lower.startsWith(".vmp") -> detected += "VMProtect (${s.name})"
+                lower.contains("themida") || lower.contains("oreans") || lower == ".winlic" -> detected += "Themida / WinLicense (${s.name})"
+                lower.startsWith("upx") || lower == ".upx" -> detected += "UPX Packer (${s.name})"
+                lower.startsWith(".enigma") -> detected += "Enigma Protector (${s.name})"
+                lower == ".aspack" || lower == ".adata" -> detected += "ASPack (${s.name})"
+                lower in listOf(".obf", ".ollvm", ".fla", ".mba", ".hikari") -> detected += "LLVM Obfuscator Section (${s.name})"
+            }
+        }
+        if (highEnt && hasRwx) detected += "Packed / Self-Decrypting RWX Stub"
+        val antiDbg = imports.map { it.functionName }.filter { it in ANTI_DEBUG_APIS }.distinct()
+        val sparseIat = fileSize >= 64 * 1024 && imports.size in 1..6
+        if (sparseIat) detected += "Sparse IAT (Likely Dynamic API Hashing / PEB Walk)"
+        if (tlsCount > 0) detected += "TLS Pre-Main Callbacks ($tlsCount)"
+        return PeProtectionHints(
+            suspectedProtectors = detected.toList(),
+            hasHighEntropySections = highEnt,
+            hasRwxSections = hasRwx,
+            tlsCallbackCount = tlsCount,
+            antiDebugImports = antiDbg,
+            hasSparseIat = sparseIat,
+            maxCodeEntropy = maxEnt
         )
     }
 

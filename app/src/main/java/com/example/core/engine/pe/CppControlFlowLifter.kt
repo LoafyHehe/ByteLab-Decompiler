@@ -228,10 +228,21 @@ object CppControlFlowLifter {
         go: GoAndRustPeAnalyzer.GoAnalysis?,
         rust: GoAndRustPeAnalyzer.RustAnalysis?,
         targetLanguage: TargetLanguage,
-        maxFunctionsToLift: Int = 18
+        maxFunctionsToLift: Int = 20,
+        deobfuscate: Boolean = true
     ): String {
         val functions = discoverFunctions(bytes, pe, pdb, go)
         val symLookup = buildSymbolLookup(pe, functions)
+        val deobfReport = if (deobfuscate) {
+            CppDeobfuscator.deobfuscateBinary(
+                bytes = bytes,
+                pe = pe,
+                functions = functions,
+                symLookup = symLookup,
+                targetLanguage = targetLanguage,
+                maxFunctionsToLift = maxFunctionsToLift
+            )
+        } else null
 
         return buildString {
             when (targetLanguage) {
@@ -267,7 +278,8 @@ object CppControlFlowLifter {
                     } else {
                         "Stripped / no PDB (${pe.exports.size} exports, ${pe.runtimeFunctions.size} .pdata functions, ${rttiClasses.size} RTTI classes)"
                     }
-                    appendLine("// ByteLab C / C++ PE CFG-Lifted Pseudocode")
+                    val modeLabel = if (deobfuscate) "CFG-Lifted & Deobfuscated Pseudocode" else "Raw Un-Simplified CFG Pseudocode"
+                    appendLine("// ByteLab C / C++ PE $modeLabel")
                     appendLine("// Binary     : $binaryName • ${pe.machineLabel} (ImageBase 0x${pe.imageBase.toString(16)})")
                     appendLine("// Provenance : $pdbBanner")
                     pe.debugPdb?.let {
@@ -280,35 +292,80 @@ object CppControlFlowLifter {
                 }
             }
 
-            // Pick the highest-value functions first (named non-CRT functions, exports, entry, Go main)
-            val prioritized = functions.sortedWith(
-                compareByDescending<DiscoveredFunction> {
-                    when {
-                        it.name.startsWith("main.main") -> 100
-                        it.hasDebugSymbol && !it.name.startsWith("_") && !it.name.startsWith("runtime.") -> 90
-                        it.rva == pe.entryPointRva -> 80
-                        it.hasDebugSymbol -> 70
-                        else -> 10
+            if (deobfReport != null) {
+                val prof = deobfReport.profile
+                val hints = deobfReport.protectionHints
+                val hasFindings = prof.techniques.isNotEmpty() ||
+                    hints?.suspectedProtectors?.isNotEmpty() == true ||
+                    hints?.hasHighEntropySections == true
+
+                if (hasFindings || targetLanguage == TargetLanguage.CPP) {
+                    appendLine("/* === ByteLab Deobfuscation & Protection Report ===")
+                    appendLine(" * Suspected Obfuscators : ${if (prof.suspectedObfuscators.isEmpty()) "None detected (standard compiler codegen)" else prof.suspectedObfuscators.joinToString("; ")}")
+                    appendLine(" * Techniques Observed   : ${if (prof.techniques.isEmpty()) "None" else prof.techniques.joinToString { it.label }}")
+                    appendLine(" * Static Passes Applied : CFF hubs removed=${prof.dispatcherBlockCount}, BCF bogus blocks pruned=${prof.prunedBogusBlocks}, MBA expressions simplified=${prof.simplifiedMbaCount}")
+                    if (prof.recoveredStrings.isNotEmpty()) {
+                        appendLine(" * Decrypted Stack/XMM   : ${prof.recoveredStrings.take(12).joinToString(" | ") { "\"$it\"" }}")
                     }
-                }.thenBy { it.rva }
-            ).take(maxFunctionsToLift)
+                    if (prof.resolvedApiHashes.isNotEmpty()) {
+                        appendLine(" * Resolved API Hashes   : ${prof.resolvedApiHashes.entries.take(12).joinToString { "0x${it.key.toString(16)}->${it.value}" }}")
+                    }
+                    if (hints != null && (hints.suspectedProtectors.isNotEmpty() || hints.hasHighEntropySections || hints.hasRwxSections || hints.hasSparseIat)) {
+                        appendLine(" * Protection Telemetry  : maxEntropy=${"%.2f".format(hints.maxCodeEntropy)} bits/byte, RWX=${hints.hasRwxSections}, sparseIAT=${hints.hasSparseIat}, TLS=${hints.tlsCallbackCount}, antiDebugImports=${hints.antiDebugImports.take(6).joinToString().ifEmpty { "none" }}")
+                    }
+                    if (hints != null && (hints.hasHighEntropySections || hints.suspectedProtectors.any {
+                            it.contains("VMProtect", ignoreCase = true) ||
+                                it.contains("Themida", ignoreCase = true) ||
+                                it.contains("UPX", ignoreCase = true) ||
+                                it.contains("Packed", ignoreCase = true)
+                        })
+                    ) {
+                        appendLine(" * NOTE (Packed / VM)    : High-entropy packed or custom-virtualized code detected (e.g. VMProtect/Themida/UPX).")
+                        appendLine(" *                         Static CFG/MBA passes clean visible stubs/wrappers, while stripped VM bytecode")
+                        appendLine(" *                         handlers cannot be faithfully devirtualized without a memory dump / runtime trace.")
+                    }
+                    appendLine(" */")
+                    appendLine()
+                }
 
-            for (fn in prioritized) {
-                val off = pe.rvaToOffset(fn.rva) ?: continue
-                val insns = X86Disassembler.disassembleRange(
-                    bytes = bytes,
-                    startOffset = off,
-                    startRva = fn.rva,
-                    maxBytes = fn.sizeBytes.coerceIn(64, 1536),
-                    is64Bit = pe.is64Bit,
-                    maxInstructions = 140
-                )
-                append(liftSingleFunction(fn, insns, pe, symLookup, targetLanguage))
-                appendLine()
-            }
+                for (df in deobfReport.functions) {
+                    df.renderedLines.forEach { appendLine(it) }
+                    appendLine()
+                }
+                if (functions.size > deobfReport.functions.size) {
+                    appendLine("// ... ${functions.size - deobfReport.functions.size} additional functions indexed in symbol directory.")
+                }
+            } else {
+                // Raw un-simplified CFG pass
+                val prioritized = functions.sortedWith(
+                    compareByDescending<DiscoveredFunction> {
+                        when {
+                            it.name.startsWith("main.main") -> 100
+                            it.hasDebugSymbol && !it.name.startsWith("_") && !it.name.startsWith("runtime.") -> 90
+                            it.rva == pe.entryPointRva -> 80
+                            it.hasDebugSymbol -> 70
+                            else -> 10
+                        }
+                    }.thenBy { it.rva }
+                ).take(maxFunctionsToLift)
 
-            if (functions.size > prioritized.size) {
-                appendLine("// ... ${functions.size - prioritized.size} additional functions indexed in symbol directory.")
+                for (fn in prioritized) {
+                    val off = pe.rvaToOffset(fn.rva) ?: continue
+                    val insns = X86Disassembler.disassembleRange(
+                        bytes = bytes,
+                        startOffset = off,
+                        startRva = fn.rva,
+                        maxBytes = fn.sizeBytes.coerceIn(64, 1536),
+                        is64Bit = pe.is64Bit,
+                        maxInstructions = 140
+                    )
+                    append(liftSingleFunction(fn, insns, pe, symLookup, targetLanguage))
+                    appendLine()
+                }
+
+                if (functions.size > prioritized.size) {
+                    appendLine("// ... ${functions.size - prioritized.size} additional functions indexed in symbol directory.")
+                }
             }
         }
     }

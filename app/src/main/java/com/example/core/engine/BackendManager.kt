@@ -60,6 +60,7 @@ class BackendManager(
     private val flashBackend = FlashBackend(archiveReader)
     private val electronBackend = ElectronBackend()
     private val cppPeBackend = NativePeDecompilerBackend(archiveReader, BackendType.CPP_DECOMPILER)
+    private val cppRawPeBackend = NativePeDecompilerBackend(archiveReader, BackendType.CPP_RAW)
     private val goPeBackend = NativePeDecompilerBackend(archiveReader, BackendType.GO_BINARY)
     private val rustPeBackend = NativePeDecompilerBackend(archiveReader, BackendType.RUST_BINARY)
 
@@ -82,6 +83,7 @@ class BackendManager(
         BackendType.FLASH to flashBackend,
         BackendType.ELECTRON to electronBackend,
         BackendType.CPP_DECOMPILER to cppPeBackend,
+        BackendType.CPP_RAW to cppRawPeBackend,
         BackendType.GO_BINARY to goPeBackend,
         BackendType.RUST_BINARY to rustPeBackend
     )
@@ -371,7 +373,7 @@ class BackendManager(
             NodeKind.DOTNET_CLASS, NodeKind.DOTNET_PROJECT, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB, NodeKind.DOTNET_ASSEMBLY ->
                 listOf(BackendType.DOTNET, BackendType.FSHARP, BackendType.VISUAL_BASIC, BackendType.RAW_INFO)
             NodeKind.PE_NATIVE, NodeKind.CPP_UNIT, NodeKind.CPP_HEADER, NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE ->
-                listOf(BackendType.CPP_DECOMPILER, BackendType.GO_BINARY, BackendType.RUST_BINARY, BackendType.RAW_INFO)
+                listOf(BackendType.CPP_DECOMPILER, BackendType.CPP_RAW, BackendType.GO_BINARY, BackendType.RUST_BINARY, BackendType.RAW_INFO)
             NodeKind.FLASH_SWF, NodeKind.ACTIONSCRIPT ->
                 listOf(BackendType.FLASH, BackendType.RAW_INFO)
             NodeKind.ELECTRON_FILE ->
@@ -409,7 +411,7 @@ class BackendManager(
         }
         backend == BackendType.ELECTRON -> node.provenance
         backend == BackendType.NATIVE_CPP || backend == BackendType.FLUTTER -> SourceProvenance.GENERATED_APPROXIMATION
-        backend == BackendType.CPP_DECOMPILER || backend == BackendType.GO_BINARY || backend == BackendType.RUST_BINARY ->
+        backend == BackendType.CPP_DECOMPILER || backend == BackendType.CPP_RAW || backend == BackendType.GO_BINARY || backend == BackendType.RUST_BINARY ->
             node.provenance
         backend == BackendType.DOTNET || backend == BackendType.FSHARP || backend == BackendType.VISUAL_BASIC ->
             if (node.kind == NodeKind.DOTNET_CLASS || node.kind == NodeKind.DOTNET_FSHARP || node.kind == NodeKind.DOTNET_VB) {
