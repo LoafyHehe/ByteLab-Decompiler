@@ -123,7 +123,9 @@ jobs:
           key: android-ndk26d
 
       - name: Install prebuilt cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
 
       - name: Verify Cargo.lock and run Rust unit tests
         working-directory: native-rust
