@@ -419,8 +419,8 @@ jobs:
       - name: Build iOS device & simulator static libraries
         working-directory: native-rust
         run: |
-          cargo rustc --lib --release --locked --target aarch64-apple-ios -- --crate-type=staticlib
-          cargo rustc --lib --release --locked --target aarch64-apple-ios-sim -- --crate-type=staticlib
+          cargo rustc --lib --crate-type=staticlib --release --locked --target aarch64-apple-ios
+          cargo rustc --lib --crate-type=staticlib --release --locked --target aarch64-apple-ios-sim
           mkdir -p ../build-artifacts/ios/device ../build-artifacts/ios/simulator
           cp target/aarch64-apple-ios/release/libbytelab_core.a ../build-artifacts/ios/device/
           cp target/aarch64-apple-ios-sim/release/libbytelab_core.a ../build-artifacts/ios/simulator/

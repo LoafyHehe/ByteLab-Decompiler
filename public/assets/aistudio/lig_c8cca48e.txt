@@ -1,0 +1,570 @@
+tup default "$toolchain" --force-non-host[0m
+2026-12-22T17:30:47.0381840Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-22T17:30:47.0382330Z env:
+2026-12-22T17:30:47.0382640Z   CARGO_HOME: /Users/runner/.cargo
+2026-12-22T17:30:47.0382920Z   toolchain: stable
+2026-12-22T17:30:47.0383300Z ##[endgroup]
+2026-12-22T17:30:47.1152560Z info: using existing install for stable-aarch64-apple-darwin
+2026-12-22T17:30:47.1162320Z info: default toolchain set to stable-aarch64-apple-darwin
+2026-12-22T17:30:47.1162670Z 
+2026-12-22T17:30:47.1331750Z   stable-aarch64-apple-darwin unchanged - rustc 1.100.1 (20ddd0171 2026-11-25)
+2026-12-22T17:30:47.1332230Z 
+2026-12-22T17:30:47.1347010Z ##[end-action id=__dtolnay_rust-toolchain.__run_5;outcome=success;conclusion=success;duration_ms=110]
+2026-12-22T17:30:47.1350990Z ##[start-action display=Create cachekey;id=__dtolnay_rust-toolchain.rustc-version]
+2026-12-22T17:30:47.1373250Z ##[group]Run DATE=$(rustc +"$toolchain" --version --verbose | sed -ne 's/^commit-date: \(20[0-9][0-9]\)-\([01][0-9]\)-\([0-3][0-9]\)$/\1\2\3/p')
+2026-12-22T17:30:47.1374140Z [36;1mDATE=$(rustc +"$toolchain" --version --verbose | sed -ne 's/^commit-date: \(20[0-9][0-9]\)-\([01][0-9]\)-\([0-3][0-9]\)$/\1\2\3/p')[0m
+2026-12-22T17:30:47.1374780Z [36;1mHASH=$(rustc +"$toolchain" --version --verbose | sed -ne 's/^commit-hash: //p')[0m
+2026-12-22T17:30:47.1375340Z [36;1mecho "cachekey=$(echo $DATE$HASH | head -c12)" >> $GITHUB_OUTPUT[0m
+2026-12-22T17:30:47.1405150Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-22T17:30:47.1405500Z env:
+2026-12-22T17:30:47.1406090Z   CARGO_HOME: /Users/runner/.cargo
+2026-12-22T17:30:47.1406390Z   toolchain: stable
+2026-12-22T17:30:47.1406720Z ##[endgroup]
+2026-12-22T17:30:47.2873650Z ##[end-action id=__dtolnay_rust-toolchain.rustc-version;outcome=success;conclusion=success;duration_ms=152]
+2026-12-22T17:30:47.2876730Z ##[start-action display=Disable incremental compilation;id=__dtolnay_rust-toolchain.__run_6]
+2026-12-22T17:30:47.2899930Z ##[group]Run if [ -z "${CARGO_INCREMENTAL+set}" ]; then
+2026-12-22T17:30:47.2900470Z [36;1mif [ -z "${CARGO_INCREMENTAL+set}" ]; then[0m
+2026-12-22T17:30:47.2900950Z [36;1m  echo CARGO_INCREMENTAL=0 >> $GITHUB_ENV[0m
+2026-12-22T17:30:47.2901240Z [36;1mfi[0m
+2026-12-22T17:30:47.2930560Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-22T17:30:47.2931100Z env:
+2026-12-22T17:30:47.2931430Z   CARGO_HOME: /Users/runner/.cargo
+2026-12-22T17:30:47.2931730Z ##[endgroup]
+2026-12-22T17:30:47.3275840Z ##[end-action id=__dtolnay_rust-toolchain.__run_6;outcome=success;conclusion=success;duration_ms=39]
+2026-12-22T17:30:47.3278920Z ##[start-action display=Enable colors in Cargo output;id=__dtolnay_rust-toolchain.__run_7]
+2026-12-22T17:30:47.3327530Z ##[group]Run if [ -z "${CARGO_TERM_COLOR+set}" ]; then
+2026-12-22T17:30:47.3327970Z [36;1mif [ -z "${CARGO_TERM_COLOR+set}" ]; then[0m
+2026-12-22T17:30:47.3328310Z [36;1m  echo CARGO_TERM_COLOR=always >> $GITHUB_ENV[0m
+2026-12-22T17:30:47.3328620Z [36;1mfi[0m
+2026-12-22T17:30:47.3387930Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-22T17:30:47.3388500Z env:
+2026-12-22T17:30:47.3388710Z   CARGO_HOME: /Users/runner/.cargo
+2026-12-22T17:30:47.3389040Z   CARGO_INCREMENTAL: 0
+2026-12-22T17:30:47.3389280Z ##[endgroup]
+2026-12-22T17:30:47.3871220Z ##[end-action id=__dtolnay_rust-toolchain.__run_7;outcome=success;conclusion=success;duration_ms=59]
+2026-12-22T17:30:47.3880430Z ##[start-action display=Enable Cargo sparse registry;id=__dtolnay_rust-toolchain.__run_8]
+2026-12-22T17:30:47.3904420Z ##[group]Run # implemented in 1.66, stabilized in 1.68, made default in 1.70
+2026-12-22T17:30:47.3904970Z [36;1m# implemented in 1.66, stabilized in 1.68, made default in 1.70[0m
+2026-12-22T17:30:47.3905690Z [36;1mif [ -z "${CARGO_REGISTRIES_CRATES_IO_PROTOCOL+set}" -o -f "/Users/runner/work/_temp"/.implicit_cargo_registries_crates_io_protocol ]; then[0m
+2026-12-22T17:30:47.3906370Z [36;1m  if rustc +"$toolchain" --version --verbose | grep -q '^release: 1\.6[89]\.'; then[0m
+2026-12-22T17:30:47.3907560Z [36;1m    touch "/Users/runner/work/_temp"/.implicit_cargo_registries_crates_io_protocol || true[0m
+2026-12-22T17:30:47.3908110Z [36;1m    echo CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse >> $GITHUB_ENV[0m
+2026-12-22T17:30:47.3908700Z [36;1m  elif rustc +"$toolchain" --version --verbose | grep -q '^release: 1\.6[67]\.'; then[0m
+2026-12-22T17:30:47.3909510Z [36;1m    touch "/Users/runner/work/_temp"/.implicit_cargo_registries_crates_io_protocol || true[0m
+2026-12-22T17:30:47.3909980Z [36;1m    echo CARGO_REGISTRIES_CRATES_IO_PROTOCOL=git >> $GITHUB_ENV[0m
+2026-12-22T17:30:47.3910390Z [36;1m  fi[0m
+2026-12-22T17:30:47.3910580Z [36;1mfi[0m
+2026-12-22T17:30:47.3950870Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-22T17:30:47.3951190Z env:
+2026-12-22T17:30:47.3951420Z   CARGO_HOME: /Users/runner/.cargo
+2026-12-22T17:30:47.3951700Z   CARGO_INCREMENTAL: 0
+2026-12-22T17:30:47.3951940Z   CARGO_TERM_COLOR: always
+2026-12-22T17:30:47.3952140Z   toolchain: stable
+2026-12-22T17:30:47.3952350Z ##[endgroup]
+2026-12-22T17:30:47.5466250Z ##[end-action id=__dtolnay_rust-toolchain.__run_8;outcome=success;conclusion=success;duration_ms=158]
+2026-12-22T17:30:47.5475900Z ##[start-action display=Work around spurious network errors in curl 8.0;id=__dtolnay_rust-toolchain.__run_9]
+2026-12-22T17:30:47.5510780Z ##[group]Run # https://rust-lang.zulipchat.com/#narrow/stream/246057-t-cargo/topic/timeout.20investigation
+2026-12-22T17:30:47.5511460Z [36;1m# https://rust-lang.zulipchat.com/#narrow/stream/246057-t-cargo/topic/timeout.20investigation[0m
+2026-12-22T17:30:47.5512010Z [36;1mif rustc +"$toolchain" --version --verbose | grep -q '^release: 1\.7[01]\.'; then[0m
+2026-12-22T17:30:47.5512510Z [36;1m  echo CARGO_HTTP_MULTIPLEXING=false >> $GITHUB_ENV[0m
+2026-12-22T17:30:47.5512770Z [36;1mfi[0m
+2026-12-22T17:30:47.5556540Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-22T17:30:47.5556910Z env:
+2026-12-22T17:30:47.5557110Z   CARGO_HOME: /Users/runner/.cargo
+2026-12-22T17:30:47.5557380Z   CARGO_INCREMENTAL: 0
+2026-12-22T17:30:47.5557600Z   CARGO_TERM_COLOR: always
+2026-12-22T17:30:47.5557800Z   toolchain: stable
+2026-12-22T17:30:47.5557970Z ##[endgroup]
+2026-12-22T17:30:47.6380980Z ##[end-action id=__dtolnay_rust-toolchain.__run_9;outcome=success;conclusion=success;duration_ms=90]
+2026-12-22T17:30:47.6386610Z ##[start-action display=rustc +stable --version --verbose;id=__dtolnay_rust-toolchain.__run_10]
+2026-12-22T17:30:47.6439550Z ##[group]Run rustc +"$toolchain" --version --verbose
+2026-12-22T17:30:47.6440450Z [36;1mrustc +"$toolchain" --version --verbose[0m
+2026-12-22T17:30:47.6484540Z shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-22T17:30:47.6484870Z env:
+2026-12-22T17:30:47.6485040Z   CARGO_HOME: /Users/runner/.cargo
+2026-12-22T17:30:47.6485270Z   CARGO_INCREMENTAL: 0
+2026-12-22T17:30:47.6485460Z   CARGO_TERM_COLOR: always
+2026-12-22T17:30:47.6485670Z   toolchain: stable
+2026-12-22T17:30:47.6485850Z ##[endgroup]
+2026-12-22T17:30:47.7231420Z rustc 1.100.1 (20ddd0171 2026-11-25)
+2026-12-22T17:30:47.7232740Z binary: rustc
+2026-12-22T17:30:47.7233090Z commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+2026-12-22T17:30:47.7233470Z commit-date: 2026-11-25
+2026-12-22T17:30:47.7233760Z host: aarch64-apple-darwin
+2026-12-22T17:30:47.7234220Z release: 1.100.1
+2026-12-22T17:30:47.7235310Z LLVM version: 23.1.5
+2026-12-22T17:30:47.7252550Z ##[end-action id=__dtolnay_rust-toolchain.__run_10;outcome=success;conclusion=success;duration_ms=86]
+2026-12-22T17:30:47.7356030Z ##[group]Run Swatinem/rust-cache@v2
+2026-12-22T17:30:47.7356350Z with:
+2026-12-22T17:30:47.7356540Z   workspaces: native-rust -> target
+2026-12-22T17:30:47.7356740Z   key: ios-static-core
+2026-12-22T17:30:47.7356940Z   prefix-key: v0-rust
+2026-12-22T17:30:47.7357120Z   add-job-id-key: true
+2026-12-22T17:30:47.7357430Z   add-rust-environment-hash-key: true
+2026-12-22T17:30:47.7357660Z   cache-targets: true
+2026-12-22T17:30:47.7357830Z   cache-all-crates: false
+2026-12-22T17:30:47.7358030Z   cache-workspace-crates: false
+2026-12-22T17:30:47.7358450Z   save-if: true
+2026-12-22T17:30:47.7358620Z   cache-provider: github
+2026-12-22T17:30:47.7358790Z   cache-bin: true
+2026-12-22T17:30:47.7358950Z   lookup-only: false
+2026-12-22T17:30:47.7359120Z   cmd-format: {0}
+2026-12-22T17:30:47.7359270Z env:
+2026-12-22T17:30:47.7359430Z   CARGO_HOME: /Users/runner/.cargo
+2026-12-22T17:30:47.7359630Z   CARGO_INCREMENTAL: 0
+2026-12-22T17:30:47.7359810Z   CARGO_TERM_COLOR: always
+2026-12-22T17:30:47.7360010Z ##[endgroup]
+2026-12-22T17:30:48.2030710Z ##[group]Cache Configuration
+2026-12-22T17:30:48.2031350Z Cache Provider:
+2026-12-22T17:30:48.2031770Z     github
+2026-12-22T17:30:48.2032130Z Workspaces:
+2026-12-22T17:30:48.2032610Z     /Users/runner/work/ByteLab-Decompiler/ByteLab-Decompiler/native-rust
+2026-12-22T17:30:48.2033080Z Cache Paths:
+2026-12-22T17:30:48.2033390Z     /Users/runner/.cargo/bin
+2026-12-22T17:30:48.2033710Z     /Users/runner/.cargo/.crates.toml
+2026-12-22T17:30:48.2034150Z     /Users/runner/.cargo/.crates2.json
+2026-12-22T17:30:48.2034670Z     /Users/runner/.cargo/registry
+2026-12-22T17:30:48.2035070Z     /Users/runner/.cargo/git
+2026-12-22T17:30:48.2035500Z     /Users/runner/work/ByteLab-Decompiler/ByteLab-Decompiler/native-rust/target
+2026-12-22T17:30:48.2050350Z Restore Key:
+2026-12-22T17:30:48.2052060Z     v0-rust-ios-static-core-build-ios-core-Darwin-arm64-5711143c
+2026-12-22T17:30:48.2052850Z Cache Key:
+2026-12-22T17:30:48.2054010Z     v0-rust-ios-static-core-build-ios-core-Darwin-arm64-5711143c-3c4b791a
+2026-12-22T17:30:48.2054720Z .. Prefix:
+2026-12-22T17:30:48.2055250Z   - v0-rust-ios-static-core-build-ios-core-Darwin-arm64
+2026-12-22T17:30:48.2055910Z .. Environment considered:
+2026-12-22T17:30:48.2056200Z   - Rust Versions:
+2026-12-22T17:30:48.2056570Z     - 1.100.1 aarch64-apple-darwin 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+2026-12-22T17:30:48.2057000Z   - CARGO_HOME
+2026-12-22T17:30:48.2057220Z   - CARGO_INCREMENTAL
+2026-12-22T17:30:48.2057440Z   - CARGO_TERM_COLOR
+2026-12-22T17:30:48.2057640Z .. Lockfiles considered:
+2026-12-22T17:30:48.2058010Z   - /Users/runner/work/ByteLab-Decompiler/ByteLab-Decompiler/native-rust/Cargo.lock
+2026-12-22T17:30:48.2058780Z   - /Users/runner/work/ByteLab-Decompiler/ByteLab-Decompiler/native-rust/Cargo.toml
+2026-12-22T17:30:48.2059580Z ##[endgroup]
+2026-12-22T17:30:48.2059850Z 
+2026-12-22T17:30:48.2060190Z ... Restoring cache ...
+2026-12-22T17:30:48.5038650Z No cache found.
+2026-12-22T17:30:48.5145230Z ##[group]Run cargo rustc --lib --release --locked --target aarch64-apple-ios -- --crate-type=staticlib
+2026-12-22T17:30:48.5145980Z [36;1mcargo rustc --lib --release --locked --target aarch64-apple-ios -- --crate-type=staticlib[0m
+2026-12-22T17:30:48.5148470Z [36;1mcargo rustc --lib --release --locked --target aarch64-apple-ios-sim -- --crate-type=staticlib[0m
+2026-12-22T17:30:48.5150040Z [36;1mmkdir -p ../build-artifacts/ios/device ../build-artifacts/ios/simulator[0m
+2026-12-22T17:30:48.5151540Z [36;1mcp target/aarch64-apple-ios/release/libbytelab_core.a ../build-artifacts/ios/device/[0m
+2026-12-22T17:30:48.5153020Z [36;1mcp target/aarch64-apple-ios-sim/release/libbytelab_core.a ../build-artifacts/ios/simulator/[0m
+2026-12-22T17:30:48.5199710Z shell: /bin/bash -e {0}
+2026-12-22T17:30:48.5200050Z env:
+2026-12-22T17:30:48.5200280Z   CARGO_HOME: /Users/runner/.cargo
+2026-12-22T17:30:48.5200470Z   CARGO_INCREMENTAL: 0
+2026-12-22T17:30:48.5200670Z   CARGO_TERM_COLOR: always
+2026-12-22T17:30:48.5200940Z   CACHE_ON_FAILURE: false
+2026-12-22T17:30:48.5201180Z ##[endgroup]
+2026-12-22T17:30:48.8698060Z [1m[92m    Updating[0m crates.io index
+2026-12-22T17:30:49.0448320Z [1m[92m Downloading[0m crates ...
+2026-12-22T17:30:49.0842790Z [1m[92m  Downloaded[0m flate2 v1.1.11
+2026-12-22T17:30:49.1211910Z [1m[92m  Downloaded[0m typenum v1.20.1
+2026-12-22T17:30:49.1372190Z [1m[92m  Downloaded[0m block-buffer v0.10.4
+2026-12-22T17:30:49.1414790Z [1m[92m  Downloaded[0m adler2 v2.0.1
+2026-12-22T17:30:49.1458230Z [1m[92m  Downloaded[0m crc32fast v1.5.6
+2026-12-22T17:30:49.1544990Z [1m[92m  Downloaded[0m itoa v1.0.19
+2026-12-22T17:30:49.1575150Z [1m[92m  Downloaded[0m bumpalo v3.20.4
+2026-12-22T17:30:49.1682970Z [1m[92m  Downloaded[0m jni-sys-macros v0.4.1
+2026-12-22T17:30:49.1710030Z [1m[92m  Downloaded[0m generic-array v0.14.7
+2026-12-22T17:30:49.1751830Z [1m[92m  Downloaded[0m jni-sys v0.3.1
+2026-12-22T17:30:49.1774890Z [1m[92m  Downloaded[0m sha2 v0.10.9
+2026-12-22T17:30:49.1919900Z [1m[92m  Downloaded[0m version_check v0.9.5
+2026-12-22T17:30:49.1944610Z [1m[92m  Downloaded[0m cfg-if v1.0.5
+2026-12-22T17:30:49.1971770Z [1m[92m  Downloaded[0m jni-sys v0.4.1
+2026-12-22T17:30:49.1992460Z [1m[92m  Downloaded[0m same-file v1.0.6
+2026-12-22T17:30:49.2017010Z [1m[92m  Downloaded[0m cpufeatures v0.2.17
+2026-12-22T17:30:49.2046980Z [1m[92m  Downloaded[0m cesu8 v1.1.0
+2026-12-22T17:30:49.2064040Z [1m[92m  Downloaded[0m simd-adler32 v0.3.10
+2026-12-22T17:30:49.2114900Z [1m[92m  Downloaded[0m walkdir v2.5.1
+2026-12-22T17:30:49.2188410Z [1m[92m  Downloaded[0m crypto-common v0.1.7
+2026-12-22T17:30:49.2225020Z [1m[92m  Downloaded[0m digest v0.10.7
+2026-12-22T17:30:49.2265530Z [1m[92m  Downloaded[0m equivalent v1.0.3
+2026-12-22T17:30:49.2283530Z [1m[92m  Downloaded[0m log v0.4.35
+2026-12-22T17:30:49.2375750Z [1m[92m  Downloaded[0m quote v1.0.47
+2026-12-22T17:30:49.2447360Z [1m[92m  Downloaded[0m thiserror v1.0.69
+2026-12-22T17:30:49.2686380Z [1m[92m  Downloaded[0m thiserror-impl v1.0.69
+2026-12-22T17:30:49.2735100Z [1m[92m  Downloaded[0m unicode-ident v1.0.27
+2026-12-22T17:30:49.2846380Z [1m[92m  Downloaded[0m zmij v1.0.23
+2026-12-22T17:30:49.2875130Z [1m[92m  Downloaded[0m serde_core v1.0.230
+2026-12-22T17:30:49.2939760Z [1m[92m  Downloaded[0m zopfli v0.8.4
+2026-12-22T17:30:49.3000140Z [1m[92m  Downloaded[0m miniz_oxide v0.9.1
+2026-12-22T17:30:49.3059110Z [1m[92m  Downloaded[0m proc-macro2 v1.0.107
+2026-12-22T17:30:49.3115550Z [1m[92m  Downloaded[0m serde v1.0.230
+2026-12-22T17:30:49.3220850Z [1m[92m  Downloaded[0m bytes v1.12.2
+2026-12-22T17:30:49.3313670Z [1m[92m  Downloaded[0m combine v4.6.10
+2026-12-22T17:30:49.3389890Z [1m[92m  Downloaded[0m jni v0.21.1
+2026-12-22T17:30:49.3582510Z [1m[92m  Downloaded[0m memchr v2.8.4
+2026-12-22T17:30:49.3805240Z [1m[92m  Downloaded[0m serde_derive v1.0.230
+2026-12-22T17:30:49.3919310Z [1m[92m  Downloaded[0m zip v2.6.1
+2026-12-22T17:30:49.4007930Z [1m[92m  Downloaded[0m indexmap v2.15.0
+2026-12-22T17:30:49.4085660Z [1m[92m  Downloaded[0m serde_json v1.0.157
+2026-12-22T17:30:49.4286120Z [1m[92m  Downloaded[0m hashbrown v0.17.2
+2026-12-22T17:30:49.4407180Z [1m[92m  Downloaded[0m syn v2.0.119
+2026-12-22T17:30:49.4619900Z [1m[92m  Downloaded[0m syn v3.0.10
+2026-12-22T17:30:49.5095690Z [1m[92m  Downloaded[0m libc v0.2.192
+2026-12-22T17:30:49.7003780Z [1m[92m   Compiling[0m proc-macro2 v1.0.107
+2026-12-22T17:30:49.7008140Z [1m[92m   Compiling[0m quote v1.0.47
+2026-12-22T17:30:49.7010870Z [1m[92m   Compiling[0m unicode-ident v1.0.27
+2026-12-22T17:30:50.2033540Z [1m[92m   Compiling[0m version_check v0.9.5
+2026-12-22T17:30:50.5888300Z [1m[92m   Compiling[0m generic-array v0.14.7
+2026-12-22T17:30:53.8075100Z [1m[92m   Compiling[0m cfg-if v1.0.5
+2026-12-22T17:30:53.9175660Z [1m[92m   Compiling[0m crc32fast v1.5.6
+2026-12-22T17:30:53.9519650Z [1m[92m   Compiling[0m typenum v1.20.1
+2026-12-22T17:30:54.2110420Z [1m[92m   Compiling[0m memchr v2.8.4
+2026-12-22T17:30:54.9778380Z [1m[92m   Compiling[0m syn v2.0.119
+2026-12-22T17:30:55.1418480Z [1m[92m   Compiling[0m simd-adler32 v0.3.10
+2026-12-22T17:30:55.3156470Z [1m[92m   Compiling[0m libc v0.2.192
+2026-12-22T17:30:55.3737620Z [1m[92m   Compiling[0m serde_core v1.0.230
+2026-12-22T17:30:55.7502910Z [1m[92m   Compiling[0m jni-sys v0.3.1
+2026-12-22T17:30:55.9718700Z [1m[92m   Compiling[0m thiserror v1.0.69
+2026-12-22T17:30:56.2033950Z [1m[92m   Compiling[0m log v0.4.35
+2026-12-22T17:30:56.4226130Z [1m[92m   Compiling[0m adler2 v2.0.1
+2026-12-22T17:30:56.5403810Z [1m[92m   Compiling[0m zmij v1.0.23
+2026-12-22T17:30:56.6918070Z [1m[92m   Compiling[0m miniz_oxide v0.9.1
+2026-12-22T17:30:58.0302250Z [1m[92m   Compiling[0m crypto-common v0.1.7
+2026-12-22T17:30:58.1125200Z [1m[92m   Compiling[0m block-buffer v0.10.4
+2026-12-22T17:30:58.1619230Z [1m[92m   Compiling[0m jni-sys-macros v0.4.1
+2026-12-22T17:30:58.2044340Z [1m[92m   Compiling[0m thiserror-impl v1.0.69
+2026-12-22T17:30:58.6273590Z [1m[92m   Compiling[0m jni-sys v0.4.1
+2026-12-22T17:30:58.8798540Z [1m[92m   Compiling[0m syn v3.0.10
+2026-12-22T17:30:59.2288350Z [1m[92m   Compiling[0m bytes v1.12.2
+2026-12-22T17:31:00.1816590Z [1m[92m   Compiling[0m bumpalo v3.20.4
+2026-12-22T17:31:00.2572910Z [1m[92m   Compiling[0m zip v2.6.1
+2026-12-22T17:31:00.5240460Z [1m[92m   Compiling[0m hashbrown v0.17.2
+2026-12-22T17:31:00.5729080Z [1m[92m   Compiling[0m equivalent v1.0.3
+2026-12-22T17:31:00.6535710Z [1m[92m   Compiling[0m serde_json v1.0.157
+2026-12-22T17:31:00.9027290Z [1m[92m   Compiling[0m serde v1.0.230
+2026-12-22T17:31:01.1927490Z [1m[92m   Compiling[0m indexmap v2.15.0
+2026-12-22T17:31:01.2192080Z [1m[92m   Compiling[0m zopfli v0.8.4
+2026-12-22T17:31:01.2804130Z [1m[92m   Compiling[0m serde_derive v1.0.230
+2026-12-22T17:31:01.8246130Z [1m[92m   Compiling[0m combine v4.6.10
+2026-12-22T17:31:02.7256730Z [1m[92m   Compiling[0m digest v0.10.7
+2026-12-22T17:31:02.9140290Z [1m[92m   Compiling[0m cpufeatures v0.2.17
+2026-12-22T17:31:03.1306700Z [1m[92m   Compiling[0m flate2 v1.1.11
+2026-12-22T17:31:03.8516500Z [1m[92m   Compiling[0m cesu8 v1.1.0
+2026-12-22T17:31:03.8813470Z [1m[92m   Compiling[0m itoa v1.0.19
+2026-12-22T17:31:06.2361530Z [1m[92m   Compiling[0m jni v0.21.1
+2026-12-22T17:31:06.5999790Z [1m[92m   Compiling[0m sha2 v0.10.9
+2026-12-22T17:31:09.8037320Z [1m[92m   Compiling[0m bytelab_core v1.0.0 (/Users/runner/work/ByteLab-Decompiler/ByteLab-Decompiler/native-rust)
+2026-12-22T17:31:10.1041650Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:10.1042400Z  [1m[94m--> [0msrc/jni_bridge.rs:9:5
+2026-12-22T17:31:10.1042810Z   [1m[94m|[0m
+2026-12-22T17:31:10.1043630Z [1m[94m9[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:10.1044240Z   [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:10.1069730Z   [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:10.1088430Z   [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:10.1089100Z   [1m[94m|[0m
+2026-12-22T17:31:10.1089800Z   [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+2026-12-22T17:31:10.1090100Z 
+2026-12-22T17:31:10.1090460Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:10.1090990Z   [1m[94m--> [0msrc/jni_bridge.rs:90:5
+2026-12-22T17:31:10.1091360Z    [1m[94m|[0m
+2026-12-22T17:31:10.1091750Z [1m[94m90[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:10.1092120Z    [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:10.1093020Z    [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:10.1093410Z    [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:10.1093580Z 
+2026-12-22T17:31:10.1093790Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:10.1094290Z    [1m[94m--> [0msrc/jni_bridge.rs:106:5
+2026-12-22T17:31:10.1094510Z     [1m[94m|[0m
+2026-12-22T17:31:10.1094820Z [1m[94m106[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:10.1095160Z     [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:10.1095630Z     [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:10.1095940Z     [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:10.1096170Z 
+2026-12-22T17:31:13.9319500Z [1m[33mwarning[0m: `bytelab_core` (lib) generated 3 warnings (run `cargo fix --lib -p bytelab_core` to apply 3 suggestions)
+2026-12-22T17:31:13.9320670Z [1m[92m    Finished[0m `release` profile [optimized] target(s) in 25.32s
+2026-12-22T17:31:14.2305570Z [1m[92m   Compiling[0m cfg-if v1.0.5
+2026-12-22T17:31:14.2311660Z [1m[92m   Compiling[0m generic-array v0.14.7
+2026-12-22T17:31:14.2332100Z [1m[92m   Compiling[0m typenum v1.20.1
+2026-12-22T17:31:14.3079560Z [1m[92m   Compiling[0m crc32fast v1.5.6
+2026-12-22T17:31:14.3671050Z [1m[92m   Compiling[0m memchr v2.8.4
+2026-12-22T17:31:14.3761390Z [1m[92m   Compiling[0m simd-adler32 v0.3.10
+2026-12-22T17:31:14.9814780Z [1m[92m   Compiling[0m libc v0.2.192
+2026-12-22T17:31:15.3763060Z [1m[92m   Compiling[0m serde_core v1.0.230
+2026-12-22T17:31:15.4334250Z [1m[92m   Compiling[0m log v0.4.35
+2026-12-22T17:31:15.6110520Z [1m[92m   Compiling[0m adler2 v2.0.1
+2026-12-22T17:31:15.6928730Z [1m[92m   Compiling[0m miniz_oxide v0.9.1
+2026-12-22T17:31:15.7483830Z [1m[92m   Compiling[0m crypto-common v0.1.7
+2026-12-22T17:31:15.8215360Z [1m[92m   Compiling[0m block-buffer v0.10.4
+2026-12-22T17:31:15.9206190Z [1m[92m   Compiling[0m thiserror v1.0.69
+2026-12-22T17:31:15.9923020Z [1m[92m   Compiling[0m jni-sys v0.3.1
+2026-12-22T17:31:16.0066860Z [1m[92m   Compiling[0m zmij v1.0.23
+2026-12-22T17:31:16.0681670Z [1m[92m   Compiling[0m jni-sys v0.4.1
+2026-12-22T17:31:17.1438950Z [1m[92m   Compiling[0m bytes v1.12.2
+2026-12-22T17:31:17.1509450Z [1m[92m   Compiling[0m bumpalo v3.20.4
+2026-12-22T17:31:17.4123200Z [1m[92m   Compiling[0m hashbrown v0.17.2
+2026-12-22T17:31:17.8711680Z [1m[92m   Compiling[0m equivalent v1.0.3
+2026-12-22T17:31:17.9313820Z [1m[92m   Compiling[0m combine v4.6.10
+2026-12-22T17:31:17.9620010Z [1m[92m   Compiling[0m indexmap v2.15.0
+2026-12-22T17:31:18.4472040Z [1m[92m   Compiling[0m zip v2.6.1
+2026-12-22T17:31:18.4574610Z [1m[92m   Compiling[0m zopfli v0.8.4
+2026-12-22T17:31:18.6608210Z [1m[92m   Compiling[0m serde v1.0.230
+2026-12-22T17:31:18.7156940Z [1m[92m   Compiling[0m serde_json v1.0.157
+2026-12-22T17:31:18.8303480Z [1m[92m   Compiling[0m cpufeatures v0.2.17
+2026-12-22T17:31:19.0288840Z [1m[92m   Compiling[0m flate2 v1.1.11
+2026-12-22T17:31:19.7371480Z [1m[92m   Compiling[0m digest v0.10.7
+2026-12-22T17:31:19.8021590Z [1m[92m   Compiling[0m itoa v1.0.19
+2026-12-22T17:31:19.9120310Z [1m[92m   Compiling[0m cesu8 v1.1.0
+2026-12-22T17:31:20.0993040Z [1m[92m   Compiling[0m sha2 v0.10.9
+2026-12-22T17:31:22.2092950Z [1m[92m   Compiling[0m jni v0.21.1
+2026-12-22T17:31:26.1922640Z [1m[92m   Compiling[0m bytelab_core v1.0.0 (/Users/runner/work/ByteLab-Decompiler/ByteLab-Decompiler/native-rust)
+2026-12-22T17:31:26.4117320Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:26.4119850Z  [1m[94m--> [0msrc/jni_bridge.rs:9:5
+2026-12-22T17:31:26.4120320Z   [1m[94m|[0m
+2026-12-22T17:31:26.4121080Z [1m[94m9[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:26.4122000Z   [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:26.4122530Z   [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:26.4123170Z   [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:26.4124110Z   [1m[94m|[0m
+2026-12-22T17:31:26.4124790Z   [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+2026-12-22T17:31:26.4125300Z 
+2026-12-22T17:31:26.4142150Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:26.4142790Z   [1m[94m--> [0msrc/jni_bridge.rs:90:5
+2026-12-22T17:31:26.4143410Z    [1m[94m|[0m
+2026-12-22T17:31:26.4143880Z [1m[94m90[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:26.4144470Z    [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:26.4145100Z    [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:26.4145610Z    [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:26.4146820Z 
+2026-12-22T17:31:26.4147290Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:26.4147830Z    [1m[94m--> [0msrc/jni_bridge.rs:106:5
+2026-12-22T17:31:26.4148360Z     [1m[94m|[0m
+2026-12-22T17:31:26.4159110Z [1m[94m106[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:26.4160510Z     [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:26.4161560Z     [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:26.4162370Z     [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:26.4162960Z 
+2026-12-22T17:31:30.5004760Z [1m[33mwarning[0m: `bytelab_core` (lib) generated 3 warnings (run `cargo fix --lib -p bytelab_core` to apply 3 suggestions)
+2026-12-22T17:31:30.5006190Z [1m[92m    Finished[0m `release` profile [optimized] target(s) in 16.49s
+2026-12-22T17:31:30.5267150Z cp: target/aarch64-apple-ios/release/libbytelab_core.a: No such file or directory
+2026-12-22T17:31:30.5308740Z ##[error]Process completed with exit code 1.
+2026-12-22T17:31:30.5650880Z Post job cleanup.
+2026-12-22T17:31:31.0382930Z [command]/opt/homebrew/bin/git version
+2026-12-22T17:31:31.0717890Z git version 2.56.1
+2026-12-22T17:31:31.0749620Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/a32f5450-7d9b-4178-b3b5-458f83516684/.gitconfig'
+2026-12-22T17:31:31.0773550Z Temporarily overriding HOME='/Users/runner/work/_temp/a32f5450-7d9b-4178-b3b5-458f83516684' before making global git config changes
+2026-12-22T17:31:31.0788680Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-22T17:31:31.0789640Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/ByteLab-Decompiler/ByteLab-Decompiler
+2026-12-22T17:31:31.0911880Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-22T17:31:31.0987500Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-22T17:31:31.2187420Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-22T17:31:31.2256470Z http.https://github.com/.extraheader
+2026-12-22T17:31:31.2269580Z [command]/opt/homebrew/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-22T17:31:31.2355880Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-22T17:31:31.3465940Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-22T17:31:31.3550270Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-22T17:31:31.4839800Z Cleaning up orphan processes
+2026-12-22T17:31:31.9611600Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/ts/ios/device/[0m
+2026-12-22T17:30:48.5153020Z [36;1mcp target/aarch64-apple-ios-sim/release/libbytelab_core.a ../build-artifacts/ios/simulator/[0m
+2026-12-22T17:30:48.5199710Z shell: /bin/bash -e {0}
+2026-12-22T17:30:48.5200050Z env:
+2026-12-22T17:30:48.5200280Z   CARGO_HOME: /Users/runner/.cargo
+2026-12-22T17:30:48.5200470Z   CARGO_INCREMENTAL: 0
+2026-12-22T17:30:48.5200670Z   CARGO_TERM_COLOR: always
+2026-12-22T17:30:48.5200940Z   CACHE_ON_FAILURE: false
+2026-12-22T17:30:48.5201180Z ##[endgroup]
+2026-12-22T17:30:48.8698060Z [1m[92m    Updating[0m crates.io index
+2026-12-22T17:30:49.0448320Z [1m[92m Downloading[0m crates ...
+2026-12-22T17:30:49.0842790Z [1m[92m  Downloaded[0m flate2 v1.1.11
+2026-12-22T17:30:49.1211910Z [1m[92m  Downloaded[0m typenum v1.20.1
+2026-12-22T17:30:49.1372190Z [1m[92m  Downloaded[0m block-buffer v0.10.4
+2026-12-22T17:30:49.1414790Z [1m[92m  Downloaded[0m adler2 v2.0.1
+2026-12-22T17:30:49.1458230Z [1m[92m  Downloaded[0m crc32fast v1.5.6
+2026-12-22T17:30:49.1544990Z [1m[92m  Downloaded[0m itoa v1.0.19
+2026-12-22T17:30:49.1575150Z [1m[92m  Downloaded[0m bumpalo v3.20.4
+2026-12-22T17:30:49.1682970Z [1m[92m  Downloaded[0m jni-sys-macros v0.4.1
+2026-12-22T17:30:49.1710030Z [1m[92m  Downloaded[0m generic-array v0.14.7
+2026-12-22T17:30:49.1751830Z [1m[92m  Downloaded[0m jni-sys v0.3.1
+2026-12-22T17:30:49.1774890Z [1m[92m  Downloaded[0m sha2 v0.10.9
+2026-12-22T17:30:49.1919900Z [1m[92m  Downloaded[0m version_check v0.9.5
+2026-12-22T17:30:49.1944610Z [1m[92m  Downloaded[0m cfg-if v1.0.5
+2026-12-22T17:30:49.1971770Z [1m[92m  Downloaded[0m jni-sys v0.4.1
+2026-12-22T17:30:49.1992460Z [1m[92m  Downloaded[0m same-file v1.0.6
+2026-12-22T17:30:49.2017010Z [1m[92m  Downloaded[0m cpufeatures v0.2.17
+2026-12-22T17:30:49.2046980Z [1m[92m  Downloaded[0m cesu8 v1.1.0
+2026-12-22T17:30:49.2064040Z [1m[92m  Downloaded[0m simd-adler32 v0.3.10
+2026-12-22T17:30:49.2114900Z [1m[92m  Downloaded[0m walkdir v2.5.1
+2026-12-22T17:30:49.2188410Z [1m[92m  Downloaded[0m crypto-common v0.1.7
+2026-12-22T17:30:49.2225020Z [1m[92m  Downloaded[0m digest v0.10.7
+2026-12-22T17:30:49.2265530Z [1m[92m  Downloaded[0m equivalent v1.0.3
+2026-12-22T17:30:49.2283530Z [1m[92m  Downloaded[0m log v0.4.35
+2026-12-22T17:30:49.2375750Z [1m[92m  Downloaded[0m quote v1.0.47
+2026-12-22T17:30:49.2447360Z [1m[92m  Downloaded[0m thiserror v1.0.69
+2026-12-22T17:30:49.2686380Z [1m[92m  Downloaded[0m thiserror-impl v1.0.69
+2026-12-22T17:30:49.2735100Z [1m[92m  Downloaded[0m unicode-ident v1.0.27
+2026-12-22T17:30:49.2846380Z [1m[92m  Downloaded[0m zmij v1.0.23
+2026-12-22T17:30:49.2875130Z [1m[92m  Downloaded[0m serde_core v1.0.230
+2026-12-22T17:30:49.2939760Z [1m[92m  Downloaded[0m zopfli v0.8.4
+2026-12-22T17:30:49.3000140Z [1m[92m  Downloaded[0m miniz_oxide v0.9.1
+2026-12-22T17:30:49.3059110Z [1m[92m  Downloaded[0m proc-macro2 v1.0.107
+2026-12-22T17:30:49.3115550Z [1m[92m  Downloaded[0m serde v1.0.230
+2026-12-22T17:30:49.3220850Z [1m[92m  Downloaded[0m bytes v1.12.2
+2026-12-22T17:30:49.3313670Z [1m[92m  Downloaded[0m combine v4.6.10
+2026-12-22T17:30:49.3389890Z [1m[92m  Downloaded[0m jni v0.21.1
+2026-12-22T17:30:49.3582510Z [1m[92m  Downloaded[0m memchr v2.8.4
+2026-12-22T17:30:49.3805240Z [1m[92m  Downloaded[0m serde_derive v1.0.230
+2026-12-22T17:30:49.3919310Z [1m[92m  Downloaded[0m zip v2.6.1
+2026-12-22T17:30:49.4007930Z [1m[92m  Downloaded[0m indexmap v2.15.0
+2026-12-22T17:30:49.4085660Z [1m[92m  Downloaded[0m serde_json v1.0.157
+2026-12-22T17:30:49.4286120Z [1m[92m  Downloaded[0m hashbrown v0.17.2
+2026-12-22T17:30:49.4407180Z [1m[92m  Downloaded[0m syn v2.0.119
+2026-12-22T17:30:49.4619900Z [1m[92m  Downloaded[0m syn v3.0.10
+2026-12-22T17:30:49.5095690Z [1m[92m  Downloaded[0m libc v0.2.192
+2026-12-22T17:30:49.7003780Z [1m[92m   Compiling[0m proc-macro2 v1.0.107
+2026-12-22T17:30:49.7008140Z [1m[92m   Compiling[0m quote v1.0.47
+2026-12-22T17:30:49.7010870Z [1m[92m   Compiling[0m unicode-ident v1.0.27
+2026-12-22T17:30:50.2033540Z [1m[92m   Compiling[0m version_check v0.9.5
+2026-12-22T17:30:50.5888300Z [1m[92m   Compiling[0m generic-array v0.14.7
+2026-12-22T17:30:53.8075100Z [1m[92m   Compiling[0m cfg-if v1.0.5
+2026-12-22T17:30:53.9175660Z [1m[92m   Compiling[0m crc32fast v1.5.6
+2026-12-22T17:30:53.9519650Z [1m[92m   Compiling[0m typenum v1.20.1
+2026-12-22T17:30:54.2110420Z [1m[92m   Compiling[0m memchr v2.8.4
+2026-12-22T17:30:54.9778380Z [1m[92m   Compiling[0m syn v2.0.119
+2026-12-22T17:30:55.1418480Z [1m[92m   Compiling[0m simd-adler32 v0.3.10
+2026-12-22T17:30:55.3156470Z [1m[92m   Compiling[0m libc v0.2.192
+2026-12-22T17:30:55.3737620Z [1m[92m   Compiling[0m serde_core v1.0.230
+2026-12-22T17:30:55.7502910Z [1m[92m   Compiling[0m jni-sys v0.3.1
+2026-12-22T17:30:55.9718700Z [1m[92m   Compiling[0m thiserror v1.0.69
+2026-12-22T17:30:56.2033950Z [1m[92m   Compiling[0m log v0.4.35
+2026-12-22T17:30:56.4226130Z [1m[92m   Compiling[0m adler2 v2.0.1
+2026-12-22T17:30:56.5403810Z [1m[92m   Compiling[0m zmij v1.0.23
+2026-12-22T17:30:56.6918070Z [1m[92m   Compiling[0m miniz_oxide v0.9.1
+2026-12-22T17:30:58.0302250Z [1m[92m   Compiling[0m crypto-common v0.1.7
+2026-12-22T17:30:58.1125200Z [1m[92m   Compiling[0m block-buffer v0.10.4
+2026-12-22T17:30:58.1619230Z [1m[92m   Compiling[0m jni-sys-macros v0.4.1
+2026-12-22T17:30:58.2044340Z [1m[92m   Compiling[0m thiserror-impl v1.0.69
+2026-12-22T17:30:58.6273590Z [1m[92m   Compiling[0m jni-sys v0.4.1
+2026-12-22T17:30:58.8798540Z [1m[92m   Compiling[0m syn v3.0.10
+2026-12-22T17:30:59.2288350Z [1m[92m   Compiling[0m bytes v1.12.2
+2026-12-22T17:31:00.1816590Z [1m[92m   Compiling[0m bumpalo v3.20.4
+2026-12-22T17:31:00.2572910Z [1m[92m   Compiling[0m zip v2.6.1
+2026-12-22T17:31:00.5240460Z [1m[92m   Compiling[0m hashbrown v0.17.2
+2026-12-22T17:31:00.5729080Z [1m[92m   Compiling[0m equivalent v1.0.3
+2026-12-22T17:31:00.6535710Z [1m[92m   Compiling[0m serde_json v1.0.157
+2026-12-22T17:31:00.9027290Z [1m[92m   Compiling[0m serde v1.0.230
+2026-12-22T17:31:01.1927490Z [1m[92m   Compiling[0m indexmap v2.15.0
+2026-12-22T17:31:01.2192080Z [1m[92m   Compiling[0m zopfli v0.8.4
+2026-12-22T17:31:01.2804130Z [1m[92m   Compiling[0m serde_derive v1.0.230
+2026-12-22T17:31:01.8246130Z [1m[92m   Compiling[0m combine v4.6.10
+2026-12-22T17:31:02.7256730Z [1m[92m   Compiling[0m digest v0.10.7
+2026-12-22T17:31:02.9140290Z [1m[92m   Compiling[0m cpufeatures v0.2.17
+2026-12-22T17:31:03.1306700Z [1m[92m   Compiling[0m flate2 v1.1.11
+2026-12-22T17:31:03.8516500Z [1m[92m   Compiling[0m cesu8 v1.1.0
+2026-12-22T17:31:03.8813470Z [1m[92m   Compiling[0m itoa v1.0.19
+2026-12-22T17:31:06.2361530Z [1m[92m   Compiling[0m jni v0.21.1
+2026-12-22T17:31:06.5999790Z [1m[92m   Compiling[0m sha2 v0.10.9
+2026-12-22T17:31:09.8037320Z [1m[92m   Compiling[0m bytelab_core v1.0.0 (/Users/runner/work/ByteLab-Decompiler/ByteLab-Decompiler/native-rust)
+2026-12-22T17:31:10.1041650Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:10.1042400Z  [1m[94m--> [0msrc/jni_bridge.rs:9:5
+2026-12-22T17:31:10.1042810Z   [1m[94m|[0m
+2026-12-22T17:31:10.1043630Z [1m[94m9[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:10.1044240Z   [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:10.1069730Z   [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:10.1088430Z   [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:10.1089100Z   [1m[94m|[0m
+2026-12-22T17:31:10.1089800Z   [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+2026-12-22T17:31:10.1090100Z 
+2026-12-22T17:31:10.1090460Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:10.1090990Z   [1m[94m--> [0msrc/jni_bridge.rs:90:5
+2026-12-22T17:31:10.1091360Z    [1m[94m|[0m
+2026-12-22T17:31:10.1091750Z [1m[94m90[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:10.1092120Z    [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:10.1093020Z    [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:10.1093410Z    [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:10.1093580Z 
+2026-12-22T17:31:10.1093790Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:10.1094290Z    [1m[94m--> [0msrc/jni_bridge.rs:106:5
+2026-12-22T17:31:10.1094510Z     [1m[94m|[0m
+2026-12-22T17:31:10.1094820Z [1m[94m106[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:10.1095160Z     [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:10.1095630Z     [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:10.1095940Z     [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:10.1096170Z 
+2026-12-22T17:31:13.9319500Z [1m[33mwarning[0m: `bytelab_core` (lib) generated 3 warnings (run `cargo fix --lib -p bytelab_core` to apply 3 suggestions)
+2026-12-22T17:31:13.9320670Z [1m[92m    Finished[0m `release` profile [optimized] target(s) in 25.32s
+2026-12-22T17:31:14.2305570Z [1m[92m   Compiling[0m cfg-if v1.0.5
+2026-12-22T17:31:14.2311660Z [1m[92m   Compiling[0m generic-array v0.14.7
+2026-12-22T17:31:14.2332100Z [1m[92m   Compiling[0m typenum v1.20.1
+2026-12-22T17:31:14.3079560Z [1m[92m   Compiling[0m crc32fast v1.5.6
+2026-12-22T17:31:14.3671050Z [1m[92m   Compiling[0m memchr v2.8.4
+2026-12-22T17:31:14.3761390Z [1m[92m   Compiling[0m simd-adler32 v0.3.10
+2026-12-22T17:31:14.9814780Z [1m[92m   Compiling[0m libc v0.2.192
+2026-12-22T17:31:15.3763060Z [1m[92m   Compiling[0m serde_core v1.0.230
+2026-12-22T17:31:15.4334250Z [1m[92m   Compiling[0m log v0.4.35
+2026-12-22T17:31:15.6110520Z [1m[92m   Compiling[0m adler2 v2.0.1
+2026-12-22T17:31:15.6928730Z [1m[92m   Compiling[0m miniz_oxide v0.9.1
+2026-12-22T17:31:15.7483830Z [1m[92m   Compiling[0m crypto-common v0.1.7
+2026-12-22T17:31:15.8215360Z [1m[92m   Compiling[0m block-buffer v0.10.4
+2026-12-22T17:31:15.9206190Z [1m[92m   Compiling[0m thiserror v1.0.69
+2026-12-22T17:31:15.9923020Z [1m[92m   Compiling[0m jni-sys v0.3.1
+2026-12-22T17:31:16.0066860Z [1m[92m   Compiling[0m zmij v1.0.23
+2026-12-22T17:31:16.0681670Z [1m[92m   Compiling[0m jni-sys v0.4.1
+2026-12-22T17:31:17.1438950Z [1m[92m   Compiling[0m bytes v1.12.2
+2026-12-22T17:31:17.1509450Z [1m[92m   Compiling[0m bumpalo v3.20.4
+2026-12-22T17:31:17.4123200Z [1m[92m   Compiling[0m hashbrown v0.17.2
+2026-12-22T17:31:17.8711680Z [1m[92m   Compiling[0m equivalent v1.0.3
+2026-12-22T17:31:17.9313820Z [1m[92m   Compiling[0m combine v4.6.10
+2026-12-22T17:31:17.9620010Z [1m[92m   Compiling[0m indexmap v2.15.0
+2026-12-22T17:31:18.4472040Z [1m[92m   Compiling[0m zip v2.6.1
+2026-12-22T17:31:18.4574610Z [1m[92m   Compiling[0m zopfli v0.8.4
+2026-12-22T17:31:18.6608210Z [1m[92m   Compiling[0m serde v1.0.230
+2026-12-22T17:31:18.7156940Z [1m[92m   Compiling[0m serde_json v1.0.157
+2026-12-22T17:31:18.8303480Z [1m[92m   Compiling[0m cpufeatures v0.2.17
+2026-12-22T17:31:19.0288840Z [1m[92m   Compiling[0m flate2 v1.1.11
+2026-12-22T17:31:19.7371480Z [1m[92m   Compiling[0m digest v0.10.7
+2026-12-22T17:31:19.8021590Z [1m[92m   Compiling[0m itoa v1.0.19
+2026-12-22T17:31:19.9120310Z [1m[92m   Compiling[0m cesu8 v1.1.0
+2026-12-22T17:31:20.0993040Z [1m[92m   Compiling[0m sha2 v0.10.9
+2026-12-22T17:31:22.2092950Z [1m[92m   Compiling[0m jni v0.21.1
+2026-12-22T17:31:26.1922640Z [1m[92m   Compiling[0m bytelab_core v1.0.0 (/Users/runner/work/ByteLab-Decompiler/ByteLab-Decompiler/native-rust)
+2026-12-22T17:31:26.4117320Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:26.4119850Z  [1m[94m--> [0msrc/jni_bridge.rs:9:5
+2026-12-22T17:31:26.4120320Z   [1m[94m|[0m
+2026-12-22T17:31:26.4121080Z [1m[94m9[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:26.4122000Z   [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:26.4122530Z   [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:26.4123170Z   [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:26.4124110Z   [1m[94m|[0m
+2026-12-22T17:31:26.4124790Z   [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+2026-12-22T17:31:26.4125300Z 
+2026-12-22T17:31:26.4142150Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:26.4142790Z   [1m[94m--> [0msrc/jni_bridge.rs:90:5
+2026-12-22T17:31:26.4143410Z    [1m[94m|[0m
+2026-12-22T17:31:26.4143880Z [1m[94m90[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:26.4144470Z    [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:26.4145100Z    [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:26.4145610Z    [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:26.4146820Z 
+2026-12-22T17:31:26.4147290Z [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+2026-12-22T17:31:26.4147830Z    [1m[94m--> [0msrc/jni_bridge.rs:106:5
+2026-12-22T17:31:26.4148360Z     [1m[94m|[0m
+2026-12-22T17:31:26.4159110Z [1m[94m106[0m [1m[94m|[0m     mut env: JNIEnv,
+2026-12-22T17:31:26.4160510Z     [1m[94m|[0m     [1m[94m----[0m[1m[33m^^^[0m
+2026-12-22T17:31:26.4161560Z     [1m[94m|[0m     [1m[94m|[0m
+2026-12-22T17:31:26.4162370Z     [1m[94m|[0m     [1m[94mhelp: remove this `mut`[0m
+2026-12-22T17:31:26.4162960Z 
+2026-12-22T17:31:30.5004760Z [1m[33mwarning[0m: `bytelab_core` (lib) generated 3 warnings (run `cargo fix --lib -p bytelab_core` to apply 3 suggestions)
+2026-12-22T17:31:30.5006190Z [1m[92m    Finished[0m `release` profile [optimized] target(s) in 16.49s
+2026-12-22T17:31:30.5267150Z cp: target/aarch64-apple-ios/release/libbytelab_core.a: No such file or directory
+2026-12-22T17:31:30.5308740Z ##[error]Process completed with exit code 1.
+2026-12-22T17:31:30.5650880Z Post job cleanup.
+2026-12-22T17:31:31.0382930Z [command]/opt/homebrew/bin/git version
+2026-12-22T17:31:31.0717890Z git version 2.56.1
+2026-12-22T17:31:31.0749620Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/a32f5450-7d9b-4178-b3b5-458f83516684/.gitconfig'
+2026-12-22T17:31:31.0773550Z Temporarily overriding HOME='/Users/runner/work/_temp/a32f5450-7d9b-4178-b3b5-458f83516684' before making global git config changes
+2026-12-22T17:31:31.0788680Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-22T17:31:31.0789640Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/ByteLab-Decompiler/ByteLab-Decompiler
+2026-12-22T17:31:31.0911880Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-22T17:31:31.0987500Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-22T17:31:31.2187420Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-22T17:31:31.2256470Z http.https://github.com/.extraheader
+2026-12-22T17:31:31.2269580Z [command]/opt/homebrew/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-22T17:31:31.2355880Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-22T17:31:31.3465940Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-22T17:31:31.3550270Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-22T17:31:31.4839800Z Cleaning up orphan processes
+2026-12-22T17:31:31.9611600Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
