@@ -1,237 +1,159 @@
-name: Build ByteLab APK & Reference Corpus
+name: Build & Release ByteLab
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   reference-corpus:
-    name: 1-7. Prepare & Validate Reference Corpus
+    name: Validate Reference Corpus
     runs-on: ubuntu-latest
-    outputs:
-      corpus-version: ${{ steps.meta.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Set up Node.js (for React Native bundle fixture)
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: 1. Prepare reference sample projects inventory
-        id: meta
-        run: |
-          mkdir -p reference-corpus/expected-structures reference-corpus/expected-metadata reference-corpus/test-results
-          VERSION=$(python3 -c "import json; print(json.load(open('reference-corpus/corpus-index.json'))['corpusVersion'])")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Reference corpus v$VERSION fixtures verified."
-
-      - name: 2. Generate expected structure metadata from original source trees
+      - name: Generate expected structure metadata & verify compact corpus
         run: |
           python3 - <<'PY'
-          import json, os
+          import json, os, shutil
           base = "reference-corpus"
-          samples = json.load(open(f"{base}/corpus-index.json"))["samples"]
+          os.makedirs(f"{base}/expected-structures", exist_ok=True)
+          os.makedirs(f"{base}/test-results", exist_ok=True)
+
+          samples = json.load(open(f"{base}/corpus-index.json", encoding="utf-8"))["samples"]
           for s in samples:
               sid = s["id"]
               root = s["path"]
               files = []
               for dp, _, fns in os.walk(root):
                   for fn in sorted(fns):
-                      rel = os.path.relpath(os.path.join(dp, fn), root).replace("\\", "/")
-                      files.append(rel)
-              expected = {
-                  "id": sid,
-                  "toolchain": s["toolchain"],
-                  "fileCount": len(files),
-                  "files": sorted(files)
-              }
-              with open(f"{base}/expected-structures/{sid}.json", "w") as f:
-                  json.dump(expected, f, indent=2)
-          print("Generated expected structure JSON for all 8 fixtures.")
-          PY
+                      files.append(os.path.relpath(os.path.join(dp, fn), root).replace("\\", "/"))
+              with open(f"{base}/expected-structures/{sid}.json", "w", encoding="utf-8") as f:
+                  json.dump({"id": sid, "toolchain": s["toolchain"], "fileCount": len(files), "files": sorted(files)}, f, indent=2)
 
-      - name: 3. Compile supported reference fixtures (honest status reporting)
-        run: |
-          python3 - <<'PY'
-          import json, shutil, os
-          status = {}
-
-          for name in ["kotlin-native", "java-native", "jetpack-compose"]:
-              p = f"reference-corpus/{name}"
-              if os.path.exists(f"{p}/build.gradle.kts"):
-                  status[name] = {"compiled": False, "status": "SOURCE_FIXTURE_ONLY", "reason": "Full Gradle wrapper omitted from lightweight sample"}
-              else:
-                  status[name] = {"compiled": False, "status": "SOURCE_FIXTURE_ONLY", "reason": "Source fixture verified"}
-
-          if shutil.which("flutter"):
-              status["flutter"] = {"compiled": False, "status": "TOOLCHAIN_PRESENT_NOT_BUILT", "reason": "Flutter SDK detected; release AOT wrapper not configured"}
-          else:
-              status["flutter"] = {"compiled": False, "status": "NOT_COMPILED_NO_TOOLCHAIN", "reason": "Flutter SDK not installed on standard runner"}
-
-          if shutil.which("node"):
-              status["react-native"] = {"compiled": False, "status": "FIXTURE_VALIDATED_JS", "reason": "Node.js present; native Android RN APK build requires Metro + Android SDK"}
-          else:
-              status["react-native"] = {"compiled": False, "status": "NOT_COMPILED_NO_TOOLCHAIN", "reason": "Node.js unavailable"}
-
-          # Unity requires a licensed editor; core ByteLab APK build never depends on Unity.
-          status["unity"] = {"compiled": False, "status": "NOT_COMPILED_REQUIRES_UNITY_LICENSE", "reason": "Unity editor and license are unavailable on standard GitHub-hosted runners"}
-
-          if shutil.which("godot"):
-              status["godot"] = {"compiled": False, "status": "TOOLCHAIN_PRESENT_NOT_EXPORTED", "reason": "Godot CLI detected; Android export templates required"}
-          else:
-              status["godot"] = {"compiled": False, "status": "NOT_COMPILED_NO_TOOLCHAIN", "reason": "Godot CLI not installed on standard runner"}
-
-          if shutil.which("cmake"):
-              status["native-cpp"] = {"compiled": False, "status": "CMAKE_AVAILABLE_NDK_OPTIONAL", "reason": "Source + JNI header verified; NDK cross-compile handled separately when NDK is configured"}
-          else:
-              status["native-cpp"] = {"compiled": False, "status": "NOT_COMPILED_NO_TOOLCHAIN", "reason": "CMake/NDK unavailable"}
-
-          with open("reference-corpus/test-results/compile-report.json", "w") as f:
+          status = {
+              "kotlin-native": {"compiled": False, "status": "SOURCE_FIXTURE_ONLY"},
+              "java-native": {"compiled": False, "status": "SOURCE_FIXTURE_ONLY"},
+              "jetpack-compose": {"compiled": False, "status": "SOURCE_FIXTURE_ONLY"},
+              "flutter": {"compiled": False, "status": "TOOLCHAIN_PRESENT_NOT_BUILT" if shutil.which("flutter") else "NOT_COMPILED_NO_TOOLCHAIN"},
+              "react-native": {"compiled": False, "status": "FIXTURE_VALIDATED_JS" if shutil.which("node") else "NOT_COMPILED_NO_TOOLCHAIN"},
+              "unity": {"compiled": False, "status": "NOT_COMPILED_REQUIRES_UNITY_LICENSE"},
+              "godot": {"compiled": False, "status": "TOOLCHAIN_PRESENT_NOT_EXPORTED" if shutil.which("godot") else "NOT_COMPILED_NO_TOOLCHAIN"},
+              "native-cpp": {"compiled": False, "status": "CMAKE_AVAILABLE_NDK_OPTIONAL" if shutil.which("cmake") else "NOT_COMPILED_NO_TOOLCHAIN"},
+          }
+          with open(f"{base}/test-results/compile-report.json", "w", encoding="utf-8") as f:
               json.dump(status, f, indent=2)
-          print(json.dumps(status, indent=2))
+
+          compact = json.load(open("app/src/main/assets/reference-corpus/corpus-index.json", encoding="utf-8"))
+          assert "fingerprints" in compact and len(compact["templates"]) == 8
+          print(f"Verified {len(samples)} fixtures and compact corpus {compact['corpusVersion']}.")
           PY
 
-      - name: 4-6. Verify compact reference corpus asset JSON and sentinel marker
-        run: |
-          python3 -c "import json; d=json.load(open('app/src/main/assets/reference-corpus/corpus-index.json')); assert 'fingerprints' in d and len(d['templates']) == 8; print('Compact corpus verified:', d['corpusVersion'])"
-          grep -q "BYTELAB_SENTINEL_V1::7c9e2b4a8f10d63e5a9b1c4f8e2d7a05b3c6e9f1a4d8b2c7" app/src/main/assets/bytelab_sentinel.marker
-
-      - name: 7. Upload reference corpus reports and expected metadata
+      - name: Upload reference corpus reports
         uses: actions/upload-artifact@v4
         with:
           name: bytelab-reference-corpus-reports
           path: |
             reference-corpus/expected-structures/
-            reference-corpus/expected-metadata/
             reference-corpus/test-results/
             reference-corpus/corpus-index.json
           retention-days: 14
 
   build-rust-core:
-    name: 8. Build & Test Rust Native Core (libbytelab_core.so)
+    name: Android Rust Core (libbytelab_core.so)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17 (for host JNI build header compatibility)
+      - name: Set up JDK 17 (host JNI header compatibility)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configure Android SDK, accept licenses, and install platform + NDK r26d
+      - name: Configure Android SDK & NDK r26d (skip download if cached)
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          if [ ! -d "${SDK_ROOT}" ]; then
-            echo "::error::Android SDK directory not found: ${SDK_ROOT}"
-            exit 1
-          fi
-
-          SDKMANAGER=""
-          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          elif command -v sdkmanager > /dev/null 2>&1; then
-            SDKMANAGER="$(command -v sdkmanager)"
-          else
-            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
-          fi
-          if [ -z "${SDKMANAGER}" ] || [ ! -x "${SDKMANAGER}" ]; then
-            echo "::error::Executable sdkmanager not found under ${SDK_ROOT} or on PATH."
-            exit 1
-          fi
-
-          echo "Using SDK_ROOT=${SDK_ROOT}"
-          echo "Using SDKMANAGER=${SDKMANAGER}"
+          NDK_DIR="${SDK_ROOT}/ndk/26.3.11579264"
           echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
-          echo "$(dirname "${SDKMANAGER}")" >> "$GITHUB_PATH"
-          echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
 
-          # Accept SDK licenses without installing unrelated add-ons.
-          set +o pipefail
-          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null
-          set -o pipefail
-
-          # Install only the required Android SDK components using valid package IDs (no obsolete 'tools').
-          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" \
-            "platform-tools" \
-            "platforms;android-24" \
-            "ndk;26.3.11579264"
-
-          NDK_DIR="${SDK_ROOT}/ndk/26.3.11579264"
-          if [ ! -d "${NDK_DIR}" ]; then
-            echo "::error::Expected NDK directory not found: ${NDK_DIR}"
-            exit 1
+          if [ ! -d "${NDK_DIR}" ] || [ ! -d "${SDK_ROOT}/platforms/android-24" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+            if [ ! -x "${SDKMANAGER}" ]; then
+              SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+            fi
+            if [ -z "${SDKMANAGER}" ] || [ ! -x "${SDKMANAGER}" ]; then
+              echo "::error::Executable sdkmanager not found under ${SDK_ROOT}"
+              exit 1
+            fi
+            set +o pipefail
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null
+            set -o pipefail
+            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" \
+              "platform-tools" \
+              "platforms;android-24" \
+              "ndk;26.3.11579264"
+          else
+            echo "Android NDK r26d and platform android-24 already present."
           fi
+
           echo "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=${NDK_DIR}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK=${NDK_DIR}" >> "$GITHUB_ENV"
-          echo "Configured ANDROID_HOME=${SDK_ROOT}, ANDROID_SDK_ROOT=${SDK_ROOT}, ANDROID_NDK_HOME=${NDK_DIR}, ANDROID_NDK_ROOT=${NDK_DIR}, ANDROID_NDK=${NDK_DIR}"
 
       - name: Install Rust toolchain with Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+      - name: Cache Rust dependencies and build outputs
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native-rust -> target
+          key: android-ndk26d
 
-      - name: Verify committed Cargo.lock exists
+      - name: Install prebuilt cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Verify Cargo.lock and run Rust unit tests
         working-directory: native-rust
         run: |
           if [ ! -f "Cargo.lock" ]; then
-            echo "::error::native-rust/Cargo.lock is missing. Run the 'Generate & Commit Rust Cargo.lock' workflow first, or run 'cargo generate-lockfile' locally and commit it."
+            echo "::error::native-rust/Cargo.lock is missing. Run 'Generate & Commit Rust Cargo.lock' first."
             exit 1
           fi
-          cargo metadata --locked --format-version 1 > /dev/null
+          cargo test --locked
 
-      - name: Run Rust core unit tests (strictly locked)
-        working-directory: native-rust
-        run: cargo test --locked
-
-      - name: Build host libbytelab_core.so for real JVM JNI tests (strictly locked)
+      - name: Build host libbytelab_core.so for JVM JNI tests
         working-directory: native-rust
         run: |
-          cargo build --release --locked
-          if [ ! -s "target/release/libbytelab_core.so" ]; then
-            echo "::error::Host libbytelab_core.so was not produced."
-            exit 1
-          fi
+          cargo build --release --locked --lib
           mkdir -p ../build-artifacts/host-jni
           cp target/release/libbytelab_core.so ../build-artifacts/host-jni/libbytelab_core.so
 
-      - name: Build libbytelab_core.so for all required ABIs via cargo-ndk (strictly locked, minSdk 24)
+      - name: Build Android libbytelab_core.so for all ABIs (minSdk 24)
         working-directory: native-rust
         run: |
-          cargo ndk --platform 24 -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release --locked
+          cargo ndk --platform 24 -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release --locked --lib
 
-      - name: Verify all required ABI .so libraries, ELF headers, exported JNI symbols, and checksums
+      - name: Verify ABI ELF headers, JNI exports, and checksums
         run: |
-          LLVM_NM=$(find "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt" -name llvm-nm -type f | head -n 1)
-          if [ -z "${LLVM_NM}" ]; then
-            echo "::error::Could not locate llvm-nm under ${ANDROID_NDK_HOME}"
-            exit 1
-          fi
           python3 - <<'PY'
           import hashlib, json, os, struct, subprocess, sys
-
           llvm_nm = subprocess.check_output(
               ["bash", "-lc", f'find "{os.environ["ANDROID_NDK_HOME"]}/toolchains/llvm/prebuilt" -name llvm-nm -type f | head -n 1'],
               text=True,
           ).strip()
-
           required_syms = [
               "Java_com_example_core_nativecore_NativeBridge_nativeDiagnosticsJson",
               "Java_com_example_core_nativecore_NativeBridge_nativeScanFileForSentinel",
@@ -241,40 +163,28 @@ jobs:
               "Java_com_example_core_nativecore_NativeBridge_nativeInspectAxmlHeader",
               "Java_com_example_core_nativecore_NativeBridge_nativeInspectArscHeader",
           ]
-          expected_abis = {
-              "arm64-v8a": 183,   # EM_AARCH64
-              "armeabi-v7a": 40,  # EM_ARM
-              "x86_64": 62,       # EM_X86_64
-          }
+          expected_abis = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86_64": 62}
           checksums = {}
           for abi, exp_machine in expected_abis.items():
               so_path = f"app/src/main/jniLibs/{abi}/libbytelab_core.so"
-              if not os.path.isfile(so_path) or os.path.getsize(so_path) == 0:
-                  print(f"ERROR: Missing or empty native library: {so_path}", file=sys.stderr)
-                  sys.exit(1)
               data = open(so_path, "rb").read()
-              if len(data) < 20 or data[:4] != b"\x7fELF":
-                  print(f"ERROR: Invalid ELF header in {so_path}", file=sys.stderr)
-                  sys.exit(1)
+              assert len(data) >= 20 and data[:4] == b"\x7fELF", f"Invalid ELF: {so_path}"
               e_machine = struct.unpack_from("<H", data, 18)[0]
-              if e_machine != exp_machine:
-                  print(f"ERROR: {so_path} e_machine={e_machine}, expected {exp_machine}", file=sys.stderr)
-                  sys.exit(1)
+              assert e_machine == exp_machine, f"{so_path}: e_machine={e_machine}, expected {exp_machine}"
               dynsyms = subprocess.check_output([llvm_nm, "-D", "--defined-only", so_path], text=True)
               defined = {line.strip().split()[-1] for line in dynsyms.splitlines() if line.strip()}
-              missing_syms = [s for s in required_syms if s not in defined]
-              if missing_syms:
-                  print(f"ERROR: {so_path} missing JNI exports: {missing_syms}", file=sys.stderr)
+              missing = [s for s in required_syms if s not in defined]
+              if missing:
+                  print(f"ERROR: {so_path} missing JNI exports: {missing}", file=sys.stderr)
                   sys.exit(1)
               sha = hashlib.sha256(data).hexdigest()
               checksums[abi] = {"bytes": len(data), "e_machine": e_machine, "sha256": sha}
-              print(f"Verified {so_path}: {len(data)} bytes, e_machine={e_machine}, sha256={sha[:16]}..., 7/7 JNI exports OK")
-
+              print(f"Verified {so_path}: {len(data)} bytes, sha256={sha[:16]}...")
           with open("app/src/main/jniLibs/checksums.json", "w", encoding="utf-8") as f:
               json.dump(checksums, f, indent=2)
           PY
 
-      - name: Upload compiled Android native libraries and checksums
+      - name: Upload Android native libraries
         uses: actions/upload-artifact@v4
         with:
           name: bytelab-rust-jnilibs
@@ -282,7 +192,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload host native library for JVM JNI tests
+      - name: Upload host native library
         uses: actions/upload-artifact@v4
         with:
           name: bytelab-rust-host-jni
@@ -291,61 +201,45 @@ jobs:
           retention-days: 14
 
   build-bytelab:
-    name: 9-10. Build ByteLab APK, Test Real JNI, & Verify Reports
+    name: Android App (.apk)
     needs: [ reference-corpus, build-rust-core ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21 (required for Robolectric sdk=36 and AGP 9)
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Download required Android Rust native libraries (fails if missing)
+      - name: Set up Gradle with caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Download Android Rust native libraries
         uses: actions/download-artifact@v4
         with:
           name: bytelab-rust-jnilibs
           path: app/src/main/jniLibs
 
-      - name: Download host Rust native library for real JNI unit tests
+      - name: Download host Rust native library
         uses: actions/download-artifact@v4
         with:
           name: bytelab-rust-host-jni
           path: build-artifacts/host-jni
 
-      - name: Verify required native libraries before Gradle build
-        run: |
-          ls -laR app/src/main/jniLibs
-          for ABI in arm64-v8a armeabi-v7a x86_64; do
-            LIB="app/src/main/jniLibs/${ABI}/libbytelab_core.so"
-            if [ ! -s "${LIB}" ]; then
-              echo "::error::Required native library missing before Gradle build: ${LIB}"
-              exit 1
-            fi
-          done
-          if [ ! -s "build-artifacts/host-jni/libbytelab_core.so" ]; then
-            echo "::error::Host libbytelab_core.so missing before JNI unit tests."
-            exit 1
-          fi
-          if [ ! -s "app/src/main/jniLibs/checksums.json" ]; then
-            echo "::error::checksums.json missing from bytelab-rust-jnilibs artifact."
-            exit 1
-          fi
-
       - name: Ensure gradlew is executable
         run: chmod +x ./gradlew || true
 
-      - name: 9a. Run Android unit, Robolectric, and REAL native JNI tests
+      - name: Run unit, Robolectric, and real JNI tests
         run: |
           bash ./gradlew :app:testDebugUnitTest \
             -Pbytelab.nativeLibDir="${PWD}/build-artifacts/host-jni" \
             -Pbytelab.requireNativeJni=true \
             --stacktrace
 
-      - name: Ensure ephemeral CI debug.keystore exists for debugConfig signing
+      - name: Ensure ephemeral debug.keystore exists for debugConfig signing
         run: |
           if [ ! -f "debug.keystore" ]; then
             keytool -genkeypair -v \
@@ -359,12 +253,25 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: 9b. Compile ByteLab Debug APK (native-enabled, independent of Unity)
-        env:
-          BYTELAB_RELEASE_CERT_SHA256: ${{ vars.BYTELAB_RELEASE_CERT_SHA256 }}
+      - name: Build Debug APK
         run: bash ./gradlew :app:assembleDebug --stacktrace
 
-      - name: 9c. Verify APK contents, manifest hashes, ELF ABIs, and artifact SHA-256 parity
+      - name: Build Signed Release APK (when keystore secrets are configured)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            echo "${KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/upload-key.jks"
+            KEYSTORE_PATH="${RUNNER_TEMP}/upload-key.jks" bash ./gradlew :app:assembleRelease --stacktrace
+            rm -f "${RUNNER_TEMP}/upload-key.jks"
+            echo "Signed release APK built successfully."
+          else
+            echo "Skipping signed release APK (KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD secrets not set). Debug APK is still produced."
+          fi
+
+      - name: Verify APK contents and ABI parity
         run: |
           python3 - <<'PY'
           import glob, hashlib, json, os, struct, sys, zipfile
@@ -377,45 +284,22 @@ jobs:
           required_entries = [
               "classes.dex",
               "AndroidManifest.xml",
-              "assets/bytelab_sentinel.marker",
               "assets/reference-corpus/corpus-index.json",
-              "assets/integrity-manifest.json",
           ]
-          expected_abis = {
-              "arm64-v8a": 183,    # EM_AARCH64
-              "armeabi-v7a": 40,   # EM_ARM
-              "x86_64": 62,        # EM_X86_64
-          }
+          expected_abis = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86_64": 62}
           missing = []
           report = {
               "apkPath": apk,
               "apkSizeBytes": os.path.getsize(apk),
-              "entriesCount": 0,
-              "dexCount": 0,
               "nativeLibs": {},
-              "manifestAssets": {},
-              "releasePinConfigured": bool(os.environ.get("BYTELAB_RELEASE_CERT_SHA256", "").strip()),
+              "signedReleaseBuilt": bool(glob.glob("app/build/outputs/apk/release/*.apk")),
           }
           with zipfile.ZipFile(apk) as z:
               names = set(z.namelist())
-              report["entriesCount"] = len(names)
               report["dexCount"] = sum(1 for n in names if n.startswith("classes") and n.endswith(".dex"))
               for key in required_entries:
                   if key not in names:
                       missing.append(key)
-              if "assets/integrity-manifest.json" in names:
-                  manifest = json.loads(z.read("assets/integrity-manifest.json").decode("utf-8"))
-                  for rel_path, expected_sha in manifest.get("assets", {}).items():
-                      full_path = f"assets/{rel_path}"
-                      if full_path not in names:
-                          missing.append(f"manifest-missing:{full_path}")
-                          report["manifestAssets"][full_path] = "MISSING"
-                      else:
-                          actual_sha = hashlib.sha256(z.read(full_path)).hexdigest()
-                          ok = actual_sha.lower() == expected_sha.lower()
-                          report["manifestAssets"][full_path] = "MATCH" if ok else "MISMATCH"
-                          if not ok:
-                              missing.append(f"manifest-mismatch:{full_path}")
               for abi, exp_machine in expected_abis.items():
                   so_path = f"lib/{abi}/libbytelab_core.so"
                   if so_path not in names or z.getinfo(so_path).file_size == 0:
@@ -423,55 +307,171 @@ jobs:
                       report["nativeLibs"][abi] = {"status": "MISSING"}
                       continue
                   data = z.read(so_path)
-                  if len(data) < 20 or data[:4] != b"\x7fELF":
-                      missing.append(f"invalid-elf:{so_path}")
-                      report["nativeLibs"][abi] = {"status": "INVALID_ELF"}
-                      continue
                   e_machine = struct.unpack_from("<H", data, 18)[0]
-                  actual_sha = hashlib.sha256(data).hexdigest()
-                  expected_sha = checksums[abi]["sha256"]
-                  sha_match = actual_sha == expected_sha
-                  report["nativeLibs"][abi] = {
-                      "status": "OK" if (e_machine == exp_machine and sha_match) else "MISMATCH",
-                      "bytes": len(data),
-                      "e_machine": e_machine,
-                      "sha256": actual_sha,
-                      "matchesArtifact": sha_match,
-                  }
-                  if e_machine != exp_machine:
-                      missing.append(f"wrong-arch:{so_path}")
-                  if not sha_match:
-                      missing.append(f"sha-mismatch:{so_path}")
+                  sha = hashlib.sha256(data).hexdigest()
+                  match = (e_machine == exp_machine and sha == checksums[abi]["sha256"])
+                  report["nativeLibs"][abi] = {"status": "OK" if match else "MISMATCH", "bytes": len(data), "sha256": sha}
+                  if not match:
+                      missing.append(f"abi-or-sha-mismatch:{so_path}")
           os.makedirs("build-artifacts/reports", exist_ok=True)
           with open("build-artifacts/reports/final-build-report.json", "w", encoding="utf-8") as f:
               json.dump(report, f, indent=2)
-          print(json.dumps(report, indent=2))
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary_path:
               with open(summary_path, "a", encoding="utf-8") as s:
-                  s.write("### ByteLab CI Build & Integrity Report\n")
-                  s.write(f"- APK: `{apk}` ({report['apkSizeBytes']} bytes, {report['dexCount']} DEX)\n")
+                  s.write("### ByteLab Android Build Report\n")
+                  s.write(f"- Debug APK: `{apk}` ({report['apkSizeBytes']} bytes, {report['dexCount']} DEX)\n")
+                  s.write(f"- Signed Release APK: **{'Yes' if report['signedReleaseBuilt'] else 'Skipped (no signing secrets)'}**\n")
                   for abi, info in report["nativeLibs"].items():
-                      s.write(f"- `lib/{abi}/libbytelab_core.so`: **{info['status']}** (matches artifact: {info.get('matchesArtifact')})\n")
-                  for asset, st in report["manifestAssets"].items():
-                      s.write(f"- Manifest `{asset}`: **{st}** (same-APK accidental-edit check)\n")
+                      s.write(f"- `lib/{abi}/libbytelab_core.so`: **{info['status']}**\n")
           if missing:
               print(f"ERROR: APK verification failed: {missing}", file=sys.stderr)
               sys.exit(1)
           PY
 
-      - name: 10. Upload ByteLab APK artifact
+      - name: Upload ByteLab Android Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: bytelab-debug-apk
+          name: bytelab-android-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: 10b. Upload final build and integrity report
+      - name: Upload ByteLab Android Release APK (if built)
+        if: ${{ hashFiles('app/build/outputs/apk/release/*.apk') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: bytelab-android-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 30
+
+      - name: Upload build report
         uses: actions/upload-artifact@v4
         with:
           name: bytelab-build-report
           path: build-artifacts/reports/final-build-report.json
+          retention-days: 30
+
+  build-windows-cli:
+    name: Windows CLI (bytelab-cli.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native-rust -> target
+          key: windows-cli
+
+      - name: Build Windows CLI binary (bytelab-cli.exe)
+        working-directory: native-rust
+        run: cargo build --release --locked --bin bytelab-cli
+
+      - name: Smoke test bytelab-cli.exe
+        working-directory: native-rust
+        shell: pwsh
+        run: |
+          .\target\release\bytelab-cli.exe --help
+          .\target\release\bytelab-cli.exe diagnostics
+
+      - name: Append honest Windows summary
+        shell: pwsh
+        run: |
+          @"
+          ### ByteLab Windows Build
+          - Artifact: `bytelab-cli.exe` (native Rust core CLI for archive, DEX, AXML, ARSC inspection & SHA-256)
+          - Note: ByteLab's GUI is currently built with Android Jetpack Compose, so this Windows `.exe` is the standalone CLI engine rather than a full desktop GUI port.
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Upload Windows CLI (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: bytelab-windows-cli
+          path: native-rust/target/release/bytelab-cli.exe
           if-no-files-found: error
           retention-days: 30
+
+  build-ios-core:
+    name: iOS Rust Static Core (libbytelab_core.a)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable with iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native-rust -> target
+          key: ios-static-core
+
+      - name: Build iOS device & simulator static libraries
+        working-directory: native-rust
+        run: |
+          cargo rustc --lib --release --locked --target aarch64-apple-ios -- --crate-type=staticlib
+          cargo rustc --lib --release --locked --target aarch64-apple-ios-sim -- --crate-type=staticlib
+          mkdir -p ../build-artifacts/ios/device ../build-artifacts/ios/simulator
+          cp target/aarch64-apple-ios/release/libbytelab_core.a ../build-artifacts/ios/device/
+          cp target/aarch64-apple-ios-sim/release/libbytelab_core.a ../build-artifacts/ios/simulator/
+
+      - name: Append honest iOS summary
+        run: |
+          {
+            echo "### ByteLab iOS Build"
+            echo "- Artifacts: \`libbytelab_core.a\` for \`aarch64-apple-ios\` (device) and \`aarch64-apple-ios-sim\` (simulator)"
+            echo "- Note: ByteLab's UI is Android Jetpack Compose. Building an installable \`.ipa\` requires an Xcode SwiftUI or Compose Multiplatform app shell plus an Apple Developer signing certificate and provisioning profile."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload iOS Rust static core
+        uses: actions/upload-artifact@v4
+        with:
+          name: bytelab-ios-rust-core
+          path: build-artifacts/ios/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ build-bytelab, build-windows-cli, build-ios-core ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Stage release files
+        run: |
+          mkdir -p dist
+          find release-assets -type f \( -name "*.apk" -o -name "bytelab-cli.exe" -o -name "final-build-report.json" \) -exec cp {} dist/ \;
+          if [ -d "release-assets/bytelab-ios-rust-core" ]; then
+            tar -czf dist/bytelab-ios-rust-core.tar.gz -C release-assets/bytelab-ios-rust-core .
+          fi
+          ls -lh dist/
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            ## ByteLab ${{ github.ref_name }}
+
+            ### Included Artifacts
+            - **Android (`.apk`)**: Full ByteLab Jetpack Compose app with bundled Rust native core (`arm64-v8a`, `armeabi-v7a`, `x86_64`).
+            - **Windows (`bytelab-cli.exe`)**: Standalone native CLI built from ByteLab's Rust core (`diagnostics`, `sha256`, `archive`, `dex`, `axml`, `arsc`). *Note: the full GUI is Android-only right now.*
+            - **iOS (`bytelab-ios-rust-core.tar.gz`)**: Compiled `libbytelab_core.a` static libraries for `aarch64-apple-ios` and `aarch64-apple-ios-sim`. *Note: an installable signed `.ipa` requires an Xcode SwiftUI/CMP app shell and Apple signing credentials.*
+
+            Open-source MIT build. Optional anti-RE / self-decompilation examples live under `extras/anti-re-toolkit/`.

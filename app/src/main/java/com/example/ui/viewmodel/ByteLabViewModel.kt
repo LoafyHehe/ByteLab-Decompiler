@@ -33,16 +33,15 @@ import com.example.core.engine.StorageAnalysisReport
 import com.example.core.engine.NodeKind
 import com.example.core.engine.ReconstructedNode
 import com.example.core.engine.ReconstructionOutput
+import com.example.core.diagnostics.RuntimeStatus
+import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.engine.ReferenceCorpusManager
-import com.example.core.engine.SentinelDetectedException
 import com.example.core.engine.SourceProvenance
 import com.example.core.engine.WorkspacePaths
 import com.example.core.engine.apps.AndroidInstalledAppProvider
 import com.example.core.engine.apps.InstalledAppEntry
 import com.example.core.engine.backends.NativeCppBackend
 import com.example.core.integration.ShizukuAccessManager
-import com.example.core.security.SecurityManager
-import com.example.core.security.SentinelGuard
 import com.example.data.ProjectEntity
 import com.example.data.SymbolEntity
 import com.example.ui.screens.InstalledAppFilter
@@ -122,7 +121,6 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     private val resourceManager = app.resourceManager
     private val cacheManager = app.cacheManager
     private val corpusManager = app.corpusManager
-    private val securityManager = app.securityManager
     private val shizukuManager = app.shizukuManager
     private val deviceBrowser = DeviceFileBrowser(application)
     private val installedAppProvider = AndroidInstalledAppProvider(application)
@@ -132,11 +130,9 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val memoryState: StateFlow<MemorySnapshot> = resourceManager.memoryState
-    val securityState: StateFlow<SecurityManager.SecurityReport> = securityManager.securityState
+    private val _runtimeState = MutableStateFlow(RuntimeStatus.snapshot(application))
+    val runtimeState: StateFlow<RuntimeStatusReport> = _runtimeState.asStateFlow()
     val shizukuStatus: StateFlow<ShizukuAccessManager.Status> = shizukuManager.status
-
-    private val _sentinelBlockedMessage = MutableStateFlow<String?>(null)
-    val sentinelBlockedMessage: StateFlow<String?> = _sentinelBlockedMessage.asStateFlow()
 
     private val _progress = MutableStateFlow<AnalysisProgress>(AnalysisProgress.Idle)
     val progress: StateFlow<AnalysisProgress> = _progress.asStateFlow()
@@ -269,8 +265,6 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 selectProject(bundle.projectId)
                 _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
                 _statusMessage.value = "Analyzed ${bundle.displayName} (${bundle.nodes.size} nodes)"
-            } catch (se: SentinelDetectedException) {
-                triggerSentinelBlock(se.message ?: SentinelGuard.REFUSAL_MESSAGE)
             } catch (ex: Exception) {
                 _progress.value = AnalysisProgress.Error(ex.message ?: "Failed to analyze file.")
             }
@@ -979,17 +973,8 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     fun decompileInstalledApp(entry: InstalledAppEntry, onReady: () -> Unit = {}) {
         viewModelScope.launch {
             val baseFile = File(entry.primaryPackagePath)
-            if (entry.isSelfApp || entry.packageId == app.packageName) {
-                triggerSentinelBlock(SentinelGuard.REFUSAL_MESSAGE)
-                return@launch
-            }
             if (!baseFile.exists() || !baseFile.canRead()) {
                 _statusMessage.value = "Cannot read APK for ${entry.appName}."
-                return@launch
-            }
-            val sentinel = withContext(Dispatchers.IO) { SentinelGuard.scanFile(baseFile) }
-            if (sentinel.detected) {
-                triggerSentinelBlock(SentinelGuard.REFUSAL_MESSAGE)
                 return@launch
             }
 
@@ -1045,12 +1030,6 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
                 _statusMessage.value = "Analyzed ${entry.appName} (${bundle.nodes.size} nodes)"
                 onReady()
-            } catch (se: SentinelDetectedException) {
-                _installedAppsState.value = _installedAppsState.value.copy(
-                    extractingPackageId = null,
-                    extractionProgress = 0f
-                )
-                triggerSentinelBlock(se.message ?: SentinelGuard.REFUSAL_MESSAGE)
             } catch (ex: Exception) {
                 _installedAppsState.value = _installedAppsState.value.copy(
                     extractingPackageId = null,
@@ -1065,8 +1044,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Attempts self-inspection through the exact same SentinelGuard path so ByteLab verifies
-     * that self-decompilation is refused rather than bypassed.
+     * Inspects ByteLab's own installed APK (open-source MIT build allows self-inspection).
      */
     fun inspectSelfApk() {
         viewModelScope.launch {
@@ -1074,12 +1052,6 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
             val apkFile = File(sourceDir)
             if (!apkFile.exists() || !apkFile.canRead()) {
                 _progress.value = AnalysisProgress.Error("Unable to access installed APK path.")
-                return@launch
-            }
-            _progress.value = AnalysisProgress.Working("Sentinel Check", "Checking APK against ByteLab sentinel…", 0.08f)
-            val sentinel = withContext(Dispatchers.IO) { SentinelGuard.scanFile(apkFile) }
-            if (sentinel.detected || app.packageName == "com.aistudio.bytelab.kqrmzx") {
-                triggerSentinelBlock(SentinelGuard.REFUSAL_MESSAGE)
                 return@launch
             }
             val projectId = "self-bytelab"
@@ -1097,8 +1069,6 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 _lastBenchmark.value = bundle.benchmark
                 selectProject(bundle.projectId)
                 _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
-            } catch (se: SentinelDetectedException) {
-                triggerSentinelBlock(se.message ?: SentinelGuard.REFUSAL_MESSAGE)
             } catch (ex: Exception) {
                 _progress.value = AnalysisProgress.Error(ex.message ?: "Self-inspection failed.")
             }
@@ -1106,28 +1076,10 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun triggerSentinelBlock(message: String) {
-        _activeProjectId.value = null
-        _currentFolderPath.value = ""
-        _explorerNodes.value = emptyList()
-        _searchResults.value = emptyList()
-        _inspectorState.value = InspectorState()
-        _progress.value = AnalysisProgress.SentinelBlocked(message)
-        _sentinelBlockedMessage.value = message
-    }
-
-    fun acknowledgeSentinelAndReset() {
-        _sentinelBlockedMessage.value = null
-        _progress.value = AnalysisProgress.Idle
-        _activeProjectId.value = null
-        _inspectorState.value = InspectorState()
-        _currentFolderPath.value = ""
-    }
-
-    fun refreshSecurity() {
+    fun refreshRuntimeStatus() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                securityManager.refresh(force = true)
+                _runtimeState.value = RuntimeStatus.snapshot(app)
                 shizukuManager.refreshStatus()
             }
         }

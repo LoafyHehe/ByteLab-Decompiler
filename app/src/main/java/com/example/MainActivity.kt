@@ -36,7 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -77,9 +77,8 @@ import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.ExplorerOrganizer
+import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.engine.apps.InstalledAppEntry
-import com.example.core.security.SecurityManager
-import com.example.core.security.SignatureVerifier
 import com.example.ui.screens.CodeInspectorScreen
 import com.example.ui.screens.CorpusMemoryScreen
 import com.example.ui.screens.DeviceFileExplorerScreen
@@ -178,9 +177,8 @@ private fun ByteLabRoot(
         projects.firstOrNull { it.projectId == activeProjectId }
     }
     val memorySnapshot by viewModel.memoryState.collectAsStateWithLifecycle()
-    val securityReport by viewModel.securityState.collectAsStateWithLifecycle()
+    val runtimeReport by viewModel.runtimeState.collectAsStateWithLifecycle()
     val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
-    val sentinelBlockedMessage by viewModel.sentinelBlockedMessage.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     val currentFolderPath by viewModel.currentFolderPath.collectAsStateWithLifecycle()
     val explorerFilter by viewModel.explorerFilter.collectAsStateWithLifecycle()
@@ -224,7 +222,7 @@ private fun ByteLabRoot(
     }
 
     var pendingCrashReport by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
-    var showSecurityDialog by remember { mutableStateOf(false) }
+    var showRuntimeDialog by remember { mutableStateOf(false) }
     var pendingSaveApp by remember { mutableStateOf<Pair<InstalledAppEntry, Boolean>?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -275,9 +273,6 @@ private fun ByteLabRoot(
             is AnalysisProgress.Completed -> {
                 navController.navigate(RouteExplorer) { launchSingleTop = true }
             }
-            is AnalysisProgress.SentinelBlocked -> {
-                navController.popBackStack(RouteWorkbench, inclusive = false)
-            }
             else -> Unit
         }
     }
@@ -296,49 +291,18 @@ private fun ByteLabRoot(
         navController.navigate(RouteExplorer) { launchSingleTop = true }
     }
 
-    // Shared Security Posture Dialog
-    if (showSecurityDialog) {
-        SecurityPostureDialog(
-            report = securityReport,
-            onDismiss = { showSecurityDialog = false },
-            onRecheck = { viewModel.refreshSecurity() }
-        )
-    }
-
-    // Non-dismissible self-decompilation sentinel refusal dialog
-    if (sentinelBlockedMessage != null) {
-        AlertDialog(
-            onDismissRequest = { /* Intentionally non-dismissible */ },
-            properties = DialogProperties(
-                dismissOnBackPress = false,
-                dismissOnClickOutside = false
-            ),
-            icon = { Icon(Icons.Rounded.Shield, contentDescription = null, tint = AlertRose) },
-            title = { Text("Self-Inspection Blocked") },
-            text = {
-                Text(
-                    text = sentinelBlockedMessage ?: "Sorry, ByteLab cannot decompile itself.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.acknowledgeSentinelAndReset()
-                        navController.popBackStack(RouteWorkbench, inclusive = false)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AlertRose),
-                    modifier = Modifier.testTag("sentinel_return_button")
-                ) {
-                    Text("Return to Local")
-                }
-            }
+    // Native Core & Runtime Info Dialog
+    if (showRuntimeDialog) {
+        RuntimeInfoDialog(
+            report = runtimeReport,
+            onDismiss = { showRuntimeDialog = false },
+            onRecheck = { viewModel.refreshRuntimeStatus() }
         )
     }
 
     // On-device crash log dialog for users without ADB/USB debugging
     val crashText = pendingCrashReport
-    if (crashText != null && sentinelBlockedMessage == null) {
+    if (crashText != null) {
         AlertDialog(
             onDismissRequest = {
                 CrashReporter.clearLastCrash(context)
@@ -429,7 +393,7 @@ private fun ByteLabRoot(
                         activeProjectId = activeProjectId,
                         memorySnapshot = memorySnapshot,
                         progress = progress,
-                        securityReport = securityReport,
+                        runtimeReport = runtimeReport,
                         shizukuStatus = shizukuStatus,
                         fileSizeUnit = fileSizeUnit,
                         onOpenDocumentClick = { openDocLauncher.launch(arrayOf("*/*")) },
@@ -442,9 +406,9 @@ private fun ByteLabRoot(
                         onDismissProgress = { viewModel.dismissProgress() },
                         onRefreshAll = {
                             viewModel.refreshMemory()
-                            viewModel.refreshSecurity()
+                            viewModel.refreshRuntimeStatus()
                         },
-                        onOpenSecurityDialog = { showSecurityDialog = true },
+                        onOpenRuntimeDialog = { showRuntimeDialog = true },
                         onRequestShizuku = { viewModel.requestShizukuPermission() },
                         onOpenExplorer = { filter -> openExplorerWith(filter) },
                         onOpenSearch = {
@@ -755,13 +719,13 @@ private fun ByteLabRoot(
                     SettingsScreen(
                         isDarkTheme = isDarkTheme,
                         fileSizeUnit = fileSizeUnit,
-                        securityReport = securityReport,
+                        runtimeReport = runtimeReport,
                         shizukuStatus = shizukuStatus,
                         hasLastCrashLog = CrashReporter.readLastCrash(context) != null,
                         onBack = { navController.popBackStack() },
                         onToggleDarkTheme = onToggleDarkTheme,
                         onCycleFileSizeUnit = onCycleFileSizeUnit,
-                        onOpenSecurityDialog = { showSecurityDialog = true },
+                        onOpenRuntimeDialog = { showRuntimeDialog = true },
                         onRequestShizuku = { viewModel.requestShizukuPermission() },
                         onClearCaches = { viewModel.clearCaches() },
                         onViewCrashLog = {
@@ -794,22 +758,18 @@ private fun ByteLabRoot(
 }
 
 @Composable
-private fun SecurityPostureDialog(
-    report: SecurityManager.SecurityReport,
+private fun RuntimeInfoDialog(
+    report: RuntimeStatusReport,
     onDismiss: () -> Unit,
     onRecheck: () -> Unit
 ) {
-    val secColor = when (report.level) {
-        SecurityManager.SecurityLevel.NORMAL -> ProvenanceEmerald
-        SecurityManager.SecurityLevel.WARNING -> SignalAmber
-        SecurityManager.SecurityLevel.CRITICAL -> AlertRose
-    }
+    val accent = if (report.nativeCoreLoaded) ProvenanceEmerald else CxIndigo
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.Shield, contentDescription = null, tint = secColor)
-                Text("Security Posture: ${report.level.label}")
+                Icon(Icons.Rounded.Memory, contentDescription = null, tint = accent)
+                Text("Native Core & Runtime")
             }
         },
         text = {
@@ -823,22 +783,12 @@ private fun SecurityPostureDialog(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "1. Packaged Asset Hashes: ${report.assetHashSummary}",
+                    text = "Package: ${report.packageName}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "2. Release Signing Cert: ${report.releaseCertSummary}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (report.pinStatus == SignatureVerifier.PinStatus.RELEASE_PIN_VERIFIED) ProvenanceEmerald else SignalAmber
-                )
-                Text(
-                    text = "3. Native Library Presence: ${report.nativeLibSummary}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "4. Runtime Indicators: ${report.runtimeIndicatorSummary}",
+                    text = "Supported ABIs: ${if (report.supportedAbis.isEmpty()) "unknown" else report.supportedAbis.joinToString(", ")}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -847,27 +797,11 @@ private fun SecurityPostureDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (report.certDigests.isNotEmpty()) {
-                    Text(
-                        text = "Signer SHA-256: ${report.certDigests.first().take(20)}…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CxIndigo
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.dp))
-                Text("Evidence:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                report.reasons.forEach { reason ->
-                    Text(
-                        text = "• $reason",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = report.disclaimer,
+                    text = "Open-source MIT build: self-decompilation and anti-RE checks are disabled in ByteLab. Reusable examples live under extras/anti-re-toolkit/.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                 )
             }
         },

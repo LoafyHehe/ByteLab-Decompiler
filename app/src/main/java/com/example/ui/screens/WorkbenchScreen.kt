@@ -101,12 +101,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.R
+import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.LibrarySection
 import com.example.core.engine.MemorySnapshot
 import com.example.core.integration.ShizukuAccessManager
-import com.example.core.security.SecurityManager
 import com.example.data.ProjectEntity
 import com.example.ui.components.CxCircleActionTile
 import com.example.ui.components.CxFolderIcon
@@ -148,7 +148,7 @@ fun WorkbenchScreen(
     activeProjectId: String?,
     memorySnapshot: MemorySnapshot,
     progress: AnalysisProgress,
-    securityReport: SecurityManager.SecurityReport,
+    runtimeReport: RuntimeStatusReport,
     shizukuStatus: ShizukuAccessManager.Status,
     fileSizeUnit: String,
     onOpenDocumentClick: () -> Unit,
@@ -157,7 +157,7 @@ fun WorkbenchScreen(
     onDeleteProject: (String) -> Unit,
     onDismissProgress: () -> Unit,
     onRefreshAll: () -> Unit,
-    onOpenSecurityDialog: () -> Unit,
+    onOpenRuntimeDialog: () -> Unit,
     onRequestShizuku: () -> Unit,
     onOpenExplorer: (ExplorerFilter?) -> Unit,
     onOpenSearch: () -> Unit,
@@ -251,9 +251,9 @@ fun WorkbenchScreen(
                                 onDismissRequest = { menuExpanded = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Security Posture") },
-                                    leadingIcon = { Icon(Icons.Rounded.Shield, contentDescription = null) },
-                                    onClick = { menuExpanded = false; onOpenSecurityDialog() }
+                                    text = { Text("Native Core & Runtime") },
+                                    leadingIcon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenRuntimeDialog() }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Memory & Corpus") },
@@ -290,10 +290,10 @@ fun WorkbenchScreen(
                                 project = activeProject,
                                 onOpenClick = onOpenDeviceExplorer
                             )
-                            else -> HeroSecurityPage(
-                                securityReport = securityReport,
+                            else -> HeroRuntimePage(
+                                runtimeReport = runtimeReport,
                                 shizukuStatus = shizukuStatus,
-                                onCheckClick = onOpenSecurityDialog
+                                onCheckClick = onOpenRuntimeDialog
                             )
                         }
                     }
@@ -373,7 +373,7 @@ fun WorkbenchScreen(
             }
         }
 
-        // Active analysis / error / sentinel status banner (only visible when active)
+        // Active analysis or error status banner (only visible when active)
         item(key = "progress") {
             AnimatedVisibility(visible = progress !is AnalysisProgress.Idle) {
                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -464,28 +464,6 @@ fun WorkbenchScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = ProvenanceEmerald,
                                         fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                        is AnalysisProgress.SentinelBlocked -> {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                color = AlertRose.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, AlertRose.copy(alpha = 0.45f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = AlertRose, modifier = Modifier.size(18.dp))
-                                    Text(
-                                        text = progress.message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AlertRose,
-                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
@@ -717,10 +695,10 @@ fun WorkbenchScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             CxCircleActionTile(
-                                label = "Security",
-                                icon = Icons.Rounded.Shield,
+                                label = "Runtime",
+                                icon = Icons.Rounded.Memory,
                                 circleColor = CxTileIndigo,
-                                onClick = onOpenSecurityDialog,
+                                onClick = onOpenRuntimeDialog,
                                 modifier = Modifier.weight(1f).testTag("security_status_chip")
                             )
                             CxCircleActionTile(
@@ -967,19 +945,14 @@ private fun HeroWorkspacePage(
 }
 
 @Composable
-private fun HeroSecurityPage(
-    securityReport: SecurityManager.SecurityReport,
+private fun HeroRuntimePage(
+    runtimeReport: RuntimeStatusReport,
     shizukuStatus: ShizukuAccessManager.Status,
     onCheckClick: () -> Unit
 ) {
-    val total = securityReport.manifestTotalCount.coerceAtLeast(1)
-    val ok = securityReport.manifestVerifiedCount.coerceIn(0, total)
-    val fraction = if (securityReport.manifestTotalCount > 0) ok.toFloat() / total.toFloat() else 0.5f
-    val headline = when (securityReport.level) {
-        SecurityManager.SecurityLevel.NORMAL -> "OK"
-        SecurityManager.SecurityLevel.WARNING -> "WARN"
-        SecurityManager.SecurityLevel.CRITICAL -> "CRIT"
-    }
+    val fraction = if (runtimeReport.nativeCoreLoaded) 1.0f else 0.65f
+    val headline = if (runtimeReport.nativeCoreLoaded) "RUST" else "JVM"
+    val primaryAbi = runtimeReport.supportedAbis.firstOrNull() ?: "universal"
 
     Row(
         modifier = Modifier
@@ -990,16 +963,16 @@ private fun HeroSecurityPage(
         CxStorageRing(
             fraction = fraction,
             centerHeadline = headline,
-            centerTitle = "Integrity",
-            centerSubtitle = if (securityReport.nativeCoreLoaded) "Rust active" else "Kotlin path"
+            centerTitle = "Runtime",
+            centerSubtitle = if (runtimeReport.nativeCoreLoaded) "Rust active" else "Kotlin path"
         )
         Spacer(modifier = Modifier.width(18.dp))
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            HeroStatLine("Assets", "$ok / ${securityReport.manifestTotalCount}")
-            HeroStatLine("Native", if (securityReport.nativeCoreLoaded) "Loaded" else "Fallback")
+            HeroStatLine("Build", if (runtimeReport.isDebugBuild) "Debug" else "Release")
+            HeroStatLine("ABI", primaryAbi)
             HeroStatLine(
                 "Shizuku",
                 if (shizukuStatus == ShizukuAccessManager.Status.SERVICE_CONNECTED) "Ready" else "SAF"

@@ -25,8 +25,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.integration.ShizukuAccessManager
-import com.example.core.security.SecurityManager
 import com.example.ui.components.CxTopBar
 import com.example.ui.components.bounceClick
 
@@ -37,13 +37,13 @@ import com.example.ui.components.bounceClick
 fun SettingsScreen(
     isDarkTheme: Boolean,
     fileSizeUnit: String,
-    securityReport: SecurityManager.SecurityReport,
+    runtimeReport: RuntimeStatusReport,
     shizukuStatus: ShizukuAccessManager.Status,
     hasLastCrashLog: Boolean,
     onBack: () -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onCycleFileSizeUnit: () -> Unit,
-    onOpenSecurityDialog: () -> Unit,
+    onOpenRuntimeDialog: () -> Unit,
     onRequestShizuku: () -> Unit,
     onClearCaches: () -> Unit,
     onViewCrashLog: () -> Unit,
@@ -88,11 +88,11 @@ fun SettingsScreen(
             )
 
             SettingsDivider()
-            SettingsSectionHeader("Security & Native")
+            SettingsSectionHeader("Runtime & Native")
             SettingsRow(
-                title = "Integrity & security posture",
-                subtitle = "${securityReport.level.label} • ${if (securityReport.nativeCoreLoaded) "Rust native core active" else "Kotlin fallback"}",
-                onClick = onOpenSecurityDialog,
+                title = "Native core & runtime",
+                subtitle = "${if (runtimeReport.isDebugBuild) "Debug" else "Release"} • ${if (runtimeReport.nativeCoreLoaded) "Rust native core active" else "Kotlin fallback"}",
+                onClick = onOpenRuntimeDialog,
                 testTag = "settings_security_row"
             )
             SettingsRow(

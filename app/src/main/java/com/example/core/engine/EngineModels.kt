@@ -274,6 +274,5 @@ sealed interface AnalysisProgress {
     data object Idle : AnalysisProgress
     data class Working(val stage: String, val detail: String, val fraction: Float) : AnalysisProgress
     data class Error(val message: String) : AnalysisProgress
-    data class SentinelBlocked(val message: String) : AnalysisProgress
     data class Completed(val projectId: String, val projectName: String) : AnalysisProgress
 }

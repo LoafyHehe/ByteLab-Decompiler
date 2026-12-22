@@ -2,7 +2,6 @@ package com.example.core.engine
 
 import android.content.Context
 import android.net.Uri
-import com.example.core.security.SentinelGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -13,11 +12,6 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
-
-class SentinelDetectedException(
-    message: String = SentinelGuard.REFUSAL_MESSAGE,
-    val detail: String = ""
-) : SecurityException(message)
 
 /**
  * Primary orchestrator for ByteLab's multi-backend, ultra-low-memory source reconstruction pipeline.
@@ -150,19 +144,6 @@ class SourceReconstructionEngine(
                 val startMs = System.currentTimeMillis()
                 val idleHeapKb = ResourceManager.measureUsedHeapKb()
                 val tempDexDir = File(projectDir, "dex_cache").apply { mkdirs() }
-
-                // Enforce independent self-decompilation sentinel check BEFORE any indexing
-                onProgress(AnalysisProgress.Working("Sentinel Check", "Verifying target is not ByteLab…", 0.14f))
-                val sentinel = SentinelGuard.scanFile(localFile)
-                if (sentinel.detected) {
-                    tempDexDir.deleteRecursively()
-                    if (deleteDirOnFailure) projectDir.deleteRecursively()
-                    val scanner = if (sentinel.usedNativeScanner) "native" else "kotlin"
-                    throw SentinelDetectedException(
-                        message = SentinelGuard.REFUSAL_MESSAGE,
-                        detail = "Matched via $scanner (${sentinel.matchedLocation})"
-                    )
-                }
 
                 jobContext.ensureActive()
                 val fileSize = precomputedSize ?: localFile.length()
@@ -954,10 +935,6 @@ class SourceReconstructionEngine(
             File(projectDir, "dex_cache").deleteRecursively()
             if (deleteDirOnFailure) projectDir.deleteRecursively()
             throw ce
-        } catch (se: SentinelDetectedException) {
-            File(projectDir, "dex_cache").deleteRecursively()
-            if (deleteDirOnFailure) projectDir.deleteRecursively()
-            throw se
         } catch (t: Throwable) {
             if (deleteDirOnFailure) projectDir.deleteRecursively()
             throw t

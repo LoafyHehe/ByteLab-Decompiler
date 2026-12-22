@@ -86,6 +86,20 @@ cd native-rust
 cargo test --locked
 ```
 
+## Multi-platform builds & releases
+
+GitHub Actions (`.github/workflows/build-apk.yml`) runs parallel cached builds and publishes a GitHub Release when pushing a `v*` tag:
+
+| Platform | Artifact | Status |
+|---|---|---|
+| Android | `.apk` (debug, plus signed release if signing secrets are configured) | Full Jetpack Compose app with bundled Rust core (`arm64-v8a`, `armeabi-v7a`, `x86_64`) |
+| Windows | `bytelab-cli.exe` | Standalone CLI built from the Rust core (`diagnostics`, `sha256`, `archive`, `dex`, `axml`, `arsc`); the GUI is Android-only |
+| iOS | `libbytelab_core.a` (`bytelab-ios-rust-core.tar.gz`) | Compiled static library for `aarch64-apple-ios` and `aarch64-apple-ios-sim`; an installable signed `.ipa` requires an Xcode SwiftUI/CMP app shell and Apple signing credentials |
+
+## Optional anti-RE toolkit
+
+Because ByteLab is open source under MIT, active self-decompilation blocking and anti-RE checks have been removed from the app itself and archived under [`extras/anti-re-toolkit/`](extras/anti-re-toolkit/) for anyone who wants to freely reuse those patterns in their own projects.
+
 ## Limitations
 
 Compiled binaries rarely contain enough information to reproduce their exact original source. Comments, local variable names, formatting and other details may already be gone.
@@ -106,4 +120,4 @@ This notice does not add restrictions to the MIT License or replace its terms. I
 
 ## License
 
-ByteLab is licensed under the [MIT License](LICENSE). See [NOTICE](NOTICE) for project attribution and the AI usage notice.
+ByteLab is licensed under the [MIT License](LICENSE). See [NOTICE](NOTICE.md) for project attribution and the AI usage notice.

@@ -53,7 +53,7 @@ class AndroidInstalledAppProvider(
         for (ri in resolveInfos) {
             ri.activityInfo?.packageName?.let { resolvedPackages.add(it) }
         }
-        // Always include ByteLab itself so SentinelGuard self-check remains testable
+        // Always include ByteLab itself so users can inspect or extract it freely
         resolvedPackages.add(context.packageName)
 
         val entries = ArrayList<InstalledAppEntry>(resolvedPackages.size)

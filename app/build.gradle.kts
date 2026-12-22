@@ -1,80 +1,4 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
-import java.security.MessageDigest
-import org.gradle.api.DefaultTask
-import org.gradle.api.GradleException
-import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.provider.Property
-import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputFile
-import org.gradle.api.tasks.OutputFile
-import org.gradle.api.tasks.TaskAction
-
-abstract class VerifyReleaseCertPinTask : DefaultTask() {
-  @get:Input
-  abstract val pinValue: Property<String>
-
-  @TaskAction
-  fun verify() {
-    val tokens = pinValue.get()
-      .split(',', ';', ' ', '\n', '\r', '\t')
-      .map { it.replace(":", "").trim().lowercase() }
-      .filter { it.isNotEmpty() }
-    val valid = tokens.filter { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
-    if (valid.isEmpty()) {
-      throw GradleException(
-        "BYTELAB_RELEASE_CERT_SHA256 is not configured with a valid 64-hex SHA-256 certificate digest. " +
-          "Set -PBYTELAB_RELEASE_CERT_SHA256=... or env var BYTELAB_RELEASE_CERT_SHA256 before building a release artifact."
-      )
-    }
-  }
-}
-
-abstract class GenerateIntegrityManifestTask : DefaultTask() {
-  @get:InputFile
-  abstract val corpusIndexFile: RegularFileProperty
-
-  @get:InputFile
-  abstract val sentinelMarkerFile: RegularFileProperty
-
-  @get:OutputFile
-  abstract val outputManifest: RegularFileProperty
-
-  private fun sha256Hex(file: java.io.File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-      val buf = ByteArray(8192)
-      while (true) {
-        val n = input.read(buf)
-        if (n <= 0) break
-        digest.update(buf, 0, n)
-      }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-  }
-
-  @TaskAction
-  fun generate() {
-    val corpusHash = sha256Hex(corpusIndexFile.get().asFile)
-    val sentinelHash = sha256Hex(sentinelMarkerFile.get().asFile)
-    val outFile = outputManifest.get().asFile
-    outFile.parentFile?.mkdirs()
-    outFile.writeText(
-      buildString {
-        appendLine("{")
-        appendLine("  \"schemaVersion\": 1,")
-        appendLine("  \"generatedBy\": \"gradle:generateIntegrityManifest\",")
-        appendLine("  \"assets\": {")
-        appendLine("    \"bytelab_sentinel.marker\": \"$sentinelHash\",")
-        appendLine("    \"reference-corpus/corpus-index.json\": \"$corpusHash\"")
-        appendLine("  },")
-        appendLine("  \"optionalNativeLibs\": [")
-        appendLine("    \"libbytelab_core.so\"")
-        appendLine("  ]")
-        appendLine("}")
-      }
-    )
-  }
-}
 
 plugins {
   alias(libs.plugins.android.application)
@@ -205,24 +129,6 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
-
-val verifyReleaseCertPin = tasks.register<VerifyReleaseCertPinTask>("verifyReleaseCertPin") {
-  pinValue.set(releaseCertSha256Raw)
-}
-
-val generateIntegrityManifest = tasks.register<GenerateIntegrityManifestTask>("generateIntegrityManifest") {
-  corpusIndexFile.set(layout.projectDirectory.file("src/main/assets/reference-corpus/corpus-index.json"))
-  sentinelMarkerFile.set(layout.projectDirectory.file("src/main/assets/bytelab_sentinel.marker"))
-  outputManifest.set(layout.projectDirectory.file("src/main/assets/integrity-manifest.json"))
-}
-
-tasks.matching { it.name == "mergeDebugAssets" || it.name == "mergeReleaseAssets" }.configureEach {
-  dependsOn(generateIntegrityManifest)
-}
-
-tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
-  dependsOn(verifyReleaseCertPin)
-}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

@@ -16,13 +16,10 @@ import com.example.core.engine.StreamingProjectExporter
 import com.example.core.engine.backends.GodotBackend
 import com.example.core.engine.backends.NativeCppBackend
 import com.example.core.engine.backends.ReactNativeBackend
+import com.example.core.diagnostics.RuntimeStatus
+import com.example.core.engine.ReferenceCorpusManager
+import com.example.core.engine.ResourceManager
 import com.example.core.engine.backends.UnityBackend
-import com.example.core.security.DebugDetector
-import com.example.core.security.IntegrityChecker
-import com.example.core.security.SecurityManager
-import com.example.core.security.SentinelGuard
-import com.example.core.security.SignatureVerifier
-import com.example.core.security.TamperDetector
 import com.example.data.ByteLabDatabase
 import com.example.data.ByteLabRepository
 import com.example.data.SymbolEntity
@@ -70,59 +67,31 @@ class ByteLabExtendedTest {
     }
 
     @Test
-    fun `sentinel guard detects marker in raw file across chunk boundary`() {
-        val f = File(tempDir, "split.bin")
-        val prefix = ByteArray(64 * 1024 - 10) { 'X'.code.toByte() }
-        val marker = SentinelGuard.SENTINEL_MARKER.toByteArray(Charsets.US_ASCII)
-        val suffix = ByteArray(1024) { 'Z'.code.toByte() }
-        f.writeBytes(prefix + marker + suffix)
-
-        val res = SentinelGuard.scanFile(f)
-        assertTrue("Expected sentinel to be detected across 64KB chunk boundary", res.detected)
-        assertEquals("Sorry, ByteLab cannot decompile itself.", SentinelGuard.REFUSAL_MESSAGE)
-    }
-
-    @Test
-    fun `sentinel guard detects marker inside multidex APK classes2 dex`() {
-        val apk = File(tempDir, "multidex_self.apk")
-        ZipOutputStream(apk.outputStream()).use { zos ->
-            zos.putNextEntry(ZipEntry("classes.dex"))
-            zos.write("clean primary dex".toByteArray())
-            zos.closeEntry()
-            zos.putNextEntry(ZipEntry("classes2.dex"))
-            zos.write(("payload " + SentinelGuard.SENTINEL_MARKER + " tail").toByteArray())
-            zos.closeEntry()
-        }
-        val res = SentinelGuard.scanFile(apk)
-        assertTrue(res.detected)
-        assertEquals("classes2.dex", res.matchedLocation)
-
-        val cleanApk = File(tempDir, "clean.apk")
-        ZipOutputStream(cleanApk.outputStream()).use { zos ->
-            zos.putNextEntry(ZipEntry("classes.dex"))
-            zos.write("ordinary app dex bytes".toByteArray())
-            zos.closeEntry()
-        }
-        assertFalse(SentinelGuard.scanFile(cleanApk).detected)
-    }
-
-    @Test
-    fun `security modules produce structured report without crashing on Robolectric`() {
+    fun `open-source build allows analyzing archive containing legacy sentinel marker`() = runTest {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val mgr = SecurityManager(context = ctx)
-        val report = mgr.refresh(force = true)
-        assertNotNull(report.level)
-        assertTrue(report.reasons.isNotEmpty())
-        assertTrue(report.disclaimer.contains("defense-in-depth"))
+        val cache = CacheManager(spillDir = null)
+        val resMgr = ResourceManager(ctx, cache)
+        val corpus = ReferenceCorpusManager(ctx)
+        val engine = SourceReconstructionEngine(ctx, cache, resMgr, corpus)
 
-        val dbg = DebugDetector().inspect(ctx)
-        assertNotNull(dbg)
-        val sig = SignatureVerifier().verifyInstalledApp(ctx)
-        assertNotNull(sig)
-        val integrity = IntegrityChecker(SignatureVerifier()).check(ctx)
-        assertNotNull(integrity)
-        val tamper = TamperDetector().evaluate(ctx, integrity, dbg)
-        assertNotNull(tamper.severity)
+        val apk = File(tempDir, "legacy_marker.apk")
+        ZipOutputStream(apk.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("assets/bytelab_sentinel.marker"))
+            zos.write("BYTELAB_SENTINEL_V1::7c9e2b4a8f10d63e5a9b1c4f8e2d7a05b3c6e9f1a4d8b2c7".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("assets/hello.txt"))
+            zos.write("open source".toByteArray())
+            zos.closeEntry()
+        }
+
+        val bundle = engine.analyzeLocalFile(
+            displayName = "legacy_marker.apk",
+            localFile = apk,
+            projectDir = File(tempDir, "proj").apply { mkdirs() }
+        )
+        assertTrue(bundle.entryCount >= 2)
+        val runtime = RuntimeStatus.snapshot(ctx)
+        assertEquals(ctx.packageName, runtime.packageName)
     }
 
     @Test

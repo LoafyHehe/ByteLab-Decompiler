@@ -22,12 +22,8 @@ import com.example.core.engine.backends.ReactNativeBackend
 import com.example.core.engine.backends.UnityBackend
 import com.example.core.integration.ByteLabShizukuUserService
 import com.example.core.integration.ShizukuAccessManager
+import com.example.core.diagnostics.RuntimeStatus
 import com.example.core.nativecore.NativeBridge
-import com.example.core.security.DebugDetector
-import com.example.core.security.IntegrityChecker
-import com.example.core.security.SecurityManager
-import com.example.core.security.SignatureVerifier
-import com.example.core.security.TamperDetector
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -141,125 +137,14 @@ class ByteLabIntegrationTest {
     }
 
     @Test
-    fun `release certificate pin parser and status evaluation cover all rotation cases`() {
-        val pinA = "aa".repeat(32)
-        val pinB = "BB:".repeat(31) + "BB"
-        val parsed = SignatureVerifier.parseCertDigestPins("$pinA, $pinB, invalid-short")
-        assertEquals(setOf("aa".repeat(32), "bb".repeat(32)), parsed)
-
-        // Release build without pin -> explicit RELEASE PIN NOT CONFIGURED
-        val unpinnedRelease = SignatureVerifier(emptySet()).evaluateDigests(
-            packageName = "com.aistudio.bytelab.kqrmzx",
-            isDebugBuild = false,
-            installedDigests = listOf(pinA)
-        )
-        assertEquals(SignatureVerifier.PinStatus.RELEASE_PIN_NOT_CONFIGURED, unpinnedRelease.pinStatus)
-        assertNull(unpinnedRelease.matchesExpectedRelease)
-        assertTrue(unpinnedRelease.notes.any { it.contains("RELEASE PIN NOT CONFIGURED") })
-
-        // Debug build without pin -> DEBUG_UNPINNED
-        val unpinnedDebug = SignatureVerifier(emptySet()).evaluateDigests(
-            packageName = "com.aistudio.bytelab.kqrmzx",
-            isDebugBuild = true,
-            installedDigests = listOf(pinA)
-        )
-        assertEquals(SignatureVerifier.PinStatus.DEBUG_UNPINNED, unpinnedDebug.pinStatus)
-
-        // Rotation pin matches second digest -> RELEASE_PIN_VERIFIED
-        val verified = SignatureVerifier(parsed).evaluateDigests(
-            packageName = "com.aistudio.bytelab.kqrmzx",
-            isDebugBuild = false,
-            installedDigests = listOf("bb".repeat(32))
-        )
-        assertEquals(SignatureVerifier.PinStatus.RELEASE_PIN_VERIFIED, verified.pinStatus)
-        assertEquals(true, verified.matchesExpectedRelease)
-
-        // Wrong signer -> RELEASE_PIN_MISMATCH
-        val mismatched = SignatureVerifier(parsed).evaluateDigests(
-            packageName = "com.aistudio.bytelab.kqrmzx",
-            isDebugBuild = false,
-            installedDigests = listOf("cc".repeat(32))
-        )
-        assertEquals(SignatureVerifier.PinStatus.RELEASE_PIN_MISMATCH, mismatched.pinStatus)
-        assertEquals(false, mismatched.matchesExpectedRelease)
-    }
-
-    @Test
-    fun `integrity manifest verification detects modified missing assets and ABI native lib status`() {
-        val manifestJson = """
-            {
-              "schemaVersion": 1,
-              "assets": {
-                "bytelab_sentinel.marker": "${"11".repeat(32)}",
-                "reference-corpus/corpus-index.json": "${"22".repeat(32)}"
-              },
-              "optionalNativeLibs": ["libbytelab_core.so"]
-            }
-        """.trimIndent()
-        val parsed = IntegrityChecker.parseManifest(manifestJson)
-        assertNotNull(parsed)
-        assertEquals(2, parsed!!.assets.size)
-
-        val results = IntegrityChecker.verifyManifestAssets(
-            expectedHashes = parsed.assets,
-            actualHashes = mapOf(
-                "bytelab_sentinel.marker" to "99".repeat(32), // modified
-                "reference-corpus/corpus-index.json" to null   // missing
-            )
-        )
-        val byPath = results.associateBy { it.assetPath }
-        assertEquals(IntegrityChecker.AssetStatus.MODIFIED, byPath["bytelab_sentinel.marker"]?.status)
-        assertEquals(IntegrityChecker.AssetStatus.MISSING, byPath["reference-corpus/corpus-index.json"]?.status)
-
-        // TamperDetector escalates modified/missing manifest assets to HIGH
-        val fakeSig = SignatureVerifier.SignatureReport(
-            packageName = ctx.packageName,
-            isDebugBuild = true,
-            certSha256Digests = emptyList(),
-            hasMultipleSigners = false,
-            matchesExpectedRelease = null,
-            notes = emptyList(),
-            pinStatus = SignatureVerifier.PinStatus.DEBUG_UNPINNED
-        )
-        val integrityReport = IntegrityChecker.IntegrityReport(
-            signatureReport = fakeSig,
-            sourceApkReadable = true,
-            sourceApkSizeBytes = 1000L,
-            corpusAssetPresent = true,
-            corpusAssetSha256 = "22".repeat(32),
-            sentinelAssetPresent = true,
-            nativeLibsChecked = 0,
-            nativeCoreLoaded = false,
-            issues = emptyList(),
-            isIntact = false,
-            manifestPresent = true,
-            manifestAssetResults = results,
-            nativeLibAbiStatus = IntegrityChecker.NativeLibAbiStatus.OPTIONAL_UNAVAILABLE
-        )
-        val tamper = TamperDetector().evaluate(ctx, integrityReport, DebugDetector().inspect(ctx))
-        assertEquals(TamperDetector.Severity.HIGH, tamper.severity)
-        assertTrue(tamper.suspiciousSignals.any { it.contains("bytelab_sentinel.marker") })
-        assertTrue(tamper.suspiciousSignals.any { it.contains("corpus-index.json") })
-
-        // ABI native library presence checks
-        val optional = IntegrityChecker.verifyNativeLibPresence(
-            zipEntryNames = listOf("classes.dex", "lib/arm64-v8a/libandroidx.graphics.path.so"),
-            supportedAbis = arrayOf("arm64-v8a", "x86_64")
-        )
-        assertEquals(IntegrityChecker.NativeLibAbiStatus.OPTIONAL_UNAVAILABLE, optional.status)
-
-        val mismatchAbi = IntegrityChecker.verifyNativeLibPresence(
-            zipEntryNames = listOf("lib/armeabi-v7a/libbytelab_core.so"),
-            supportedAbis = arrayOf("arm64-v8a")
-        )
-        assertEquals(IntegrityChecker.NativeLibAbiStatus.MISSING_FOR_RUNNING_ABI, mismatchAbi.status)
-
-        val verifiedAbi = IntegrityChecker.verifyNativeLibPresence(
-            zipEntryNames = listOf("lib/arm64-v8a/libbytelab_core.so", "lib/x86_64/libbytelab_core.so"),
-            supportedAbis = arrayOf("arm64-v8a")
-        )
-        assertEquals(IntegrityChecker.NativeLibAbiStatus.VERIFIED, verifiedAbi.status)
-        assertEquals(listOf("arm64-v8a"), verifiedAbi.matchedAbis)
+    fun `runtime status snapshot returns honest native core diagnostics`() {
+        val status = RuntimeStatus.snapshot(ctx)
+        assertEquals(ctx.packageName, status.packageName)
+        assertTrue(status.checkedAtMs > 0L)
+        if (!NativeBridge.isAvailable) {
+            assertFalse(status.nativeCoreLoaded)
+            assertTrue(status.executedNativeOps.isEmpty())
+        }
     }
 
     @Test
@@ -294,7 +179,7 @@ class ByteLabIntegrationTest {
     }
 
     @Test
-    fun `shizuku user service blocks sensitive roots and security report distinguishes four layers`() {
+    fun `shizuku user service blocks sensitive roots`() {
         val blockedPaths = listOf(
             "",
             "relative/path.apk",
@@ -314,14 +199,6 @@ class ByteLabIntegrationTest {
         }
         assertNotNull(ByteLabShizukuUserService.validatePath("/data/app/com.demo.sample/base.apk"))
         assertNotNull(ByteLabShizukuUserService.validatePath("/storage/emulated/0/Download/sample.apk"))
-
-        val secReport = SecurityManager(ctx).refresh(force = true)
-        assertTrue(secReport.assetHashSummary.isNotBlank())
-        assertTrue(secReport.releaseCertSummary.isNotBlank())
-        assertTrue(secReport.nativeLibSummary.isNotBlank())
-        assertTrue(secReport.runtimeIndicatorSummary.isNotBlank())
-        assertTrue(secReport.disclaimer.contains("same APK"))
-        assertTrue(secReport.disclaimer.contains("accidental modification"))
     }
 
     @Test

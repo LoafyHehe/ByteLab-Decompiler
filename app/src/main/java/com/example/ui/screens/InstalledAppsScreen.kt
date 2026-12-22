@@ -198,9 +198,9 @@ fun InstalledAppsScreen(
                     }
                     if (app.isSelfApp) {
                         Text(
-                            text = "Note: ByteLab's SentinelGuard blocks self-decompilation when selected.",
+                            text = "Open-source build: ByteLab can be freely extracted and inspected.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = SignalAmber
+                            color = ProvenanceEmerald
                         )
                     }
                 }

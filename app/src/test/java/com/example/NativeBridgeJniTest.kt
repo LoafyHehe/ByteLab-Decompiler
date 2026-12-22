@@ -1,7 +1,6 @@
 package com.example
 
 import com.example.core.nativecore.NativeBridge
-import com.example.core.security.SentinelGuard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -25,6 +24,10 @@ import java.util.zip.ZipOutputStream
  * - In Rust-less environments, Assume skips these tests honestly rather than faking a pass.
  */
 class NativeBridgeJniTest {
+
+    private companion object {
+        const val TEST_SENTINEL_MARKER = "BYTELAB_SENTINEL_V1::7c9e2b4a8f10d63e5a9b1c4f8e2d7a05b3c6e9f1a4d8b2c7"
+    }
 
     @get:Rule
     val temp = TemporaryFolder()
@@ -59,10 +62,10 @@ class NativeBridgeJniTest {
         val hit = temp.newFile("hit.apk")
         ZipOutputStream(hit.outputStream()).use { zos ->
             zos.putNextEntry(ZipEntry("classes2.dex"))
-            zos.write(("abc" + SentinelGuard.SENTINEL_MARKER + "xyz").toByteArray(Charsets.US_ASCII))
+            zos.write(("abc" + TEST_SENTINEL_MARKER + "xyz").toByteArray(Charsets.US_ASCII))
             zos.closeEntry()
         }
-        assertEquals(true, NativeBridge.scanFileForSentinel(hit.absolutePath, SentinelGuard.SENTINEL_MARKER))
+        assertEquals(true, NativeBridge.scanFileForSentinel(hit.absolutePath, TEST_SENTINEL_MARKER))
 
         val clean = temp.newFile("clean.apk")
         ZipOutputStream(clean.outputStream()).use { zos ->
@@ -70,7 +73,7 @@ class NativeBridgeJniTest {
             zos.write("ordinary app".toByteArray(Charsets.US_ASCII))
             zos.closeEntry()
         }
-        assertEquals(false, NativeBridge.scanFileForSentinel(clean.absolutePath, SentinelGuard.SENTINEL_MARKER))
+        assertEquals(false, NativeBridge.scanFileForSentinel(clean.absolutePath, TEST_SENTINEL_MARKER))
         assertTrue(NativeBridge.executedNativeOperations().contains("sentinel"))
     }
 
