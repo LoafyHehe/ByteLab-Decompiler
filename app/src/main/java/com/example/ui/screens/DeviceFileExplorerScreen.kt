@@ -119,6 +119,8 @@ import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.DeviceFileEntry
 import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.DeviceSortMode
+import com.example.core.engine.FileDateFilter
+import com.example.core.engine.FileSizeFilter
 import com.example.core.engine.FolderBookmark
 import com.example.core.engine.LibrarySection
 import com.example.core.engine.MountedTree
@@ -186,6 +188,8 @@ fun DeviceFileExplorerScreen(
     onOpenExternal: ((DeviceFileEntry) -> Unit)? = null,
     onToggleBookmark: (() -> Unit)? = null,
     onOpenBookmark: ((FolderBookmark) -> Unit)? = null,
+    onSizeFilterSelected: ((FileSizeFilter) -> Unit)? = null,
+    onDateFilterSelected: ((FileDateFilter) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isSelecting = state.selectedIds.isNotEmpty()
@@ -473,16 +477,23 @@ fun DeviceFileExplorerScreen(
                         onClick = { sortMenuOpen = true },
                         modifier = Modifier.testTag("device_sort_button")
                     ) {
+                        val hasExtraDeviceFilter = state.sizeFilter != FileSizeFilter.ANY || state.dateFilter != FileDateFilter.ANY
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Sort,
-                            contentDescription = "Sort files",
-                            tint = MaterialTheme.colorScheme.onSurface
+                            contentDescription = "Sort and filter files",
+                            tint = if (hasExtraDeviceFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         )
                     }
                     DropdownMenu(
                         expanded = sortMenuOpen,
                         onDismissRequest = { sortMenuOpen = false }
                     ) {
+                        Text(
+                            text = "Sort by",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
                         DeviceSortMode.entries.forEach { mode ->
                             DropdownMenuItem(
                                 text = {
@@ -497,6 +508,54 @@ fun DeviceFileExplorerScreen(
                                     onSortSelected(mode)
                                 }
                             )
+                        }
+                        if (onSizeFilterSelected != null) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            Text(
+                                text = "Size filter",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                            FileSizeFilter.entries.forEach { f ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = f.label,
+                                            fontWeight = if (f == state.sizeFilter) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (f == state.sizeFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        sortMenuOpen = false
+                                        onSizeFilterSelected(f)
+                                    }
+                                )
+                            }
+                        }
+                        if (onDateFilterSelected != null) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            Text(
+                                text = "Date filter",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                            FileDateFilter.entries.forEach { f ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = f.label,
+                                            fontWeight = if (f == state.dateFilter) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (f == state.dateFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        sortMenuOpen = false
+                                        onDateFilterSelected(f)
+                                    }
+                                )
+                            }
                         }
                     }
                 }

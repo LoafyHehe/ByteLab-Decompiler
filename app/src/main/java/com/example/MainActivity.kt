@@ -76,6 +76,7 @@ import com.example.core.diagnostics.CrashReporter
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.DeviceFileTools
+import com.example.core.engine.ExplorerOrganizer
 import com.example.core.engine.apps.InstalledAppEntry
 import com.example.core.security.SecurityManager
 import com.example.core.security.SignatureVerifier
@@ -184,6 +185,14 @@ private fun ByteLabRoot(
     val currentFolderPath by viewModel.currentFolderPath.collectAsStateWithLifecycle()
     val explorerFilter by viewModel.explorerFilter.collectAsStateWithLifecycle()
     val explorerNodes by viewModel.explorerNodes.collectAsStateWithLifecycle()
+    val explorerSortMode by viewModel.explorerSortMode.collectAsStateWithLifecycle()
+    val explorerSizeFilter by viewModel.explorerSizeFilter.collectAsStateWithLifecycle()
+    val explorerDateFilter by viewModel.explorerDateFilter.collectAsStateWithLifecycle()
+    val explorerGroupObfuscated by viewModel.explorerGroupObfuscated.collectAsStateWithLifecycle()
+    val explorerHideObfuscated by viewModel.explorerHideObfuscated.collectAsStateWithLifecycle()
+    val explorerFlatFiles by viewModel.explorerFlatFiles.collectAsStateWithLifecycle()
+    val explorerViewingObfuscatedGroup by viewModel.explorerViewingObfuscatedGroup.collectAsStateWithLifecycle()
+    val explorerEntryTimestamps by viewModel.explorerEntryTimestamps.collectAsStateWithLifecycle()
     val isExplorerLoading by viewModel.isExplorerLoading.collectAsStateWithLifecycle()
     val inspectorState by viewModel.inspectorState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
@@ -551,6 +560,8 @@ private fun ByteLabRoot(
                         },
                         onToggleBookmark = { viewModel.toggleCurrentFolderBookmark() },
                         onOpenBookmark = { viewModel.openBookmark(it) },
+                        onSizeFilterSelected = { viewModel.setDeviceSizeFilter(it) },
+                        onDateFilterSelected = { viewModel.setDeviceDateFilter(it) },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
@@ -653,8 +664,14 @@ private fun ByteLabRoot(
                         onNavigateUp = { viewModel.navigateFolderUp() },
                         onBackHome = { navController.popBackStack(RouteWorkbench, inclusive = false) },
                         onFileClick = { node ->
-                            viewModel.openNodeInInspector(node)
-                            navController.navigate(RouteInspector) { launchSingleTop = true }
+                            if (ExplorerOrganizer.isMediaNode(node) && node.rawArchivePath != null) {
+                                viewModel.openDecompiledMediaNode(node) {
+                                    navController.navigate(RouteMediaViewer) { launchSingleTop = true }
+                                }
+                            } else {
+                                viewModel.openNodeInInspector(node)
+                                navController.navigate(RouteInspector) { launchSingleTop = true }
+                            }
                         },
                         onExportZipClick = {
                             val safe = activeProject?.displayName
@@ -668,6 +685,21 @@ private fun ByteLabRoot(
                             viewModel.onSearchQueryChanged(queryText)
                             navController.navigate(RouteSearch) { launchSingleTop = true }
                         },
+                        sortMode = explorerSortMode,
+                        sizeFilter = explorerSizeFilter,
+                        dateFilter = explorerDateFilter,
+                        groupObfuscated = explorerGroupObfuscated,
+                        hideObfuscated = explorerHideObfuscated,
+                        flatFilesMode = explorerFlatFiles,
+                        viewingObfuscatedGroup = explorerViewingObfuscatedGroup,
+                        entryTimestampsMs = explorerEntryTimestamps,
+                        onSortModeSelected = { viewModel.setExplorerSortMode(it) },
+                        onSizeFilterSelected = { viewModel.setExplorerSizeFilter(it) },
+                        onDateFilterSelected = { viewModel.setExplorerDateFilter(it) },
+                        onGroupObfuscatedChanged = { viewModel.setExplorerGroupObfuscated(it) },
+                        onHideObfuscatedChanged = { viewModel.setExplorerHideObfuscated(it) },
+                        onFlatFilesChanged = { viewModel.setExplorerFlatFiles(it) },
+                        onResetFilters = { viewModel.resetExplorerFilters() },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }

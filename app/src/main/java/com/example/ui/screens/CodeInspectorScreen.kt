@@ -3,14 +3,19 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,10 +31,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.WrapText
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -37,32 +58,62 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.core.engine.BackendType
+import com.example.core.engine.DeviceFileBrowser
+import com.example.core.engine.DeviceFileEntry
+import com.example.core.engine.DeviceFileTools
+import com.example.core.engine.ExplorerOrganizer
 import com.example.ui.components.CxTopBar
 import com.example.ui.components.ProvenanceBadge
 import com.example.ui.components.SyntaxHighlighter
+import com.example.ui.components.formatBytes
 import com.example.ui.components.provenanceAccent
 import com.example.ui.components.rememberBounceInteraction
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalIsDarkTheme
+import com.example.ui.theme.SignalAmber
 import com.example.ui.viewmodel.InspectorState
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
 
 @Composable
 fun CodeInspectorScreen(
@@ -80,10 +131,38 @@ fun CodeInspectorScreen(
     val context = LocalContext.current
     val dark = LocalIsDarkTheme.current
     val output = state.output
+    val hasImageFile = state.extractedMediaFile != null && state.extractedMediaFile.exists()
+
+    var showImageView by remember(state.node?.virtualPath, hasImageFile, state.isImagePreview) {
+        mutableStateOf(hasImageFile && state.isImagePreview)
+    }
+    var wordWrap by remember { mutableStateOf(false) }
+    var fontSizeSp by remember { mutableFloatStateOf(12f) }
+    var findOpen by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var activeMatchIndex by remember { mutableIntStateOf(0) }
+
     val lines = remember(output?.content) {
         output?.content?.lines()?.take(MAX_RENDERED_LINES).orEmpty()
     }
+    val matchingLineIndices = remember(lines, findQuery) {
+        val q = findQuery.trim()
+        if (q.isEmpty()) emptyList()
+        else lines.mapIndexedNotNull { idx, line ->
+            if (line.contains(q, ignoreCase = true)) idx else null
+        }
+    }
+    LaunchedEffect(findQuery) {
+        activeMatchIndex = 0
+    }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val hScroll = rememberScrollState()
+
+    val isObfuscatedNode = remember(state.node?.displayName) {
+        val n = state.node
+        n != null && !hasImageFile && ExplorerOrganizer.isObfuscatedClassName(n.displayName)
+    }
 
     Column(
         modifier = modifier
@@ -113,28 +192,131 @@ fun CodeInspectorScreen(
                 }
             },
             actions = {
-                IconButton(
-                    enabled = output != null,
-                    onClick = {
-                        val txt = output?.content ?: return@IconButton
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText(output.title, txt))
-                        onCopiedMessage(context.getString(R.string.code_copied))
-                    },
-                    modifier = Modifier.testTag("copy_code_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = stringResource(R.string.action_copy_code),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (hasImageFile) {
+                    val mediaFile = state.extractedMediaFile!!
+                    IconButton(
+                        onClick = {
+                            val entry = tempEntryFor(mediaFile, state.node?.displayName ?: mediaFile.name)
+                            val intent = DeviceFileTools.createShareIntent(context, listOf(entry))
+                            if (intent != null) {
+                                runCatching { context.startActivity(Intent.createChooser(intent, "Share image")) }
+                            }
+                        },
+                        modifier = Modifier.testTag("inspector_share_media_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share image",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val entry = tempEntryFor(mediaFile, state.node?.displayName ?: mediaFile.name)
+                            val intent = DeviceFileTools.createOpenWithIntent(context, entry)
+                            if (intent != null) {
+                                runCatching { context.startActivity(Intent.createChooser(intent, "Open with")) }
+                            }
+                        },
+                        modifier = Modifier.testTag("inspector_open_external_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open externally",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                if (!showImageView) {
+                    IconButton(
+                        enabled = output != null,
+                        onClick = {
+                            findOpen = !findOpen
+                            if (!findOpen) findQuery = ""
+                        },
+                        modifier = Modifier.testTag("inspector_find_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Find in file",
+                            tint = if (findOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        enabled = output != null,
+                        onClick = {
+                            val txt = output?.content ?: return@IconButton
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText(output.title, txt))
+                            onCopiedMessage(context.getString(R.string.code_copied))
+                        },
+                        modifier = Modifier.testTag("copy_code_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = stringResource(R.string.action_copy_code),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         )
 
+        // Image / Raw Hex mode switcher when viewing an extracted image asset
+        if (hasImageFile) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = showImageView,
+                    onClick = { showImageView = true },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("Image", style = MaterialTheme.typography.labelMedium) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.testTag("inspector_mode_image")
+                )
+                FilterChip(
+                    selected = !showImageView,
+                    onClick = { showImageView = false },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("Raw / Hex", style = MaterialTheme.typography.labelMedium) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.testTag("inspector_mode_hex")
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                val dims = if (state.imageWidthPx > 0 && state.imageHeightPx > 0) {
+                    "${state.imageWidthPx}×${state.imageHeightPx} px • "
+                } else ""
+                Text(
+                    text = "$dims${formatBytes(state.extractedMediaFile!!.length(), "AUTO")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+
         val backends = output?.availableBackends.orEmpty()
-        if (backends.size > 1) {
+        if (!showImageView && backends.size > 1) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -162,7 +344,153 @@ fun CodeInspectorScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
 
-        if (output != null) {
+        if (!showImageView && output != null) {
+            // Compact code readability bar: Wrap toggle + Font Size +/- + line count
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { wordWrap = !wordWrap },
+                    modifier = Modifier.testTag("inspector_wrap_toggle")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.WrapText,
+                        contentDescription = "Toggle word wrap",
+                        tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { fontSizeSp = (fontSizeSp - 1f).coerceAtLeast(9f) },
+                    modifier = Modifier.testTag("inspector_font_minus")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Remove,
+                        contentDescription = "Decrease font size",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = "${fontSizeSp.toInt()}sp",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
+                IconButton(
+                    onClick = { fontSizeSp = (fontSizeSp + 1f).coerceAtMost(20f) },
+                    modifier = Modifier.testTag("inspector_font_plus")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Increase font size",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = "${lines.size} lines${if (wordWrap) " • wrap" else ""}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            AnimatedVisibility(visible = findOpen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    OutlinedTextField(
+                        value = findQuery,
+                        onValueChange = { findQuery = it },
+                        placeholder = { Text("Find in file…", style = MaterialTheme.typography.bodySmall) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(8.dp),
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("inspector_find_input")
+                    )
+                    if (findQuery.isNotBlank()) {
+                        Text(
+                            text = if (matchingLineIndices.isEmpty()) "0" else "${activeMatchIndex + 1}/${matchingLineIndices.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (matchingLineIndices.isEmpty()) AlertRose else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                    IconButton(
+                        enabled = matchingLineIndices.isNotEmpty(),
+                        onClick = {
+                            val next = if (activeMatchIndex <= 0) matchingLineIndices.lastIndex else activeMatchIndex - 1
+                            activeMatchIndex = next
+                            scope.launch { listState.animateScrollToItem(matchingLineIndices[next]) }
+                        }
+                    ) {
+                        Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous match")
+                    }
+                    IconButton(
+                        enabled = matchingLineIndices.isNotEmpty(),
+                        onClick = {
+                            val next = (activeMatchIndex + 1) % matchingLineIndices.size
+                            activeMatchIndex = next
+                            scope.launch { listState.animateScrollToItem(matchingLineIndices[next]) }
+                        }
+                    ) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match")
+                    }
+                    IconButton(onClick = { findOpen = false; findQuery = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close search")
+                    }
+                }
+            }
+        }
+
+        if (!showImageView && isObfuscatedNode) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = SignalAmber.copy(alpha = if (dark) 0.2f else 0.14f),
+                border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = SignalAmber,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Obfuscated name (R8/ProGuard). Original identifier was shortened during build — enable Wrap or inspect strings/Smali for clues.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        if (!showImageView && output != null) {
             val (fg, bg) = provenanceAccent(output.provenance)
             Surface(
                 modifier = Modifier
@@ -223,11 +551,11 @@ fun CodeInspectorScreen(
         }
 
         AnimatedContent(
-            targetState = Triple(state.isLoading, state.error != null, output?.backend),
+            targetState = Triple(state.isLoading, state.error != null, showImageView),
             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
             label = "inspector_body",
             modifier = Modifier.fillMaxSize()
-        ) { (loading, hasErr, _) ->
+        ) { (loading, hasErr, imageMode) ->
             when {
                 loading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -235,7 +563,7 @@ fun CodeInspectorScreen(
                             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Running ${state.activeBackend?.displayName ?: "backend"} lazily…",
+                                text = if (imageMode) "Extracting image preview…" else "Running ${state.activeBackend?.displayName ?: "backend"} lazily…",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -251,24 +579,53 @@ fun CodeInspectorScreen(
                         )
                     }
                 }
+                imageMode && state.extractedMediaFile != null -> {
+                    DecompiledImageViewer(
+                        imageFile = state.extractedMediaFile,
+                        displayName = state.node?.displayName ?: state.extractedMediaFile.name,
+                        widthPx = state.imageWidthPx,
+                        heightPx = state.imageHeightPx,
+                        dark = dark
+                    )
+                }
                 output != null -> {
                     val isSmali = output.backend == BackendType.SMALI
-                    LazyColumn(
-                        modifier = Modifier
+                    val q = findQuery.trim()
+                    val highlightedMatchLine = matchingLineIndices.getOrNull(activeMatchIndex)
+                    val codeModifier = if (wordWrap) {
+                        Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.surface)
-                            .horizontalScroll(hScroll),
+                    } else {
+                        Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .horizontalScroll(hScroll)
+                    }
+                    LazyColumn(
+                        state = listState,
+                        modifier = codeModifier,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         itemsIndexed(lines, key = { idx, _ -> idx }) { idx, rawLine ->
-                            val styled = remember(rawLine, isSmali, dark) {
-                                SyntaxHighlighter.highlightLine(rawLine, isSmali, darkTheme = dark)
+                            val styled = remember(rawLine, isSmali, dark, q) {
+                                val base = SyntaxHighlighter.highlightLine(rawLine, isSmali, darkTheme = dark)
+                                if (q.isEmpty()) base else applyFindHighlight(base, rawLine, q)
                             }
-                            Row(modifier = Modifier.padding(vertical = 1.dp)) {
+                            val isActiveLine = highlightedMatchLine == idx
+                            Row(
+                                modifier = Modifier
+                                    .then(if (wordWrap) Modifier.fillMaxWidth() else Modifier)
+                                    .background(
+                                        if (isActiveLine) SignalAmber.copy(alpha = 0.22f)
+                                        else Color.Transparent
+                                    )
+                                    .padding(vertical = 1.dp)
+                            ) {
                                 Text(
                                     text = (idx + 1).toString().padStart(4, ' '),
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = (fontSizeSp - 1f).coerceAtLeast(8.5f).sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                     modifier = Modifier.width(38.dp)
                                 )
@@ -276,10 +633,10 @@ fun CodeInspectorScreen(
                                 Text(
                                     text = styled,
                                     fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
+                                    fontSize = fontSizeSp.sp,
+                                    lineHeight = (fontSizeSp * 1.42f).sp,
                                     color = SyntaxHighlighter.defaultLineColor(dark),
-                                    softWrap = false
+                                    softWrap = wordWrap
                                 )
                             }
                         }
@@ -288,6 +645,207 @@ fun CodeInspectorScreen(
             }
         }
     }
+}
+
+@Composable
+private fun DecompiledImageViewer(
+    imageFile: File,
+    displayName: String,
+    widthPx: Int,
+    heightPx: Int,
+    dark: Boolean
+) {
+    val context = LocalContext.current
+    var scale by remember(imageFile.absolutePath) { mutableFloatStateOf(1f) }
+    var offset by remember(imageFile.absolutePath) { mutableStateOf(Offset.Zero) }
+    var rotationDeg by remember(imageFile.absolutePath) { mutableFloatStateOf(0f) }
+    var showCheckerboard by remember { mutableStateOf(true) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .background(if (dark) Color(0xFF1A1C22) else Color(0xFFECEFF3))
+                .pointerInput(imageFile.absolutePath) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.2f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.5f
+                            }
+                        }
+                    )
+                }
+                .pointerInput(imageFile.absolutePath) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(0.5f, 8f)
+                        scale = nextScale
+                        offset = if (nextScale <= 1f) Offset.Zero else offset + pan
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (showCheckerboard) {
+                TransparencyCheckerboard(
+                    dark = dark,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(imageFile)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = displayName,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                        rotationZ = rotationDeg
+                    }
+                    .testTag("inspector_rendered_image")
+            )
+        }
+
+        // Bottom controls bar for image inspection
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = displayName.substringAfterLast('.').uppercase(Locale.US) +
+                                if (widthPx > 0 && heightPx > 0) " • ${widthPx}×${heightPx}" else "",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Zoom ${(scale * 100).toInt()}% • Double-tap or pinch",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { showCheckerboard = !showCheckerboard },
+                            modifier = Modifier.testTag("inspector_checkerboard_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GridOn,
+                                contentDescription = "Toggle transparency grid",
+                                tint = if (showCheckerboard) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { rotationDeg = (rotationDeg + 90f) % 360f },
+                            modifier = Modifier.testTag("inspector_rotate_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RotateRight,
+                                contentDescription = "Rotate 90 degrees",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                scale = 1f
+                                offset = Offset.Zero
+                                rotationDeg = 0f
+                            },
+                            modifier = Modifier.testTag("inspector_reset_image_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Reset image view",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransparencyCheckerboard(
+    dark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val c1 = if (dark) Color(0xFF23262E) else Color(0xFFFFFFFF)
+    val c2 = if (dark) Color(0xFF2E323C) else Color(0xFFE1E5EB)
+    Canvas(modifier = modifier) {
+        val tile = 14.dp.toPx()
+        val cols = (size.width / tile).toInt() + 1
+        val rows = (size.height / tile).toInt() + 1
+        for (r in 0..rows) {
+            for (c in 0..cols) {
+                drawRect(
+                    color = if ((r + c) % 2 == 0) c1 else c2,
+                    topLeft = Offset(c * tile, r * tile),
+                    size = Size(tile, tile)
+                )
+            }
+        }
+    }
+}
+
+private fun applyFindHighlight(base: AnnotatedString, raw: String, query: String): AnnotatedString {
+    val lowerRaw = raw.lowercase(Locale.US)
+    val lowerQ = query.lowercase(Locale.US)
+    if (!lowerRaw.contains(lowerQ)) return base
+    return buildAnnotatedString {
+        append(base)
+        var start = 0
+        while (start < lowerRaw.length) {
+            val idx = lowerRaw.indexOf(lowerQ, start)
+            if (idx < 0) break
+            addStyle(
+                style = SpanStyle(
+                    background = Color(0xFFFFD54F),
+                    color = Color(0xFF1A1C1E),
+                    fontWeight = FontWeight.Bold
+                ),
+                start = idx,
+                end = idx + lowerQ.length
+            )
+            start = idx + lowerQ.length
+        }
+    }
+}
+
+private fun tempEntryFor(file: File, displayName: String): DeviceFileEntry {
+    val ext = displayName.substringAfterLast('.', file.extension).lowercase(Locale.US)
+    return DeviceFileEntry(
+        id = "inspector:${file.absolutePath}",
+        name = displayName,
+        isDirectory = false,
+        sizeBytes = file.length(),
+        lastModifiedMs = file.lastModified(),
+        extension = ext,
+        localPath = file.absolutePath,
+        category = DeviceFileBrowser.classifyCategory(displayName, ext)
+    )
 }
 
 private const val MAX_RENDERED_LINES = 2500

@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -19,7 +20,11 @@ import com.example.core.engine.DeviceFileBrowser
 import com.example.core.engine.DeviceFileEntry
 import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.DeviceSortMode
+import com.example.core.engine.ExplorerOrganizer
+import com.example.core.engine.ExplorerSortMode
 import com.example.core.engine.FileClipboard
+import com.example.core.engine.FileDateFilter
+import com.example.core.engine.FileSizeFilter
 import com.example.core.engine.FolderBookmark
 import com.example.core.engine.LibrarySection
 import com.example.core.engine.MemorySnapshot
@@ -59,7 +64,10 @@ enum class ExplorerFilter(val label: String) {
     DECOMPILED("Decompiled"),
     METADATA("Metadata"),
     NATIVE("Native"),
-    ASSETS("Assets")
+    ASSETS("Assets"),
+    IMAGES("Images"),
+    MEDIA("Audio & Video"),
+    CODE("Code")
 }
 
 data class InspectorState(
@@ -67,7 +75,11 @@ data class InspectorState(
     val node: ReconstructedNode? = null,
     val output: ReconstructionOutput? = null,
     val activeBackend: BackendType? = null,
-    val error: String? = null
+    val error: String? = null,
+    val extractedMediaFile: File? = null,
+    val isImagePreview: Boolean = false,
+    val imageWidthPx: Int = 0,
+    val imageHeightPx: Int = 0
 )
 
 enum class DeviceBrowseMode {
@@ -88,6 +100,8 @@ data class DeviceBrowserUiState(
     ),
     val categoryFilter: DeviceCategoryFilter = DeviceCategoryFilter.ALL,
     val sortMode: DeviceSortMode = DeviceSortMode.NAME_ASC,
+    val sizeFilter: FileSizeFilter = FileSizeFilter.ANY,
+    val dateFilter: FileDateFilter = FileDateFilter.ANY,
     val searchQuery: String = "",
     val mountedTrees: List<MountedTree> = emptyList(),
     val bookmarks: List<FolderBookmark> = emptyList(),
@@ -138,6 +152,32 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
 
     private val _explorerNodes = MutableStateFlow<List<ReconstructedNode>>(emptyList())
     val explorerNodes: StateFlow<List<ReconstructedNode>> = _explorerNodes.asStateFlow()
+
+    private val _explorerSortMode = MutableStateFlow(ExplorerSortMode.NAME_ASC)
+    val explorerSortMode: StateFlow<ExplorerSortMode> = _explorerSortMode.asStateFlow()
+
+    private val _explorerSizeFilter = MutableStateFlow(FileSizeFilter.ANY)
+    val explorerSizeFilter: StateFlow<FileSizeFilter> = _explorerSizeFilter.asStateFlow()
+
+    private val _explorerDateFilter = MutableStateFlow(FileDateFilter.ANY)
+    val explorerDateFilter: StateFlow<FileDateFilter> = _explorerDateFilter.asStateFlow()
+
+    private val _explorerGroupObfuscated = MutableStateFlow(true)
+    val explorerGroupObfuscated: StateFlow<Boolean> = _explorerGroupObfuscated.asStateFlow()
+
+    private val _explorerHideObfuscated = MutableStateFlow(false)
+    val explorerHideObfuscated: StateFlow<Boolean> = _explorerHideObfuscated.asStateFlow()
+
+    private val _explorerFlatFiles = MutableStateFlow(false)
+    val explorerFlatFiles: StateFlow<Boolean> = _explorerFlatFiles.asStateFlow()
+
+    private val _explorerViewingObfuscatedGroup = MutableStateFlow(false)
+    val explorerViewingObfuscatedGroup: StateFlow<Boolean> = _explorerViewingObfuscatedGroup.asStateFlow()
+
+    private val _explorerEntryTimestamps = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val explorerEntryTimestamps: StateFlow<Map<String, Long>> = _explorerEntryTimestamps.asStateFlow()
+
+    private val cachedTimestampsByProject = HashMap<String, Map<String, Long>>()
 
     private val _isExplorerLoading = MutableStateFlow(false)
     val isExplorerLoading: StateFlow<Boolean> = _isExplorerLoading.asStateFlow()
@@ -653,6 +693,16 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         refreshDeviceListing()
     }
 
+    fun setDeviceSizeFilter(sizeFilter: FileSizeFilter) {
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(sizeFilter = sizeFilter)
+        refreshDeviceListing()
+    }
+
+    fun setDeviceDateFilter(dateFilter: FileDateFilter) {
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(dateFilter = dateFilter)
+        refreshDeviceListing()
+    }
+
     fun setDeviceSearchQuery(query: String) {
         _deviceBrowserState.value = _deviceBrowserState.value.copy(searchQuery = query)
         refreshDeviceListing()
@@ -720,7 +770,19 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                         searchQuery = state.searchQuery
                     )
                 }
-                Triple(dirListing, mounts, bookmarks)
+                val filteredListing = if (state.sizeFilter != FileSizeFilter.ANY || state.dateFilter != FileDateFilter.ANY) {
+                    val now = System.currentTimeMillis()
+                    dirListing.copy(
+                        entries = dirListing.entries.filter { entry ->
+                            if (entry.isDirectory) return@filter false
+                            ExplorerOrganizer.matchesSize(entry.sizeBytes, state.sizeFilter) &&
+                                ExplorerOrganizer.matchesDate(entry.lastModifiedMs, state.dateFilter, now)
+                        }
+                    )
+                } else {
+                    dirListing
+                }
+                Triple(filteredListing, mounts, bookmarks)
             }
             _deviceBrowserState.value = _deviceBrowserState.value.copy(
                 mode = currentBrowseMode,
@@ -1162,9 +1224,29 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         _activeProjectId.value = projectId
         _currentFolderPath.value = ""
         _explorerFilter.value = ExplorerFilter.ALL
+        _explorerViewingObfuscatedGroup.value = false
+        _explorerEntryTimestamps.value = cachedTimestampsByProject[projectId].orEmpty()
         _lastValidation.value = null
         loadExplorerNodes()
+        loadEntryTimestampsIfNeeded(projectId)
         runSearch(_searchQuery.value, _searchKind.value)
+    }
+
+    private fun loadEntryTimestampsIfNeeded(projectId: String) {
+        if (cachedTimestampsByProject.containsKey(projectId)) {
+            _explorerEntryTimestamps.value = cachedTimestampsByProject[projectId].orEmpty()
+            return
+        }
+        viewModelScope.launch {
+            val map = withContext(Dispatchers.IO) {
+                val project = repo.getProject(projectId) ?: return@withContext emptyMap()
+                ExplorerOrganizer.readZipEntryTimestamps(File(project.workspacePath))
+            }
+            cachedTimestampsByProject[projectId] = map
+            if (_activeProjectId.value == projectId) {
+                _explorerEntryTimestamps.value = map
+            }
+        }
     }
 
     fun dismissProgress() {
@@ -1177,19 +1259,76 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
 
     fun setExplorerFilter(filter: ExplorerFilter) {
         _explorerFilter.value = filter
+        _explorerViewingObfuscatedGroup.value = false
         if (filter == ExplorerFilter.ALL) {
             _currentFolderPath.value = ""
         }
         loadExplorerNodes()
     }
 
+    fun setExplorerSortMode(mode: ExplorerSortMode) {
+        _explorerSortMode.value = mode
+    }
+
+    fun setExplorerSizeFilter(filter: FileSizeFilter) {
+        _explorerSizeFilter.value = filter
+        loadExplorerNodes()
+    }
+
+    fun setExplorerDateFilter(filter: FileDateFilter) {
+        _explorerDateFilter.value = filter
+        loadExplorerNodes()
+    }
+
+    fun setExplorerGroupObfuscated(enabled: Boolean) {
+        _explorerGroupObfuscated.value = enabled
+        if (!enabled) {
+            _explorerViewingObfuscatedGroup.value = false
+        }
+    }
+
+    fun setExplorerHideObfuscated(enabled: Boolean) {
+        _explorerHideObfuscated.value = enabled
+        if (enabled) {
+            _explorerViewingObfuscatedGroup.value = false
+        }
+    }
+
+    fun setExplorerFlatFiles(enabled: Boolean) {
+        _explorerFlatFiles.value = enabled
+        if (enabled) {
+            _explorerViewingObfuscatedGroup.value = false
+        }
+        loadExplorerNodes()
+    }
+
+    fun resetExplorerFilters() {
+        _explorerSortMode.value = ExplorerSortMode.NAME_ASC
+        _explorerSizeFilter.value = FileSizeFilter.ANY
+        _explorerDateFilter.value = FileDateFilter.ANY
+        _explorerHideObfuscated.value = false
+        _explorerFlatFiles.value = false
+        _explorerFilter.value = ExplorerFilter.ALL
+        _explorerViewingObfuscatedGroup.value = false
+        loadExplorerNodes()
+    }
+
     fun navigateToFolder(path: String) {
+        if (ExplorerOrganizer.isObfuscatedGroupVirtualPath(path)) {
+            _explorerViewingObfuscatedGroup.value = true
+            return
+        }
+        _explorerViewingObfuscatedGroup.value = false
         _explorerFilter.value = ExplorerFilter.ALL
         _currentFolderPath.value = path
         loadExplorerNodes()
     }
 
     fun navigateFolderUp(): Boolean {
+        if (_explorerViewingObfuscatedGroup.value) {
+            _explorerViewingObfuscatedGroup.value = false
+            return true
+        }
         val cur = _currentFolderPath.value
         if (cur.isEmpty()) return false
         _currentFolderPath.value = cur.substringBeforeLast('/', "")
@@ -1199,14 +1338,29 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
 
     private fun loadExplorerNodes() {
         val pid = _activeProjectId.value ?: return
+        val needsFlatScan = _explorerFlatFiles.value ||
+            _explorerSizeFilter.value != FileSizeFilter.ANY ||
+            _explorerDateFilter.value != FileDateFilter.ANY
         viewModelScope.launch {
             _isExplorerLoading.value = true
-            val result = when (_explorerFilter.value) {
-                ExplorerFilter.ALL -> repo.getChildren(pid, _currentFolderPath.value)
-                ExplorerFilter.ORIGINAL -> repo.getNodesByProvenance(pid, SourceProvenance.ORIGINAL_SOURCE)
-                ExplorerFilter.DECOMPILED -> repo.getNodesByProvenance(pid, SourceProvenance.DECOMPILED_REPRESENTATION)
-                ExplorerFilter.METADATA -> repo.getNodesByProvenance(pid, SourceProvenance.RECONSTRUCTED_METADATA)
-                ExplorerFilter.NATIVE -> repo.getNodesByKinds(
+            val result = when {
+                _explorerFilter.value == ExplorerFilter.IMAGES -> {
+                    repo.getAllNodesBounded(pid, limit = 2500).filter { ExplorerOrganizer.isImageNode(it) }
+                }
+                _explorerFilter.value == ExplorerFilter.MEDIA -> {
+                    repo.getAllNodesBounded(pid, limit = 2500).filter { ExplorerOrganizer.isMediaNode(it) }
+                }
+                _explorerFilter.value == ExplorerFilter.CODE -> {
+                    repo.getAllNodesBounded(pid, limit = 2500).filter { ExplorerOrganizer.isCodeNode(it) }
+                }
+                needsFlatScan && _explorerFilter.value == ExplorerFilter.ALL -> {
+                    repo.getAllNodesBounded(pid, limit = 2500).filter { it.kind != NodeKind.FOLDER }
+                }
+                _explorerFilter.value == ExplorerFilter.ALL -> repo.getChildren(pid, _currentFolderPath.value)
+                _explorerFilter.value == ExplorerFilter.ORIGINAL -> repo.getNodesByProvenance(pid, SourceProvenance.ORIGINAL_SOURCE)
+                _explorerFilter.value == ExplorerFilter.DECOMPILED -> repo.getNodesByProvenance(pid, SourceProvenance.DECOMPILED_REPRESENTATION)
+                _explorerFilter.value == ExplorerFilter.METADATA -> repo.getNodesByProvenance(pid, SourceProvenance.RECONSTRUCTED_METADATA)
+                _explorerFilter.value == ExplorerFilter.NATIVE -> repo.getNodesByKinds(
                     pid,
                     listOf(
                         NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY,
@@ -1214,7 +1368,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                         NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE
                     )
                 )
-                ExplorerFilter.ASSETS -> repo.getNodesByKinds(
+                else -> repo.getNodesByKinds(
                     pid,
                     listOf(
                         NodeKind.ASSET, NodeKind.FLUTTER_AOT, NodeKind.GODOT_PCK,
@@ -1227,13 +1381,54 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun openDecompiledMediaNode(node: ReconstructedNode, onOpened: () -> Unit) {
+        val pid = node.projectId
+        val rawPath = node.rawArchivePath
+        if (rawPath == null) {
+            openNodeInInspector(node)
+            return
+        }
+        viewModelScope.launch {
+            val extracted = withContext(Dispatchers.IO) {
+                val project = repo.getProject(pid) ?: return@withContext null
+                ExplorerOrganizer.extractArchiveEntryToCache(
+                    cacheDir = app.cacheDir,
+                    projectId = pid,
+                    archiveFile = File(project.workspacePath),
+                    rawArchivePath = rawPath,
+                    displayName = node.displayName
+                )
+            }
+            if (extracted == null) {
+                _statusMessage.value = "Could not extract ${node.displayName} for playback."
+                return@launch
+            }
+            val ext = extracted.extension.lowercase()
+            val entry = DeviceFileEntry(
+                id = "decompiled:$pid:${node.virtualPath}",
+                name = node.displayName,
+                isDirectory = false,
+                sizeBytes = extracted.length(),
+                lastModifiedMs = extracted.lastModified(),
+                extension = ext,
+                localPath = extracted.absolutePath,
+                category = DeviceFileBrowser.classifyCategory(node.displayName, ext),
+                subtitleHint = node.virtualPath
+            )
+            _activeMediaState.value = entry to listOf(entry)
+            onOpened()
+        }
+    }
+
     fun openNodeInInspector(node: ReconstructedNode, backendOverride: BackendType? = null) {
         val pid = node.projectId
         val targetBackend = backendOverride ?: node.recommendedBackend
+        val isImage = ExplorerOrganizer.isImageNode(node)
         _inspectorState.value = InspectorState(
             isLoading = true,
             node = node,
-            activeBackend = targetBackend
+            activeBackend = targetBackend,
+            isImagePreview = isImage && backendOverride == null
         )
         viewModelScope.launch {
             val project = repo.getProject(pid)
@@ -1245,6 +1440,26 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
             val tempDexDir = WorkspacePaths.tempDexDir(app.filesDir, pid)
             val classSummary = repo.findDexClassForNode(pid, node)
             runCatching {
+                val extractedImage: File? = if (isImage && node.rawArchivePath != null) {
+                    withContext(Dispatchers.IO) {
+                        ExplorerOrganizer.extractArchiveEntryToCache(
+                            cacheDir = app.cacheDir,
+                            projectId = pid,
+                            archiveFile = workspaceFile,
+                            rawArchivePath = node.rawArchivePath,
+                            displayName = node.displayName
+                        )
+                    }
+                } else null
+
+                val (imgW, imgH) = if (extractedImage != null) {
+                    withContext(Dispatchers.IO) {
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(extractedImage.absolutePath, opts)
+                        opts.outWidth.coerceAtLeast(0) to opts.outHeight.coerceAtLeast(0)
+                    }
+                } else 0 to 0
+
                 val output = withContext(Dispatchers.IO) {
                     engine.backendManager.reconstructNode(
                         workspaceArchive = workspaceFile,
@@ -1259,7 +1474,11 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                     isLoading = false,
                     node = node,
                     output = output,
-                    activeBackend = output.backend
+                    activeBackend = output.backend,
+                    extractedMediaFile = extractedImage,
+                    isImagePreview = extractedImage != null && backendOverride == null,
+                    imageWidthPx = imgW,
+                    imageHeightPx = imgH
                 )
             }.onFailure { ex ->
                 _inspectorState.value = InspectorState(

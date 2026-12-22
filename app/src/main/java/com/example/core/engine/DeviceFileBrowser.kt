@@ -41,8 +41,11 @@ enum class DeviceCategoryFilter(val label: String) {
 
 enum class DeviceSortMode(val label: String) {
     NAME_ASC("Name (A-Z)"),
+    NAME_DESC("Name (Z-A)"),
     SIZE_DESC("Size (Largest)"),
+    SIZE_ASC("Size (Smallest)"),
     DATE_DESC("Modified (Newest)"),
+    DATE_ASC("Modified (Oldest)"),
     TYPE("Type")
 }
 
@@ -631,11 +634,19 @@ class DeviceFileBrowser(private val context: Context) {
         val comparator = when (mode) {
             DeviceSortMode.NAME_ASC -> compareBy<DeviceFileEntry> { !it.isDirectory }
                 .thenBy { it.name.lowercase(Locale.US) }
+            DeviceSortMode.NAME_DESC -> compareBy<DeviceFileEntry> { !it.isDirectory }
+                .thenByDescending { it.name.lowercase(Locale.US) }
             DeviceSortMode.SIZE_DESC -> compareBy<DeviceFileEntry> { !it.isDirectory }
                 .thenByDescending { it.sizeBytes }
                 .thenBy { it.name.lowercase(Locale.US) }
+            DeviceSortMode.SIZE_ASC -> compareBy<DeviceFileEntry> { !it.isDirectory }
+                .thenBy { it.sizeBytes }
+                .thenBy { it.name.lowercase(Locale.US) }
             DeviceSortMode.DATE_DESC -> compareBy<DeviceFileEntry> { !it.isDirectory }
                 .thenByDescending { it.lastModifiedMs }
+                .thenBy { it.name.lowercase(Locale.US) }
+            DeviceSortMode.DATE_ASC -> compareBy<DeviceFileEntry> { !it.isDirectory }
+                .thenBy { if (it.lastModifiedMs <= 0L) Long.MAX_VALUE else it.lastModifiedMs }
                 .thenBy { it.name.lowercase(Locale.US) }
             DeviceSortMode.TYPE -> compareBy<DeviceFileEntry> { !it.isDirectory }
                 .thenBy { it.extension }

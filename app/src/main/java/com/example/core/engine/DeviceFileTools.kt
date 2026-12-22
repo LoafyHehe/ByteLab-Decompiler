@@ -532,8 +532,11 @@ object DeviceFileTools {
         }
         val sorted = when (effectiveSort) {
             DeviceSortMode.NAME_ASC -> results.sortedBy { it.name.lowercase(Locale.US) }
+            DeviceSortMode.NAME_DESC -> results.sortedByDescending { it.name.lowercase(Locale.US) }
             DeviceSortMode.SIZE_DESC -> results.sortedByDescending { it.sizeBytes }
+            DeviceSortMode.SIZE_ASC -> results.sortedBy { it.sizeBytes }
             DeviceSortMode.DATE_DESC -> results.sortedByDescending { it.lastModifiedMs }
+            DeviceSortMode.DATE_ASC -> results.sortedBy { if (it.lastModifiedMs <= 0L) Long.MAX_VALUE else it.lastModifiedMs }
             DeviceSortMode.TYPE -> results.sortedWith(compareBy({ it.extension }, { it.name.lowercase(Locale.US) }))
         }
 
