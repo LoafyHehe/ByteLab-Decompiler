@@ -7,8 +7,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,15 +35,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowRight
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
@@ -51,11 +61,17 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhoneIphone
+import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Videocam
@@ -89,6 +105,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -96,9 +113,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.core.engine.ClipboardOp
 import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.DeviceFileEntry
+import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.DeviceSortMode
+import com.example.core.engine.FolderBookmark
+import com.example.core.engine.LibrarySection
 import com.example.core.engine.MountedTree
 import com.example.ui.components.CxFolderIcon
 import com.example.ui.components.CxTopBar
@@ -118,6 +140,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DeviceFileExplorerScreen(
     state: DeviceBrowserUiState,
@@ -146,10 +169,30 @@ fun DeviceFileExplorerScreen(
     onRefresh: () -> Unit,
     onExtractEntry: ((DeviceFileEntry) -> Unit)? = null,
     onOpenInstalledApps: (() -> Unit)? = null,
+    onOpenMediaEntry: ((DeviceFileEntry) -> Unit)? = null,
+    onOpenLibrarySection: ((LibrarySection) -> Unit)? = null,
+    onOpenStorageAnalyzer: (() -> Unit)? = null,
+    onGrantAllFilesAccess: (() -> Unit)? = null,
+    onToggleShowHidden: (() -> Unit)? = null,
+    onToggleSelect: ((DeviceFileEntry) -> Unit)? = null,
+    onSelectAll: (() -> Unit)? = null,
+    onClearSelection: (() -> Unit)? = null,
+    onStageClipboard: ((List<DeviceFileEntry>, ClipboardOp) -> Unit)? = null,
+    onClearClipboard: (() -> Unit)? = null,
+    onPasteHere: (() -> Unit)? = null,
+    onDeleteSelected: (() -> Unit)? = null,
+    onCompressEntries: ((List<DeviceFileEntry>, String) -> Unit)? = null,
+    onShareEntries: ((List<DeviceFileEntry>) -> Unit)? = null,
+    onOpenExternal: ((DeviceFileEntry) -> Unit)? = null,
+    onToggleBookmark: (() -> Unit)? = null,
+    onOpenBookmark: ((FolderBookmark) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val isSelecting = state.selectedIds.isNotEmpty()
     BackHandler {
-        if (!onNavigateUp()) {
+        if (isSelecting) {
+            onClearSelection?.invoke()
+        } else if (!onNavigateUp()) {
             onBackHome()
         }
     }
@@ -162,6 +205,10 @@ fun DeviceFileExplorerScreen(
     var entryToRename by remember { mutableStateOf<DeviceFileEntry?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var entryToDelete by remember { mutableStateOf<DeviceFileEntry?>(null) }
+    var confirmDeleteSelected by remember { mutableStateOf(false) }
+    var itemsToCompress by remember { mutableStateOf<List<DeviceFileEntry>?>(null) }
+    var compressNameInput by remember { mutableStateOf("") }
+    var propertiesEntry by remember { mutableStateOf<DeviceFileEntry?>(null) }
 
     // Dialogs
     if (showCreateFolderDialog) {
@@ -284,17 +331,143 @@ fun DeviceFileExplorerScreen(
         )
     }
 
+    if (confirmDeleteSelected) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteSelected = false },
+            title = { Text("Delete ${state.selectedIds.size} item(s)?") },
+            text = { Text("Permanently delete the selected files and folders?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDeleteSelected = false
+                        onDeleteSelected?.invoke()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AlertRose)
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteSelected = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    itemsToCompress?.let { targets ->
+        AlertDialog(
+            onDismissRequest = { itemsToCompress = null },
+            title = { Text("Compress to ZIP") },
+            text = {
+                OutlinedTextField(
+                    value = compressNameInput,
+                    onValueChange = { compressNameInput = it },
+                    label = { Text("Archive name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val nm = compressNameInput.trim().ifBlank { "archive" }
+                    itemsToCompress = null
+                    onCompressEntries?.invoke(targets, nm)
+                }) { Text("Create ZIP") }
+            },
+            dismissButton = {
+                TextButton(onClick = { itemsToCompress = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    propertiesEntry?.let { prop ->
+        val modStr = remember(prop.lastModifiedMs) {
+            if (prop.lastModifiedMs > 0L) SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(prop.lastModifiedMs)) else "—"
+        }
+        AlertDialog(
+            onDismissRequest = { propertiesEntry = null },
+            title = { Text("Properties") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Name: ${prop.name}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    Text("Type: ${if (prop.isDirectory) "Folder" else DeviceFileTools.mimeTypeFor(prop.name)}", style = MaterialTheme.typography.bodySmall)
+                    if (!prop.isDirectory) {
+                        Text("Size: ${formatBytes(prop.sizeBytes, fileSizeUnit)} (${prop.sizeBytes} bytes)", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("Modified: $modStr", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = "Path: ${prop.localPath ?: prop.documentUri?.toString() ?: "—"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { propertiesEntry = null }) { Text("Close") }
+            }
+        )
+    }
+
+    val isCurrentBookmarked = remember(state.bookmarks, state.listing.pathLabel) {
+        state.bookmarks.any { it.path == state.listing.pathLabel }
+    }
+    val selectedEntries = remember(state.selectedIds, state.listing.entries) {
+        state.listing.entries.filter { it.id in state.selectedIds }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        CxTopBar(
-            title = state.listing.title.ifBlank { "Device Files" },
-            onBack = {
-                if (!onNavigateUp()) onBackHome()
-            },
-            actions = {
+        if (isSelecting) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth().height(56.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { onClearSelection?.invoke() }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel selection")
+                    }
+                    Text(
+                        text = "${state.selectedIds.size} selected",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { onSelectAll?.invoke() }) {
+                        Icon(Icons.Rounded.SelectAll, contentDescription = "Select all")
+                    }
+                    IconButton(onClick = { onStageClipboard?.invoke(selectedEntries, ClipboardOp.COPY) }) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy selected")
+                    }
+                    IconButton(onClick = { onStageClipboard?.invoke(selectedEntries, ClipboardOp.MOVE) }) {
+                        Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = "Move selected")
+                    }
+                    IconButton(onClick = {
+                        compressNameInput = if (selectedEntries.size == 1) {
+                            selectedEntries.first().name.substringBeforeLast('.')
+                        } else "selected_files"
+                        itemsToCompress = selectedEntries
+                    }) {
+                        Icon(Icons.Rounded.Archive, contentDescription = "Compress to ZIP")
+                    }
+                    IconButton(onClick = { onShareEntries?.invoke(selectedEntries) }) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share selected")
+                    }
+                    IconButton(onClick = { confirmDeleteSelected = true }) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Delete selected", tint = AlertRose)
+                    }
+                }
+            }
+        } else {
+            CxTopBar(
+                title = state.listing.title.ifBlank { "Device Files" },
+                onBack = {
+                    if (!onNavigateUp()) onBackHome()
+                },
+                actions = {
                 Box {
                     IconButton(
                         onClick = { sortMenuOpen = true },
@@ -352,16 +525,39 @@ fun DeviceFileExplorerScreen(
                         expanded = overflowOpen,
                         onDismissRequest = { overflowOpen = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Mount Folder") },
-                            leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
-                            onClick = { overflowOpen = false; onMountFolderRequest() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("System File Picker") },
-                            leadingIcon = { Icon(Icons.Rounded.Smartphone, contentDescription = null) },
-                            onClick = { overflowOpen = false; onOpenSystemPicker() }
-                        )
+                        if (!state.hasAllFilesAccess && onGrantAllFilesAccess != null) {
+                            DropdownMenuItem(
+                                text = { Text("Grant All Files Access", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary) },
+                                leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                onClick = { overflowOpen = false; onGrantAllFilesAccess() }
+                            )
+                        }
+                        if (onToggleShowHidden != null) {
+                            DropdownMenuItem(
+                                text = { Text(if (state.showHiddenFiles) "Hide Hidden Files" else "Show Hidden Files") },
+                                leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null) },
+                                onClick = { overflowOpen = false; onToggleShowHidden() }
+                            )
+                        }
+                        if (state.mode == DeviceBrowseMode.LOCAL_DIR && onToggleBookmark != null) {
+                            DropdownMenuItem(
+                                text = { Text(if (isCurrentBookmarked) "Remove Bookmark" else "Bookmark Folder") },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isCurrentBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = { overflowOpen = false; onToggleBookmark() }
+                            )
+                        }
+                        if (onOpenStorageAnalyzer != null) {
+                            DropdownMenuItem(
+                                text = { Text("Storage Analyzer") },
+                                leadingIcon = { Icon(Icons.Rounded.PieChart, contentDescription = null) },
+                                onClick = { overflowOpen = false; onOpenStorageAnalyzer() }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("New Folder") },
                             leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
@@ -373,6 +569,16 @@ fun DeviceFileExplorerScreen(
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text("Mount Folder") },
+                            leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
+                            onClick = { overflowOpen = false; onMountFolderRequest() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("System File Picker") },
+                            leadingIcon = { Icon(Icons.Rounded.Smartphone, contentDescription = null) },
+                            onClick = { overflowOpen = false; onOpenSystemPicker() }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Refresh") },
                             leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                             onClick = { overflowOpen = false; onRefresh() }
@@ -381,6 +587,7 @@ fun DeviceFileExplorerScreen(
                 }
             }
         )
+        }
 
         // Quick Places & Mounted Folders Strip
         Row(
@@ -413,6 +620,54 @@ fun DeviceFileExplorerScreen(
                     selected = false,
                     onClick = onOpenInstalledApps,
                     testTag = "place_installed_apps"
+                )
+            }
+            if (onOpenLibrarySection != null) {
+                PlaceChip(
+                    label = "Images",
+                    icon = Icons.Rounded.Image,
+                    selected = state.mode == DeviceBrowseMode.LIBRARY && state.activeLibrarySection == LibrarySection.IMAGES,
+                    onClick = { onOpenLibrarySection(LibrarySection.IMAGES) },
+                    testTag = "place_library_images"
+                )
+                PlaceChip(
+                    label = "Audio",
+                    icon = Icons.Rounded.AudioFile,
+                    selected = state.mode == DeviceBrowseMode.LIBRARY && state.activeLibrarySection == LibrarySection.AUDIO,
+                    onClick = { onOpenLibrarySection(LibrarySection.AUDIO) },
+                    testTag = "place_library_audio"
+                )
+                PlaceChip(
+                    label = "Videos",
+                    icon = Icons.Rounded.Videocam,
+                    selected = state.mode == DeviceBrowseMode.LIBRARY && state.activeLibrarySection == LibrarySection.VIDEOS,
+                    onClick = { onOpenLibrarySection(LibrarySection.VIDEOS) },
+                    testTag = "place_library_videos"
+                )
+                PlaceChip(
+                    label = "Docs",
+                    icon = Icons.Rounded.Description,
+                    selected = state.mode == DeviceBrowseMode.LIBRARY && state.activeLibrarySection == LibrarySection.DOCUMENTS,
+                    onClick = { onOpenLibrarySection(LibrarySection.DOCUMENTS) },
+                    testTag = "place_library_docs"
+                )
+            }
+            if (onOpenStorageAnalyzer != null) {
+                PlaceChip(
+                    label = "Analyze",
+                    icon = Icons.Rounded.PieChart,
+                    selected = false,
+                    onClick = onOpenStorageAnalyzer,
+                    testTag = "place_analyze_storage"
+                )
+            }
+            state.bookmarks.forEach { bm ->
+                PlaceChip(
+                    label = bm.label,
+                    icon = Icons.Rounded.Bookmark,
+                    selected = state.listing.pathLabel == bm.path,
+                    onClick = { onOpenBookmark?.invoke(bm) },
+                    testTag = "place_bookmark_${bm.label}"
                 )
             }
             PlaceChip(
@@ -587,8 +842,19 @@ fun DeviceFileExplorerScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onMountFolderRequest, modifier = Modifier.height(48.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!state.hasAllFilesAccess && onGrantAllFilesAccess != null) {
+                            Button(
+                                onClick = onGrantAllFilesAccess,
+                                modifier = Modifier.height(48.dp).testTag("grant_all_files_button")
+                            ) {
+                                Text("Grant All Files Access")
+                            }
+                        }
+                        OutlinedButton(onClick = onMountFolderRequest, modifier = Modifier.height(48.dp)) {
                             Text("Mount Folder")
                         }
                         OutlinedButton(onClick = onOpenSystemPicker, modifier = Modifier.height(48.dp)) {
@@ -605,7 +871,7 @@ fun DeviceFileExplorerScreen(
             targetState = state.isLoading to isGridView,
             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
             label = "device_files_content",
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.weight(1f).fillMaxWidth()
         ) { (loading, grid) ->
             when {
                 loading -> {
@@ -627,10 +893,12 @@ fun DeviceFileExplorerScreen(
                                 textAlign = TextAlign.Center
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(onClick = onMountFolderRequest, modifier = Modifier.height(48.dp)) {
-                                    Text("Mount Folder")
+                                if (!state.hasAllFilesAccess && onGrantAllFilesAccess != null) {
+                                    Button(onClick = onGrantAllFilesAccess, modifier = Modifier.height(48.dp)) {
+                                        Text("Grant Access")
+                                    }
                                 }
-                                Button(onClick = onOpenSystemPicker, modifier = Modifier.height(48.dp)) {
+                                OutlinedButton(onClick = onOpenSystemPicker, modifier = Modifier.height(48.dp)) {
                                     Text("System Picker")
                                 }
                             }
@@ -646,14 +914,16 @@ fun DeviceFileExplorerScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         items(state.listing.entries, key = { it.id }) { entry ->
+                            val selected = entry.id in state.selectedIds
                             DeviceFileGridTile(
                                 entry = entry,
+                                selected = selected,
                                 fileSizeUnit = fileSizeUnit,
                                 onClick = {
-                                    if (entry.isDirectory || entry.isArchive) onEntryClick(entry)
-                                    else if (entry.isInspectable) onInspectEntry(entry)
-                                    else onPreviewEntry(entry)
+                                    if (isSelecting) onToggleSelect?.invoke(entry)
+                                    else handleSmartEntryTap(entry, onEntryClick, onOpenMediaEntry, onInspectEntry, onPreviewEntry)
                                 },
+                                onLongClick = { onToggleSelect?.invoke(entry) },
                                 modifier = Modifier.animateItem()
                             )
                         }
@@ -666,16 +936,28 @@ fun DeviceFileExplorerScreen(
                             .testTag("device_file_list")
                     ) {
                         items(state.listing.entries, key = { it.id }) { entry ->
+                            val selected = entry.id in state.selectedIds
                             DeviceFileListRow(
                                 entry = entry,
+                                selected = selected,
                                 fileSizeUnit = fileSizeUnit,
                                 onClick = {
-                                    if (entry.isDirectory || entry.isArchive) onEntryClick(entry)
-                                    else if (entry.isInspectable) onInspectEntry(entry)
-                                    else onPreviewEntry(entry)
+                                    if (isSelecting) onToggleSelect?.invoke(entry)
+                                    else handleSmartEntryTap(entry, onEntryClick, onOpenMediaEntry, onInspectEntry, onPreviewEntry)
                                 },
+                                onLongClick = { onToggleSelect?.invoke(entry) },
+                                onPlayMediaClick = { onOpenMediaEntry?.invoke(entry) },
                                 onDecompileClick = { onInspectEntry(entry) },
                                 onPreviewClick = { onPreviewEntry(entry) },
+                                onCopyClick = { onStageClipboard?.invoke(listOf(entry), ClipboardOp.COPY) },
+                                onMoveClick = { onStageClipboard?.invoke(listOf(entry), ClipboardOp.MOVE) },
+                                onCompressClick = {
+                                    compressNameInput = entry.name.substringBeforeLast('.')
+                                    itemsToCompress = listOf(entry)
+                                },
+                                onShareClick = { onShareEntries?.invoke(listOf(entry)) },
+                                onOpenExternalClick = { onOpenExternal?.invoke(entry) },
+                                onPropertiesClick = { propertiesEntry = entry },
                                 onRenameClick = {
                                     renameInput = entry.name
                                     entryToRename = entry
@@ -689,6 +971,56 @@ fun DeviceFileExplorerScreen(
                 }
             }
         }
+
+        // CX-style persistent clipboard Paste bar
+        state.clipboard?.let { clip ->
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth().testTag("device_clipboard_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = "${clip.entries.size} item(s) to ${if (clip.operation == ClipboardOp.COPY) "copy" else "move"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { onClearClipboard?.invoke() }) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = { onPasteHere?.invoke() },
+                        modifier = Modifier.height(48.dp).testTag("device_paste_button")
+                    ) {
+                        Text("Paste Here")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun handleSmartEntryTap(
+    entry: DeviceFileEntry,
+    onEntryClick: (DeviceFileEntry) -> Unit,
+    onOpenMediaEntry: ((DeviceFileEntry) -> Unit)?,
+    onInspectEntry: (DeviceFileEntry) -> Unit,
+    onPreviewEntry: (DeviceFileEntry) -> Unit
+) {
+    when {
+        entry.isDirectory || entry.isArchive -> onEntryClick(entry)
+        DeviceFileTools.isMediaFile(entry.name) && onOpenMediaEntry != null -> onOpenMediaEntry(entry)
+        entry.isInspectable -> onInspectEntry(entry)
+        else -> onPreviewEntry(entry)
     }
 }
 
@@ -735,13 +1067,23 @@ private fun PlaceChip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DeviceFileListRow(
     entry: DeviceFileEntry,
+    selected: Boolean = false,
     fileSizeUnit: String,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+    onPlayMediaClick: () -> Unit = {},
     onDecompileClick: () -> Unit,
     onPreviewClick: () -> Unit,
+    onCopyClick: () -> Unit = {},
+    onMoveClick: () -> Unit = {},
+    onCompressClick: () -> Unit = {},
+    onShareClick: () -> Unit = {},
+    onOpenExternalClick: () -> Unit = {},
+    onPropertiesClick: () -> Unit = {},
     onRenameClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onExtractClick: () -> Unit = {},
@@ -752,11 +1094,17 @@ private fun DeviceFileListRow(
         if (entry.lastModifiedMs <= 0L) ""
         else SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(entry.lastModifiedMs))
     }
+    val isMedia = remember(entry.name) { DeviceFileTools.isMediaFile(entry.name) }
+    val isImage = remember(entry.name) { DeviceFileTools.isImageFile(entry.name) }
+    val thumbModel = remember(entry.localPath, entry.documentUri, entry.archiveInternalPath) {
+        if (entry.archiveInternalPath != null) null else entry.localPath ?: entry.documentUri
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .bounceClick(pressedScale = 0.97f, onClick = onClick)
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("device_entry_${entry.name}")
     ) {
         Row(
@@ -765,8 +1113,33 @@ private fun DeviceFileListRow(
                 .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (entry.isDirectory) {
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            } else if (entry.isDirectory) {
                 CxFolderIcon(iconSize = 42.dp)
+            } else if (isImage && thumbModel != null) {
+                AsyncImage(
+                    model = thumbModel,
+                    contentDescription = entry.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                )
             } else {
                 val (icon, tint) = iconForDeviceFile(entry)
                 Box(
@@ -815,7 +1188,25 @@ private fun DeviceFileListRow(
                     )
                 }
             }
-            if (!entry.isDirectory && entry.isInspectable) {
+            if (!entry.isDirectory && isMedia) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = CxTileTeal.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, CxTileTeal.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(6.dp))
+                        .bounceClick(pressedScale = 0.93f, onClick = onPlayMediaClick)
+                ) {
+                    Text(
+                        text = if (isImage) "VIEW" else "PLAY",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = CxTileTeal,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            } else if (!entry.isDirectory && entry.isInspectable) {
                 val badge = entry.categoryBadge ?: "DECOMPILE"
                 Surface(
                     shape = RoundedCornerShape(6.dp),
@@ -847,6 +1238,13 @@ private fun DeviceFileListRow(
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (isMedia) {
+                        DropdownMenuItem(
+                            text = { Text(if (isImage) "View Image" else "Play Media") },
+                            leadingIcon = { Icon(if (isImage) Icons.Rounded.Image else Icons.Rounded.PlayArrow, contentDescription = null) },
+                            onClick = { menuOpen = false; onPlayMediaClick() }
+                        )
+                    }
                     if (entry.isArchive) {
                         DropdownMenuItem(
                             text = { Text("Browse Archive") },
@@ -861,6 +1259,16 @@ private fun DeviceFileListRow(
                     }
                     if (!entry.isDirectory) {
                         DropdownMenuItem(
+                            text = { Text("Open With…") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
+                            onClick = { menuOpen = false; onOpenExternalClick() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Share") },
+                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                            onClick = { menuOpen = false; onShareClick() }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Decompile / Inspect") },
                             leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null) },
                             onClick = { menuOpen = false; onDecompileClick() }
@@ -871,6 +1279,26 @@ private fun DeviceFileListRow(
                             onClick = { menuOpen = false; onPreviewClick() }
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text("Copy") },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                        onClick = { menuOpen = false; onCopyClick() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Move") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
+                        onClick = { menuOpen = false; onMoveClick() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Compress to ZIP") },
+                        leadingIcon = { Icon(Icons.Rounded.Archive, contentDescription = null) },
+                        onClick = { menuOpen = false; onCompressClick() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Properties") },
+                        leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                        onClick = { menuOpen = false; onPropertiesClick() }
+                    )
                     DropdownMenuItem(
                         text = { Text("Rename") },
                         leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
@@ -891,23 +1319,51 @@ private fun DeviceFileListRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DeviceFileGridTile(
     entry: DeviceFileEntry,
+    selected: Boolean = false,
     fileSizeUnit: String,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isImage = remember(entry.name) { DeviceFileTools.isImageFile(entry.name) }
+    val thumbModel = remember(entry.localPath, entry.documentUri, entry.archiveInternalPath) {
+        if (entry.archiveInternalPath != null) null else entry.localPath ?: entry.documentUri
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .bounceClick(pressedScale = 0.92f, onClick = onClick)
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 6.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (entry.isDirectory) {
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
+            }
+        } else if (entry.isDirectory) {
             CxFolderIcon(iconSize = 56.dp)
+        } else if (isImage && thumbModel != null) {
+            AsyncImage(
+                model = thumbModel,
+                contentDescription = entry.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+            )
         } else {
             val (icon, tint) = iconForDeviceFile(entry)
             Box(
@@ -934,7 +1390,7 @@ private fun DeviceFileGridTile(
                 text = entry.categoryBadge ?: formatBytes(entry.sizeBytes, fileSizeUnit),
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 10.sp,
-                color = if (entry.isInspectable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (entry.isInspectable || DeviceFileTools.isMediaFile(entry.name)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
         }

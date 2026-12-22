@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -62,6 +63,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
@@ -71,6 +75,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.core.diagnostics.CrashReporter
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.DeviceCategoryFilter
+import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.apps.InstalledAppEntry
 import com.example.core.security.SecurityManager
 import com.example.core.security.SignatureVerifier
@@ -79,8 +84,10 @@ import com.example.ui.screens.CorpusMemoryScreen
 import com.example.ui.screens.DeviceFileExplorerScreen
 import com.example.ui.screens.ExplorerScreen
 import com.example.ui.screens.InstalledAppsScreen
+import com.example.ui.screens.MediaViewerScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.StorageAnalyzerScreen
 import com.example.ui.screens.WorkbenchScreen
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.ByteLabTheme
@@ -95,6 +102,8 @@ import kotlinx.serialization.Serializable
 @Serializable data object RouteWorkbench
 @Serializable data object RouteDeviceFiles
 @Serializable data object RouteInstalledApps
+@Serializable data object RouteMediaViewer
+@Serializable data object RouteStorageAnalyzer
 @Serializable data object RouteExplorer
 @Serializable data object RouteSearch
 @Serializable data object RouteCorpus
@@ -189,8 +198,22 @@ private fun ByteLabRoot(
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val deviceBrowserState by viewModel.deviceBrowserState.collectAsStateWithLifecycle()
     val installedAppsState by viewModel.installedAppsState.collectAsStateWithLifecycle()
+    val activeMediaState by viewModel.activeMediaState.collectAsStateWithLifecycle()
+    val storageReport by viewModel.storageReport.collectAsStateWithLifecycle()
+    val isAnalyzingStorage by viewModel.isAnalyzingStorage.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshAllFilesAccessStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     var pendingCrashReport by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
     var showSecurityDialog by remember { mutableStateOf(false) }
     var pendingSaveApp by remember { mutableStateOf<Pair<InstalledAppEntry, Boolean>?>(null) }
@@ -449,6 +472,14 @@ private fun ByteLabRoot(
                         onOpenInstalledApps = {
                             viewModel.loadInstalledApps()
                             navController.navigate(RouteInstalledApps) { launchSingleTop = true }
+                        },
+                        onOpenLibrarySection = { section ->
+                            viewModel.openLibrarySection(section)
+                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                        },
+                        onOpenStorageAnalyzer = {
+                            viewModel.analyzeDeviceStorage()
+                            navController.navigate(RouteStorageAnalyzer) { launchSingleTop = true }
                         }
                     )
                 }
@@ -483,6 +514,96 @@ private fun ByteLabRoot(
                         onOpenInstalledApps = {
                             viewModel.loadInstalledApps()
                             navController.navigate(RouteInstalledApps) { launchSingleTop = true }
+                        },
+                        onOpenMediaEntry = { media ->
+                            viewModel.openMediaEntry(media) {
+                                navController.navigate(RouteMediaViewer) { launchSingleTop = true }
+                            }
+                        },
+                        onOpenLibrarySection = { section -> viewModel.openLibrarySection(section) },
+                        onOpenStorageAnalyzer = {
+                            viewModel.analyzeDeviceStorage()
+                            navController.navigate(RouteStorageAnalyzer) { launchSingleTop = true }
+                        },
+                        onGrantAllFilesAccess = {
+                            runCatching { context.startActivity(DeviceFileTools.buildAllFilesAccessIntent(context)) }
+                        },
+                        onToggleShowHidden = { viewModel.toggleShowHiddenFiles() },
+                        onToggleSelect = { viewModel.toggleEntrySelection(it) },
+                        onSelectAll = { viewModel.selectAllVisible() },
+                        onClearSelection = { viewModel.clearSelection() },
+                        onStageClipboard = { entries, op -> viewModel.stageClipboard(entries, op) },
+                        onClearClipboard = { viewModel.clearClipboard() },
+                        onPasteHere = { viewModel.pasteClipboardHere() },
+                        onDeleteSelected = { viewModel.deleteSelectedEntries() },
+                        onCompressEntries = { entries, name -> viewModel.compressEntriesHere(entries, name) },
+                        onShareEntries = { entries ->
+                            val intent = DeviceFileTools.createShareIntent(context, entries)
+                            if (intent != null) {
+                                runCatching { context.startActivity(Intent.createChooser(intent, "Share")) }
+                            }
+                        },
+                        onOpenExternal = { entry ->
+                            val intent = DeviceFileTools.createOpenWithIntent(context, entry)
+                            if (intent != null) {
+                                runCatching { context.startActivity(Intent.createChooser(intent, "Open with")) }
+                            }
+                        },
+                        onToggleBookmark = { viewModel.toggleCurrentFolderBookmark() },
+                        onOpenBookmark = { viewModel.openBookmark(it) },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteMediaViewer> {
+                    val mediaPair = activeMediaState
+                    if (mediaPair != null) {
+                        MediaViewerScreen(
+                            entry = mediaPair.first,
+                            playlist = mediaPair.second,
+                            fileSizeUnit = fileSizeUnit,
+                            onBack = { navController.popBackStack() },
+                            onSelectItem = { viewModel.selectActiveMediaItem(it) },
+                            onShare = { entry ->
+                                val intent = DeviceFileTools.createShareIntent(context, listOf(entry))
+                                if (intent != null) {
+                                    runCatching { context.startActivity(Intent.createChooser(intent, "Share")) }
+                                }
+                            },
+                            onOpenExternal = { entry ->
+                                val intent = DeviceFileTools.createOpenWithIntent(context, entry)
+                                if (intent != null) {
+                                    runCatching { context.startActivity(Intent.createChooser(intent, "Open with")) }
+                                }
+                            }
+                        )
+                    } else {
+                        LaunchedEffect(Unit) { navController.popBackStack() }
+                    }
+                }
+
+                composable<RouteStorageAnalyzer> {
+                    StorageAnalyzerScreen(
+                        report = storageReport,
+                        isLoading = isAnalyzingStorage,
+                        fileSizeUnit = fileSizeUnit,
+                        onBack = { navController.popBackStack() },
+                        onRefresh = { viewModel.analyzeDeviceStorage() },
+                        onGrantAllFilesAccess = {
+                            runCatching { context.startActivity(DeviceFileTools.buildAllFilesAccessIntent(context)) }
+                        },
+                        onOpenLibrary = { section ->
+                            viewModel.openLibrarySection(section)
+                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                        },
+                        onOpenFile = { entry ->
+                            viewModel.openStorageLargeFile(entry) {
+                                navController.navigate(RouteMediaViewer) { launchSingleTop = true }
+                            }
+                        },
+                        onCleanCache = {
+                            viewModel.clearCaches()
+                            viewModel.analyzeDeviceStorage()
                         },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )

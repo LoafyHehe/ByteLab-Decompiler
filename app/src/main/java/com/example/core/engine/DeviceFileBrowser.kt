@@ -151,17 +151,36 @@ class DeviceFileBrowser(private val context: Context) {
         }
     }
 
+    fun loadBookmarks(): List<FolderBookmark> {
+        val raw = prefs.getString(KEY_BOOKMARKS, null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<FolderBookmark>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun toggleBookmark(path: String, label: String): Boolean {
+        val current = loadBookmarks()
+        return if (current.any { it.path == path }) {
+            prefs.edit().putString(KEY_BOOKMARKS, json.encodeToString(current.filterNot { it.path == path })).apply()
+            false
+        } else {
+            val updated = listOf(FolderBookmark(path = path, label = label.ifBlank { path.substringAfterLast('/') })) + current
+            prefs.edit().putString(KEY_BOOKMARKS, json.encodeToString(updated.take(20))).apply()
+            true
+        }
+    }
+
     fun listLocalDirectory(
         dir: File,
         categoryFilter: DeviceCategoryFilter = DeviceCategoryFilter.ALL,
         sortMode: DeviceSortMode = DeviceSortMode.NAME_ASC,
-        searchQuery: String = ""
+        searchQuery: String = "",
+        showHiddenFiles: Boolean = false
     ): DeviceDirectoryListing {
         val rootPath = internalStorageRoot().absolutePath
         val rawFiles = if (dir.exists() && dir.isDirectory && dir.canRead()) dir.listFiles() else null
-        val restricted = rawFiles == null
-
+        val isSharedExternal = dir.absolutePath.startsWith(rootPath)
+        val hasFullAccess = DeviceFileTools.hasAllFilesAccess()
         val mapped = (rawFiles ?: emptyArray()).mapNotNull { file ->
+            if (!showHiddenFiles && file.name.startsWith(".")) return@mapNotNull null
             if (file.name.startsWith(".android_") || file.name == ".DS_Store") return@mapNotNull null
             val isDir = file.isDirectory
             val ext = if (isDir) "" else file.extension.lowercase(Locale.US)
@@ -195,9 +214,14 @@ class DeviceFileBrowser(private val context: Context) {
 
         val sorted = sortEntries(mapped, sortMode)
         val breadcrumbs = buildLocalBreadcrumbs(dir, rootPath)
-        val hint = if (restricted) {
-            "Android Scoped Storage restricts direct reads in ${dir.name.ifBlank { dir.absolutePath }}. Tap \"Mount Folder\" once to browse and modify it inside ByteLab."
-        } else null
+        val onlyFoldersVisible = sorted.isNotEmpty() && sorted.all { it.isDirectory }
+        val restricted = rawFiles == null || (!hasFullAccess && isSharedExternal && (onlyFoldersVisible || sorted.isEmpty()))
+        val hint = when {
+            rawFiles == null -> "Enable \"All files access\" to browse ${dir.name.ifBlank { dir.absolutePath }} directly inside ByteLab."
+            !hasFullAccess && isSharedExternal && (onlyFoldersVisible || sorted.isEmpty()) ->
+                "Android hides files inside ${dir.name.ifBlank { "this folder" }} until \"All files access\" is enabled. Tap Grant Access to browse every file just like CX File Explorer."
+            else -> null
+        }
 
         return DeviceDirectoryListing(
             title = if (dir.absolutePath == rootPath) "Internal Storage" else dir.name.ifBlank { dir.absolutePath },
@@ -308,7 +332,6 @@ class DeviceFileBrowser(private val context: Context) {
             if (categoryFilter != DeviceCategoryFilter.ALL &&
                 !matchesCategory(entry.name, entry.extension, categoryFilter)
             ) return
-            if (categoryFilter == DeviceCategoryFilter.ALL && !entry.isInspectable) return
             if (searchQuery.isNotBlank() && !entry.name.contains(searchQuery.trim(), ignoreCase = true)) return
             val dedupKey = "${entry.name}:${entry.sizeBytes}"
             if (seenKeys.add(dedupKey)) {
@@ -316,12 +339,35 @@ class DeviceFileBrowser(private val context: Context) {
             }
         }
 
-        // 1. Direct readable Download / Documents / external storage root (bounded depth = 2)
+        // Delegate Media / Audio / Documents / APKs / All directly through MediaStore + storage scanner
+        when (categoryFilter) {
+            DeviceCategoryFilter.MEDIA -> {
+                DeviceFileTools.queryLibrary(context, this, LibrarySection.IMAGES, sortMode, searchQuery).entries.forEach(::addCandidate)
+                DeviceFileTools.queryLibrary(context, this, LibrarySection.VIDEOS, sortMode, searchQuery).entries.forEach(::addCandidate)
+            }
+            DeviceCategoryFilter.AUDIO -> {
+                DeviceFileTools.queryLibrary(context, this, LibrarySection.AUDIO, sortMode, searchQuery).entries.forEach(::addCandidate)
+            }
+            DeviceCategoryFilter.DOCUMENTS -> {
+                DeviceFileTools.queryLibrary(context, this, LibrarySection.DOCUMENTS, sortMode, searchQuery).entries.forEach(::addCandidate)
+            }
+            DeviceCategoryFilter.APKS -> {
+                DeviceFileTools.queryLibrary(context, this, LibrarySection.APKS, sortMode, searchQuery).entries.forEach(::addCandidate)
+            }
+            DeviceCategoryFilter.ALL -> {
+                DeviceFileTools.queryLibrary(context, this, LibrarySection.RECENT, sortMode, searchQuery).entries.forEach(::addCandidate)
+            }
+            else -> Unit
+        }
+
+        // 1. Direct readable Download / Documents / external storage root
         val roots = listOf(downloadsFolder(), documentsFolder(), internalStorageRoot())
             .distinctBy { it.absolutePath }
+        val maxDepth = if (DeviceFileTools.hasAllFilesAccess()) 4 else 2
+        val maxFiles = if (DeviceFileTools.hasAllFilesAccess()) 800 else 250
         for (root in roots) {
             if (root.exists() && root.canRead()) {
-                collectFilesBounded(root, maxDepth = 2, maxFiles = 200) { file ->
+                collectFilesBounded(root, maxDepth = maxDepth, maxFiles = maxFiles) { file ->
                     val ext = file.extension.lowercase(Locale.US)
                     addCandidate(
                         DeviceFileEntry(
@@ -334,7 +380,9 @@ class DeviceFileBrowser(private val context: Context) {
                             localPath = file.absolutePath,
                             isInspectable = isInspectableBinary(file.name),
                             categoryBadge = categoryBadgeFor(file.name),
-                            subtitleHint = file.parentFile?.name
+                            subtitleHint = file.parentFile?.name,
+                            isArchive = isArchiveFile(file.name),
+                            category = classifyCategory(file.name, ext)
                         )
                     )
                 }
@@ -357,7 +405,7 @@ class DeviceFileBrowser(private val context: Context) {
                     val sizeIdx = c.getColumnIndex(MediaStore.Downloads.SIZE)
                     val modIdx = c.getColumnIndex(MediaStore.Downloads.DATE_MODIFIED)
                     var count = 0
-                    while (c.moveToNext() && count < 150) {
+                    while (c.moveToNext() && count < 200) {
                         count++
                         val id = if (idIdx >= 0) c.getLong(idIdx) else continue
                         val name = if (nameIdx >= 0) c.getString(nameIdx) ?: continue else continue
@@ -376,7 +424,9 @@ class DeviceFileBrowser(private val context: Context) {
                                 documentUri = contentUri,
                                 isInspectable = isInspectableBinary(name),
                                 categoryBadge = categoryBadgeFor(name),
-                                subtitleHint = "Downloads"
+                                subtitleHint = "Downloads",
+                                isArchive = isArchiveFile(name),
+                                category = classifyCategory(name, ext)
                             )
                         )
                     }
@@ -391,14 +441,19 @@ class DeviceFileBrowser(private val context: Context) {
             listing.entries.forEach { addCandidate(it) }
         }
 
+        val needsAccess = results.isEmpty() && !DeviceFileTools.hasAllFilesAccess()
         return DeviceDirectoryListing(
             title = categoryFilter.label,
             pathLabel = "quick://${categoryFilter.name.lowercase(Locale.US)}",
             breadcrumbs = listOf(categoryFilter.label to categoryFilter.name),
             entries = sortEntries(results, sortMode),
-            accessRestricted = false,
+            accessRestricted = needsAccess,
             restrictionHint = if (results.isEmpty()) {
-                "No ${categoryFilter.label} files found in accessible storage. Use Mount Folder or System Picker to open files anywhere on your device."
+                if (needsAccess) {
+                    "No ${categoryFilter.label} files visible yet. Enable \"All files access\" to scan every folder on your device directly."
+                } else {
+                    "No ${categoryFilter.label} files found in device storage."
+                }
             } else null,
             isWritable = false
         )
@@ -475,6 +530,9 @@ class DeviceFileBrowser(private val context: Context) {
 
         if (bytes.isEmpty()) return@runCatching "(empty file)"
         val ext = entry.extension.lowercase(Locale.US)
+        if (DeviceFileTools.isMediaFile(entry.name)) {
+            return@runCatching "Media file (${DeviceFileTools.mimeTypeFor(entry.name)}, ${entry.sizeBytes} bytes).\n\nTap the file (or choose 'Play Media' / 'View Image' in the menu) to open it in ByteLab's built-in player."
+        }
         val looksBinary = bytes.take(minOf(bytes.size, 512)).count { it == 0.toByte() } > 2 ||
             ext in BINARY_EXTENSIONS
 
@@ -765,6 +823,7 @@ class DeviceFileBrowser(private val context: Context) {
     companion object {
         private const val PREFS_NAME = "bytelab_device_mounts"
         private const val KEY_MOUNTED_TREES = "mounted_trees_json"
+        private const val KEY_BOOKMARKS = "folder_bookmarks_json"
 
         val APK_EXTS = setOf("apk", "apks", "xapk", "apkm", "aab", "aar", "dex")
         val DOTNET_EXTS = setOf("dll", "exe", "winmd", "fs", "fsi", "fsx", "vb", "sys", "ocx")

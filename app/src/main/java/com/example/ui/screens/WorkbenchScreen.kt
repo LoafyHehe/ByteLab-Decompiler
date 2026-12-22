@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DataObject
@@ -52,9 +53,12 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhoneIphone
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material.icons.rounded.Search
@@ -65,6 +69,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -98,6 +103,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.R
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.DeviceCategoryFilter
+import com.example.core.engine.LibrarySection
 import com.example.core.engine.MemorySnapshot
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.security.SecurityManager
@@ -164,6 +170,8 @@ fun WorkbenchScreen(
     onOpenDownloads: () -> Unit = onOpenDocumentClick,
     onOpenDeviceCategory: (DeviceCategoryFilter) -> Unit = { onOpenDocumentClick() },
     onOpenInstalledApps: () -> Unit = onOpenDeviceExplorer,
+    onOpenLibrarySection: (LibrarySection) -> Unit = { onOpenDeviceExplorer() },
+    onOpenStorageAnalyzer: () -> Unit = onOpenDeviceExplorer,
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
@@ -587,8 +595,43 @@ fun WorkbenchScreen(
                                 onClick = onOpenInstalledApps,
                                 modifier = Modifier.weight(1f).testTag("open_installed_apps_button")
                             )
-                            Spacer(modifier = Modifier.weight(1f))
-                            Spacer(modifier = Modifier.weight(1f))
+                            CxCircleActionTile(
+                                label = "Images",
+                                icon = Icons.Rounded.Image,
+                                circleColor = CxTileTeal,
+                                onClick = { onOpenLibrarySection(LibrarySection.IMAGES) },
+                                modifier = Modifier.weight(1f).testTag("open_library_images_button")
+                            )
+                            CxCircleActionTile(
+                                label = "Audio",
+                                icon = Icons.Rounded.AudioFile,
+                                circleColor = CxTileOrange,
+                                onClick = { onOpenLibrarySection(LibrarySection.AUDIO) },
+                                modifier = Modifier.weight(1f).testTag("open_library_audio_button")
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            CxCircleActionTile(
+                                label = "Videos",
+                                icon = Icons.Rounded.Videocam,
+                                circleColor = CxTileCrimson,
+                                onClick = { onOpenLibrarySection(LibrarySection.VIDEOS) },
+                                modifier = Modifier.weight(1f).testTag("open_library_videos_button")
+                            )
+                            CxCircleActionTile(
+                                label = "Docs",
+                                icon = Icons.Rounded.Description,
+                                circleColor = CxTileCobalt,
+                                onClick = { onOpenLibrarySection(LibrarySection.DOCUMENTS) },
+                                modifier = Modifier.weight(1f).testTag("open_library_docs_button")
+                            )
+                            CxCircleActionTile(
+                                label = "Analyze",
+                                icon = Icons.Rounded.PieChart,
+                                circleColor = CxTilePurple,
+                                onClick = onOpenStorageAnalyzer,
+                                modifier = Modifier.weight(1f).testTag("open_storage_analyzer_button")
+                            )
                         }
                     }
                     1 -> {
@@ -637,6 +680,29 @@ fun WorkbenchScreen(
                                 circleColor = CxTileAmber,
                                 onClick = onOpenCorpusMemory,
                                 modifier = Modifier.weight(1f).testTag("nav_corpus")
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            CxCircleActionTile(
+                                label = "Recent",
+                                icon = Icons.Rounded.History,
+                                circleColor = CxTileSkyBlue,
+                                onClick = { onOpenLibrarySection(LibrarySection.RECENT) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CxCircleActionTile(
+                                label = "Large Files",
+                                icon = Icons.Rounded.PieChart,
+                                circleColor = CxTileOrange,
+                                onClick = { onOpenLibrarySection(LibrarySection.LARGE) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CxCircleActionTile(
+                                label = "Analyze",
+                                icon = Icons.Rounded.Speed,
+                                circleColor = CxTileIndigo,
+                                onClick = onOpenStorageAnalyzer,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }

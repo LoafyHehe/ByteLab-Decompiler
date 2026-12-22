@@ -11,14 +11,20 @@ import com.example.ByteLabApp
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.BackendType
 import com.example.core.engine.BenchmarkResult
+import com.example.core.engine.ClipboardOp
 import com.example.core.engine.CorpusValidationReport
 import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.DeviceDirectoryListing
 import com.example.core.engine.DeviceFileBrowser
 import com.example.core.engine.DeviceFileEntry
+import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.DeviceSortMode
+import com.example.core.engine.FileClipboard
+import com.example.core.engine.FolderBookmark
+import com.example.core.engine.LibrarySection
 import com.example.core.engine.MemorySnapshot
 import com.example.core.engine.MountedTree
+import com.example.core.engine.StorageAnalysisReport
 import com.example.core.engine.NodeKind
 import com.example.core.engine.ReconstructedNode
 import com.example.core.engine.ReconstructionOutput
@@ -68,7 +74,8 @@ enum class DeviceBrowseMode {
     LOCAL_DIR,
     MOUNTED_TREE,
     QUICK_SCAN,
-    ZIP_ARCHIVE
+    ZIP_ARCHIVE,
+    LIBRARY
 }
 
 data class DeviceBrowserUiState(
@@ -83,9 +90,15 @@ data class DeviceBrowserUiState(
     val sortMode: DeviceSortMode = DeviceSortMode.NAME_ASC,
     val searchQuery: String = "",
     val mountedTrees: List<MountedTree> = emptyList(),
+    val bookmarks: List<FolderBookmark> = emptyList(),
     val isLoading: Boolean = false,
     val previewTitle: String? = null,
-    val previewContent: String? = null
+    val previewContent: String? = null,
+    val showHiddenFiles: Boolean = false,
+    val hasAllFilesAccess: Boolean = false,
+    val selectedIds: Set<String> = emptySet(),
+    val clipboard: FileClipboard? = null,
+    val activeLibrarySection: LibrarySection? = null
 )
 
 class ByteLabViewModel(application: Application) : AndroidViewModel(application) {
@@ -170,11 +183,27 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     private var currentBrowseMode: DeviceBrowseMode = DeviceBrowseMode.LOCAL_DIR
     private var currentZipFile: File? = null
     private var currentZipVirtualPath: String = ""
+    private var currentLibrarySection: LibrarySection = LibrarySection.RECENT
 
     private val _deviceBrowserState = MutableStateFlow(
-        DeviceBrowserUiState(mountedTrees = deviceBrowser.loadMountedTrees())
+        DeviceBrowserUiState(
+            mountedTrees = deviceBrowser.loadMountedTrees(),
+            bookmarks = deviceBrowser.loadBookmarks(),
+            hasAllFilesAccess = DeviceFileTools.hasAllFilesAccess()
+        )
     )
     val deviceBrowserState: StateFlow<DeviceBrowserUiState> = _deviceBrowserState.asStateFlow()
+
+    private val _activeMediaState = MutableStateFlow<Pair<DeviceFileEntry, List<DeviceFileEntry>>?>(null)
+    val activeMediaState: StateFlow<Pair<DeviceFileEntry, List<DeviceFileEntry>>?> = _activeMediaState.asStateFlow()
+
+    private val _storageReport = MutableStateFlow(
+        StorageAnalysisReport(hasAllFilesAccess = DeviceFileTools.hasAllFilesAccess())
+    )
+    val storageReport: StateFlow<StorageAnalysisReport> = _storageReport.asStateFlow()
+
+    private val _isAnalyzingStorage = MutableStateFlow(false)
+    val isAnalyzingStorage: StateFlow<Boolean> = _isAnalyzingStorage.asStateFlow()
 
     private val _installedAppsState = MutableStateFlow(InstalledAppsUiState())
     val installedAppsState: StateFlow<InstalledAppsUiState> = _installedAppsState.asStateFlow()
@@ -254,7 +283,207 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
 
     fun openDeviceCategory(category: DeviceCategoryFilter) {
         currentBrowseMode = DeviceBrowseMode.QUICK_SCAN
-        _deviceBrowserState.value = _deviceBrowserState.value.copy(categoryFilter = category)
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(categoryFilter = category, selectedIds = emptySet())
+        refreshDeviceListing()
+    }
+
+    fun openLibrarySection(section: LibrarySection) {
+        currentBrowseMode = DeviceBrowseMode.LIBRARY
+        currentLibrarySection = section
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(
+            activeLibrarySection = section,
+            categoryFilter = DeviceCategoryFilter.ALL,
+            selectedIds = emptySet(),
+            searchQuery = ""
+        )
+        refreshDeviceListing()
+    }
+
+    fun refreshAllFilesAccessStatus() {
+        val granted = DeviceFileTools.hasAllFilesAccess()
+        val prev = _deviceBrowserState.value.hasAllFilesAccess
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(hasAllFilesAccess = granted)
+        if (granted && !prev) {
+            refreshDeviceListing()
+            analyzeDeviceStorage()
+        }
+    }
+
+    fun openMediaEntry(entry: DeviceFileEntry, onOpened: () -> Unit = {}) {
+        val allEntries = _deviceBrowserState.value.listing.entries
+        val playlist = when {
+            DeviceFileTools.isImageFile(entry.name) -> allEntries.filter { !it.isDirectory && DeviceFileTools.isImageFile(it.name) }
+            DeviceFileTools.isVideoFile(entry.name) -> allEntries.filter { !it.isDirectory && DeviceFileTools.isVideoFile(it.name) }
+            DeviceFileTools.isAudioFile(entry.name) -> allEntries.filter { !it.isDirectory && DeviceFileTools.isAudioFile(it.name) }
+            else -> listOf(entry)
+        }.ifEmpty { listOf(entry) }
+        _activeMediaState.value = entry to playlist
+        onOpened()
+    }
+
+    fun selectActiveMediaItem(entry: DeviceFileEntry) {
+        val current = _activeMediaState.value
+        val playlist = current?.second ?: listOf(entry)
+        _activeMediaState.value = entry to playlist
+    }
+
+    fun openStorageLargeFile(entry: DeviceFileEntry, onOpenMedia: () -> Unit) {
+        when {
+            DeviceFileTools.isMediaFile(entry.name) -> {
+                _activeMediaState.value = entry to listOf(entry)
+                onOpenMedia()
+            }
+            entry.isArchive && entry.localPath != null -> {
+                openZipArchive(File(entry.localPath), "")
+            }
+            else -> inspectDeviceEntry(entry)
+        }
+    }
+
+    fun analyzeDeviceStorage() {
+        if (_isAnalyzingStorage.value) return
+        viewModelScope.launch {
+            _isAnalyzingStorage.value = true
+            val report = withContext(Dispatchers.IO) {
+                DeviceFileTools.analyzeStorage(app, deviceBrowser)
+            }
+            _storageReport.value = report
+            _isAnalyzingStorage.value = false
+        }
+    }
+
+    fun toggleShowHiddenFiles() {
+        val next = !_deviceBrowserState.value.showHiddenFiles
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(showHiddenFiles = next)
+        refreshDeviceListing()
+    }
+
+    fun toggleEntrySelection(entry: DeviceFileEntry) {
+        val cur = _deviceBrowserState.value.selectedIds
+        val updated = if (entry.id in cur) cur - entry.id else cur + entry.id
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(selectedIds = updated)
+    }
+
+    fun selectAllVisible() {
+        val ids = _deviceBrowserState.value.listing.entries.map { it.id }.toSet()
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(selectedIds = ids)
+    }
+
+    fun clearSelection() {
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(selectedIds = emptySet())
+    }
+
+    fun stageClipboard(entries: List<DeviceFileEntry>, op: ClipboardOp) {
+        if (entries.isEmpty()) return
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(
+            clipboard = FileClipboard(entries = entries, operation = op),
+            selectedIds = emptySet()
+        )
+        val verb = if (op == ClipboardOp.COPY) "copied" else "cut"
+        _statusMessage.value = "${entries.size} item(s) $verb. Open target folder and tap Paste."
+    }
+
+    fun clearClipboard() {
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(clipboard = null)
+    }
+
+    fun pasteClipboardHere() {
+        val clip = _deviceBrowserState.value.clipboard ?: return
+        if (currentBrowseMode != DeviceBrowseMode.LOCAL_DIR) {
+            _statusMessage.value = "Switch to Internal Storage / a local folder to paste files."
+            return
+        }
+        val destDir = currentLocalDir
+        viewModelScope.launch {
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(isLoading = true)
+            var ok = 0
+            var failMsg: String? = null
+            withContext(Dispatchers.IO) {
+                for (entry in clip.entries) {
+                    val res = if (clip.operation == ClipboardOp.MOVE && entry.localPath != null && entry.archiveInternalPath == null) {
+                        DeviceFileTools.moveLocalEntry(File(entry.localPath), destDir)
+                    } else {
+                        DeviceFileTools.copyEntryToLocalDir(app, entry, destDir)
+                    }
+                    if (res.isSuccess) ok++ else failMsg = res.exceptionOrNull()?.message
+                }
+            }
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(
+                clipboard = if (clip.operation == ClipboardOp.MOVE && ok > 0) null else clip.clipboardOrNull(),
+                isLoading = false
+            )
+            _statusMessage.value = if (ok > 0) {
+                val verb = if (clip.operation == ClipboardOp.MOVE) "Moved" else "Copied"
+                "$verb $ok item(s) to ${destDir.name}"
+            } else {
+                failMsg ?: "Paste failed."
+            }
+            refreshDeviceListing()
+        }
+    }
+
+    private fun FileClipboard.clipboardOrNull(): FileClipboard = this
+
+    fun deleteSelectedEntries() {
+        val ids = _deviceBrowserState.value.selectedIds
+        val targets = _deviceBrowserState.value.listing.entries.filter { it.id in ids }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(isLoading = true)
+            var deleted = 0
+            withContext(Dispatchers.IO) {
+                targets.forEach { if (deviceBrowser.deleteEntry(it).isSuccess) deleted++ }
+            }
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(selectedIds = emptySet(), isLoading = false)
+            _statusMessage.value = "Deleted $deleted item(s)."
+            refreshDeviceListing()
+        }
+    }
+
+    fun compressEntriesHere(entries: List<DeviceFileEntry>, zipName: String) {
+        if (entries.isEmpty()) return
+        val baseDir = if (currentBrowseMode == DeviceBrowseMode.LOCAL_DIR && currentLocalDir.canWrite()) {
+            currentLocalDir
+        } else {
+            deviceBrowser.downloadsFolder().takeIf { it.exists() && it.canWrite() }
+                ?: app.filesDir
+        }
+        val cleanName = zipName.trim().ifBlank { "archive" }
+            .replace(Regex("""[/\\<>:"|?*\u0000]"""), "_")
+            .let { if (it.endsWith(".zip", ignoreCase = true)) it else "$it.zip" }
+        val outFile = DeviceFileTools.nonCollidingTarget(baseDir, cleanName)
+        viewModelScope.launch {
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(isLoading = true, selectedIds = emptySet())
+            val res = withContext(Dispatchers.IO) {
+                DeviceFileTools.compressEntriesToZip(app, entries, outFile)
+            }
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(isLoading = false)
+            res.onSuccess { count ->
+                _statusMessage.value = "Compressed $count file(s) to ${outFile.name}"
+            }.onFailure { ex ->
+                _statusMessage.value = "Compress failed: ${ex.message ?: "error"}"
+            }
+            refreshDeviceListing()
+        }
+    }
+
+    fun toggleCurrentFolderBookmark() {
+        if (currentBrowseMode != DeviceBrowseMode.LOCAL_DIR) return
+        val path = currentLocalDir.absolutePath
+        val label = currentLocalDir.name.ifBlank { "Internal" }
+        val added = deviceBrowser.toggleBookmark(path, label)
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(bookmarks = deviceBrowser.loadBookmarks())
+        _statusMessage.value = if (added) "Bookmarked $label" else "Removed $label bookmark"
+    }
+
+    fun openBookmark(bookmark: FolderBookmark) {
+        val dir = File(bookmark.path)
+        if (!dir.exists()) {
+            _statusMessage.value = "Folder no longer exists."
+            return
+        }
+        currentBrowseMode = DeviceBrowseMode.LOCAL_DIR
+        currentLocalDir = dir
         refreshDeviceListing()
     }
 
@@ -349,6 +578,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 currentZipVirtualPath = targetKey
                 refreshDeviceListing()
             }
+            DeviceBrowseMode.LIBRARY,
             DeviceBrowseMode.QUICK_SCAN -> Unit
         }
     }
@@ -392,6 +622,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                     true
                 }
             }
+            DeviceBrowseMode.LIBRARY,
             DeviceBrowseMode.QUICK_SCAN -> false
         }
     }
@@ -431,14 +662,16 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         val state = _deviceBrowserState.value
         _deviceBrowserState.value = state.copy(isLoading = true)
         viewModelScope.launch {
-            val (listing, trees) = withContext(Dispatchers.IO) {
+            val triple = withContext(Dispatchers.IO) {
                 val mounts = deviceBrowser.loadMountedTrees()
+                val bookmarks = deviceBrowser.loadBookmarks()
                 val dirListing = when (currentBrowseMode) {
                     DeviceBrowseMode.LOCAL_DIR -> deviceBrowser.listLocalDirectory(
                         dir = currentLocalDir,
                         categoryFilter = state.categoryFilter,
                         sortMode = state.sortMode,
-                        searchQuery = state.searchQuery
+                        searchQuery = state.searchQuery,
+                        showHiddenFiles = state.showHiddenFiles
                     )
                     DeviceBrowseMode.MOUNTED_TREE -> {
                         val treeUri = currentTreeUri
@@ -469,22 +702,32 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                                 dir = currentLocalDir,
                                 categoryFilter = state.categoryFilter,
                                 sortMode = state.sortMode,
-                                searchQuery = state.searchQuery
+                                searchQuery = state.searchQuery,
+                                showHiddenFiles = state.showHiddenFiles
                             )
                         }
                     }
+                    DeviceBrowseMode.LIBRARY -> DeviceFileTools.queryLibrary(
+                        context = app,
+                        browser = deviceBrowser,
+                        section = currentLibrarySection,
+                        sortMode = state.sortMode,
+                        searchQuery = state.searchQuery
+                    )
                     DeviceBrowseMode.QUICK_SCAN -> deviceBrowser.scanQuickCategory(
                         categoryFilter = state.categoryFilter,
                         sortMode = state.sortMode,
                         searchQuery = state.searchQuery
                     )
                 }
-                dirListing to mounts
+                Triple(dirListing, mounts, bookmarks)
             }
             _deviceBrowserState.value = _deviceBrowserState.value.copy(
                 mode = currentBrowseMode,
-                listing = listing,
-                mountedTrees = trees,
+                listing = triple.first,
+                mountedTrees = triple.second,
+                bookmarks = triple.third,
+                hasAllFilesAccess = DeviceFileTools.hasAllFilesAccess(),
                 isLoading = false
             )
         }
@@ -502,6 +745,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                         deviceBrowser.createMountedFolder(tree, docId, name).map { }
                     }
                     DeviceBrowseMode.ZIP_ARCHIVE -> Result.failure(IllegalStateException("Extract this archive first to create folders inside it."))
+                    DeviceBrowseMode.LIBRARY,
                     DeviceBrowseMode.QUICK_SCAN -> Result.failure(IllegalStateException("Switch to Internal or a mounted folder to create folders."))
                 }
             }
