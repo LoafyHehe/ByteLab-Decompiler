@@ -36,7 +36,7 @@ class StreamingProjectExporter(
         val usedPaths = HashSet<String>(exportable.size + 4)
 
         ZipOutputStream(BufferedOutputStream(outputStream, STREAM_BUF)).use { zipOut ->
-            zipOut.setLevel(Deflater.DEFAULT_COMPRESSION)
+            zipOut.setLevel(Deflater.BEST_SPEED)
 
             // 1. Write ByteLab provenance manifest & metadata
             val readme = buildProvenanceReadme(
@@ -52,9 +52,15 @@ class StreamingProjectExporter(
             totalBytesOut += writeTextEntry(zipOut, "bytelab_metadata.json", metadataJson)
             exportedFiles += 2
 
+            var lastProgressMs = 0L
             for ((index, node) in exportable.withIndex()) {
                 val safePath = archiveReader.sanitizeZipPath(node.virtualPath) ?: continue
-                onProgress(index + 1, total, node.displayName)
+                val step = index + 1
+                val nowMs = System.currentTimeMillis()
+                if (index == 0 || step == total || step % PROGRESS_INTERVAL_COUNT == 0 || nowMs - lastProgressMs >= PROGRESS_INTERVAL_MS) {
+                    lastProgressMs = nowMs
+                    onProgress(step, total, node.displayName)
+                }
 
                 runCatching {
                     when {
@@ -169,10 +175,57 @@ class StreamingProjectExporter(
     )
 
     companion object {
-        private const val STREAM_BUF = 16 * 1024
+        private const val STREAM_BUF = 64 * 1024
+        private const val PROGRESS_INTERVAL_COUNT = 25
+        private const val PROGRESS_INTERVAL_MS = 120L
         const val MAX_EXPORT_ENTRIES = 3000
         private const val MAX_STREAM_ASSET_BYTES = 16L * 1024L * 1024L
         private val PACKAGE_JSON_REGEX = Regex(""""packageName"\s*:\s*"([^"]+)"""")
+
+        /**
+         * Pre-indexed O(1) lookup for matching [ReconstructedNode] items back to their
+         * [DexClassSummary] during bulk export without per-file SQLite or linear scans.
+         */
+        class DexClassLookup(
+            private val byBinaryName: Map<String, DexClassSummary>,
+            private val bySimpleName: Map<String, DexClassSummary>
+        ) {
+            fun findForNode(node: ReconstructedNode): DexClassSummary? {
+                if (node.kind != NodeKind.DEX_CLASS) return null
+                val stripped = stripVirtualPathToBinaryName(node.virtualPath)
+                byBinaryName[stripped]?.let { return it }
+                val simple = node.displayName.removeSuffix(".kt.meta").removeSuffix(".java")
+                return bySimpleName[simple]
+            }
+        }
+
+        fun buildDexClassLookup(classes: List<DexClassSummary>): DexClassLookup {
+            val byBinary = HashMap<String, DexClassSummary>(classes.size * 2)
+            val bySimple = HashMap<String, DexClassSummary>(classes.size * 2)
+            for (cls in classes) {
+                byBinary.putIfAbsent(cls.binaryName, cls)
+                bySimple.putIfAbsent(cls.simpleName, cls)
+            }
+            return DexClassLookup(byBinary, bySimple)
+        }
+
+        fun stripVirtualPathToBinaryName(virtualPath: String): String = virtualPath
+            .removePrefix("App Source (Flutter)/")
+            .removePrefix("App Source (JS)/")
+            .removePrefix("App Source/")
+            .removePrefix("Libraries & Framework/")
+            .removePrefix("Unity Assets/")
+            .removePrefix("Godot Project/")
+            .removePrefix("app/src/main/kotlin_reconstructed/")
+            .removePrefix("app/src/main/java_decompiled/")
+            .removePrefix("decompiled/framework/")
+            .removePrefix("lib_reconstructed/")
+            .removePrefix("src_js_bundle/")
+            .removePrefix("Assets_reconstructed/")
+            .removePrefix("godot_project/")
+            .removeSuffix(".kt.meta")
+            .removeSuffix(".java")
+            .replace('/', '.')
 
         /**
          * Ensures the exported archive filename extension matches the actual backend output

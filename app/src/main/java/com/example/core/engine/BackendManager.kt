@@ -97,29 +97,32 @@ class BackendManager(
         node: ReconstructedNode,
         classSummary: DexClassSummary?,
         requestedBackend: BackendType? = null,
-        projectMetaJson: String? = null
+        projectMetaJson: String? = null,
+        bypassCache: Boolean = false
     ): ReconstructionOutput {
         val targetType = requestedBackend ?: node.recommendedBackend
         val cacheKey = "${node.projectId}|${node.virtualPath}|${targetType.id}"
 
-        cacheManager.getCode(cacheKey)?.let { cached ->
-            val wasFallback = fallbackStubKeys.contains(cacheKey)
-            val resolvedProvenance = cachedProvenanceMap[cacheKey]
-                ?: if (wasFallback) SourceProvenance.GENERATED_APPROXIMATION else provenanceFor(node, targetType)
-            return ReconstructionOutput(
-                backend = targetType,
-                title = node.displayName,
-                virtualPath = node.virtualPath,
-                content = cached,
-                provenance = resolvedProvenance,
-                confidence = if (wasFallback) 0.45f else node.confidence,
-                metadataNotes = buildList {
-                    add("Served from bounded LRU / disk-spill cache.")
-                    if (wasFallback) add("Fallback structural stub (full decompilation was unavailable).")
-                },
-                availableBackends = availableBackendsFor(node, classSummary),
-                isFallbackStub = wasFallback
-            )
+        if (!bypassCache) {
+            cacheManager.getCode(cacheKey)?.let { cached ->
+                val wasFallback = fallbackStubKeys.contains(cacheKey)
+                val resolvedProvenance = cachedProvenanceMap[cacheKey]
+                    ?: if (wasFallback) SourceProvenance.GENERATED_APPROXIMATION else provenanceFor(node, targetType)
+                return ReconstructionOutput(
+                    backend = targetType,
+                    title = node.displayName,
+                    virtualPath = node.virtualPath,
+                    content = cached,
+                    provenance = resolvedProvenance,
+                    confidence = if (wasFallback) 0.45f else node.confidence,
+                    metadataNotes = buildList {
+                        add("Served from bounded LRU / disk-spill cache.")
+                        if (wasFallback) add("Fallback structural stub (full decompilation was unavailable).")
+                    },
+                    availableBackends = availableBackendsFor(node, classSummary),
+                    isFallbackStub = wasFallback
+                )
+            }
         }
 
         val output = if (targetType == BackendType.RAW_INFO || node.kind == NodeKind.GRADLE_META) {
@@ -135,7 +138,7 @@ class BackendManager(
             }
         }
 
-        if (!output.isTruncated && output.content.length <= 512_000) {
+        if (!bypassCache && !output.isTruncated && output.content.length <= 512_000) {
             if (output.isFallbackStub) {
                 fallbackStubKeys.add(cacheKey)
             } else {

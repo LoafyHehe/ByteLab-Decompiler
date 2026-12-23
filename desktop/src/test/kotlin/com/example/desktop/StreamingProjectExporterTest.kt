@@ -335,4 +335,104 @@ class StreamingProjectExporterTest {
         assertTrue("Expected StringBuilder var binding, got:\n$java", java.contains("StringBuilder var1 = new StringBuilder();"))
         assertTrue("Expected var1.append(items[1]), got:\n$java", java.contains("var1.append(items[1])"))
     }
+
+    @Test
+    fun dexBinaryParserMatchesMultipleClassesInSinglePass() {
+        val tempDex = File.createTempFile("bytelab_single_pass_", ".dex")
+        try {
+            val classes = listOf("Lax/a/Alpha;", "Lax/a/Beta;", "Lax/a/Gamma;").map { desc ->
+                com.android.tools.smali.dexlib2.immutable.ImmutableClassDef(
+                    desc,
+                    0x11,
+                    "Ljava/lang/Object;",
+                    emptyList(),
+                    "Src.java",
+                    emptySet(),
+                    emptyList(),
+                    emptyList()
+                )
+            }
+            val opcodes = com.android.tools.smali.dexlib2.Opcodes.getDefault()
+            com.android.tools.smali.dexlib2.DexFileFactory.writeDexFile(
+                tempDex.absolutePath,
+                com.android.tools.smali.dexlib2.immutable.ImmutableDexFile(opcodes, classes)
+            )
+
+            val matched = mutableListOf<String>()
+            val count = com.example.core.engine.DexBinaryParser().forEachMatchingClass(
+                tempDex,
+                setOf("Lax/a/Alpha;", "Lax/a/Gamma;", "Lax/a/Missing;")
+            ) { classDef ->
+                matched.add(classDef.type)
+            }
+
+            assertEquals(2, count)
+            assertEquals(setOf("Lax/a/Alpha;", "Lax/a/Gamma;"), matched.toSet())
+        } finally {
+            tempDex.delete()
+        }
+    }
+
+    @Test
+    fun exportThrottlesProgressCallbacksAndAlwaysReportsFirstAndFinalItem() = runBlocking {
+        val exporter = StreamingProjectExporter(StreamingArchiveReader())
+        val nodes = (1..120).map { i ->
+            node("App Source/com/example/Class$i.java")
+        }
+        val progressSteps = mutableListOf<Int>()
+        val baos = ByteArrayOutputStream()
+
+        val summary = exporter.exportProjectZip(
+            sourceFile = File("nonexistent.apk"),
+            projectName = "Throttle Test",
+            nodes = nodes,
+            metadataJson = """{"packageName":"com.example"}""",
+            outputStream = baos,
+            renderNodeContent = { n ->
+                ReconstructionOutput(
+                    backend = BackendType.JAVA,
+                    title = n.displayName,
+                    virtualPath = n.virtualPath,
+                    content = "class C {}",
+                    provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                    confidence = 0.8f
+                )
+            },
+            onProgress = { step, _, _ -> progressSteps.add(step) }
+        )
+
+        assertEquals(122, summary.exportedFiles)
+        assertTrue("Expected throttled progress (< 120 calls), got ${progressSteps.size}", progressSteps.size < 120)
+        assertEquals(1, progressSteps.first())
+        assertEquals(120, progressSteps.last())
+    }
+
+    @Test
+    fun dexClassLookupMatchesByBinaryNameAndFallsBackToSimpleName() {
+        val alpha = com.example.core.engine.DexClassSummary(
+            dexEntryName = "classes.dex",
+            descriptor = "Lcom/alphainventor/filemanager/FileManagerApp;",
+            binaryName = "com.alphainventor.filemanager.FileManagerApp",
+            packageName = "com.alphainventor.filemanager",
+            simpleName = "FileManagerApp",
+            superDescriptor = "Landroid/app/Application;",
+            accessFlags = 1,
+            methodCount = 3,
+            fieldCount = 1,
+            interfaceCount = 0,
+            hasKotlinMetadata = false,
+            isComposeGenerated = false,
+            isFrameworkCode = false
+        )
+        val lookup = StreamingProjectExporter.buildDexClassLookup(listOf(alpha))
+
+        val exactNode = node("App Source/com/alphainventor/filemanager/FileManagerApp.kt.meta")
+        assertEquals(alpha, lookup.findForNode(exactNode))
+
+        val fallbackNode = node("CustomDir/FileManagerApp.java")
+        assertEquals(alpha, lookup.findForNode(fallbackNode))
+
+        val nonDexNode = node("res/layout/main.xml", kind = NodeKind.RESOURCE_XML)
+        assertNull(lookup.findForNode(nonDexNode))
+    }
 }

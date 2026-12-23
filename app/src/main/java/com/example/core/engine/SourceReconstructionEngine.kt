@@ -325,41 +325,89 @@ class SourceReconstructionEngine(
                 val dexByName = dexCandidates.associateBy { it.name }
 
                 if (appClasses.isNotEmpty() && dexCandidates.isNotEmpty()) {
-                    onProgress(AnalysisProgress.Working("Pre-loading Sources", "Streaming ${appClasses.size} Java classes to storage…", 0.52f))
+                    val totalToStream = appClasses.size
+                    onProgress(AnalysisProgress.Working("Pre-loading Sources", "Streaming 0/$totalToStream Java classes…", 0.52f))
                     runCatching {
-                        decompiledSourcesTxt.bufferedWriter(Charsets.UTF_8).use { writer ->
+                        val createdDirs = HashSet<String>(256)
+                        val pendingByDesc = HashMap<String, DexClassSummary>(totalToStream * 2)
+                        val byDexFile = LinkedHashMap<File, HashSet<String>>()
+                        val fallbackDex = dexCandidates.firstOrNull()
+
+                        for (clsSummary in appClasses) {
+                            pendingByDesc[clsSummary.descriptor] = clsSummary
+                            val primaryKey = clsSummary.dexEntryName.replace('/', '_')
+                            val primaryDex = dexByName[primaryKey] ?: dexByName[clsSummary.dexEntryName] ?: fallbackDex
+                            if (primaryDex != null) {
+                                byDexFile.getOrPut(primaryDex) { HashSet() }.add(clsSummary.descriptor)
+                            }
+                        }
+
+                        var streamedCount = 0
+                        var lastProgressMs = System.currentTimeMillis()
+                        val writeBuf = java.io.BufferedWriter(
+                            java.io.OutputStreamWriter(
+                                java.io.BufferedOutputStream(decompiledSourcesTxt.outputStream(), 64 * 1024),
+                                Charsets.UTF_8
+                            ),
+                            64 * 1024
+                        )
+
+                        writeBuf.use { writer ->
                             writer.write("// ByteLab Pre-Loaded Java Sources\n")
                             writer.write("// Project: $displayName ($projectId)\n\n")
 
-                            for ((idx, clsSummary) in appClasses.withIndex()) {
-                                jobContext.ensureActive()
-                                val desc = clsSummary.descriptor
-                                val primaryKey = clsSummary.dexEntryName.replace('/', '_')
-                                val primaryDex = dexByName[primaryKey] ?: dexByName[clsSummary.dexEntryName]
-                                var classDef: com.android.tools.smali.dexlib2.iface.ClassDef? =
-                                    primaryDex?.let { dexParser.findSingleClass(it, desc) }
-                                if (classDef == null) {
-                                    for (dexFile in dexCandidates) {
-                                        if (dexFile == primaryDex) continue
-                                        classDef = dexParser.findSingleClass(dexFile, desc)
-                                        if (classDef != null) break
+                            fun emitClass(classDef: com.android.tools.smali.dexlib2.iface.ClassDef) {
+                                val clsSummary = pendingByDesc.remove(classDef.type) ?: return
+                                val javaSource = com.example.core.engine.backends.FastJavaDecompiler.decompileClass(classDef, clsSummary.binaryName)
+                                writer.write("// ======================================================================\n")
+                                writer.write("// CLASS: ${clsSummary.binaryName}\n")
+                                writer.write("// ======================================================================\n")
+                                writer.write(javaSource)
+                                writer.write("\n\n")
+
+                                val cleanPkg = if (clsSummary.packageName == "(default)") "" else clsSummary.packageName.replace('.', '/')
+                                val pkgDir = if (cleanPkg.isEmpty()) {
+                                    sourcesDir
+                                } else {
+                                    val dir = File(sourcesDir, cleanPkg)
+                                    if (createdDirs.add(cleanPkg)) dir.mkdirs()
+                                    dir
+                                }
+                                val sourceFile = File(pkgDir, "${clsSummary.simpleName}.java")
+                                java.io.FileOutputStream(sourceFile).use { fos ->
+                                    fos.write(javaSource.toByteArray(Charsets.UTF_8))
+                                }
+
+                                streamedCount++
+                                if (streamedCount % 250 == 0 || streamedCount == totalToStream) {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastProgressMs >= 150L || streamedCount == totalToStream) {
+                                        lastProgressMs = now
+                                        val pct = 0.52f + 0.08f * (streamedCount.toFloat() / totalToStream.coerceAtLeast(1))
+                                        onProgress(AnalysisProgress.Working("Pre-loading Sources", "Streamed $streamedCount/$totalToStream Java classes…", pct.coerceAtMost(0.60f)))
                                     }
                                 }
-                                if (classDef != null) {
-                                    val javaSource = com.example.core.engine.backends.FastJavaDecompiler.decompileClass(classDef, clsSummary.binaryName)
-                                    writer.write("// ======================================================================\n")
-                                    writer.write("// CLASS: ${clsSummary.binaryName}\n")
-                                    writer.write("// ======================================================================\n")
-                                    writer.write(javaSource)
-                                    writer.write("\n\n")
+                            }
 
-                                    val cleanPkg = if (clsSummary.packageName == "(default)") "" else clsSummary.packageName.replace('.', '/')
-                                    val pkgDir = if (cleanPkg.isEmpty()) sourcesDir else File(sourcesDir, cleanPkg).apply { mkdirs() }
-                                    val sourceFile = File(pkgDir, "${clsSummary.simpleName}.java")
-                                    sourceFile.writeText(javaSource, Charsets.UTF_8)
+                            // 1. Primary single-pass O(N) sweep per DEX shard
+                            for ((dexFile, descSet) in byDexFile) {
+                                jobContext.ensureActive()
+                                dexParser.forEachMatchingClass(dexFile, descSet) { classDef ->
+                                    jobContext.ensureActive()
+                                    emitClass(classDef)
                                 }
-                                if (idx > 0 && idx % 64 == 0) {
-                                    writer.flush()
+                            }
+
+                            // 2. Retry any unmatched descriptors once per remaining DEX shard
+                            if (pendingByDesc.isNotEmpty()) {
+                                for (dexFile in dexCandidates) {
+                                    if (pendingByDesc.isEmpty()) break
+                                    jobContext.ensureActive()
+                                    val remaining = pendingByDesc.keys.toHashSet()
+                                    dexParser.forEachMatchingClass(dexFile, remaining) { classDef ->
+                                        jobContext.ensureActive()
+                                        emitClass(classDef)
+                                    }
                                 }
                             }
                         }

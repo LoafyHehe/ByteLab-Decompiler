@@ -275,6 +275,31 @@ class DexBinaryParser {
     }
 
     /**
+     * Scans a DEX shard in a single O(N) pass and invokes [onMatch] for every class whose
+     * descriptor is present in [targetDescriptors]. Eliminates O(N^2) repeated linear scans
+     * and avoids repeatedly reloading multi-DEX files during bulk source streaming.
+     */
+    fun forEachMatchingClass(
+        dexFile: File,
+        targetDescriptors: Set<String>,
+        onMatch: (ClassDef) -> Unit
+    ): Int {
+        if (targetDescriptors.isEmpty() || !dexFile.exists() || dexFile.length() > MAX_DEX_FILE_BYTES) return 0
+        var matched = 0
+        runCatching {
+            val dexBacked = DexFileFactory.loadDexFile(dexFile, Opcodes.getDefault())
+            for (classDef in dexBacked.classes) {
+                if (classDef.type in targetDescriptors) {
+                    onMatch(classDef)
+                    matched++
+                    if (matched >= targetDescriptors.size) break
+                }
+            }
+        }
+        return matched
+    }
+
+    /**
      * Extracts bounded method and field symbol hints from non-framework classes for FTS4 indexing.
      */
     fun extractMemberSymbols(

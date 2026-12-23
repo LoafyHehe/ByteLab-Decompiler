@@ -1517,6 +1517,9 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 val project = repo.getProject(pid) ?: throw IllegalStateException("No active project.")
                 val nodes = repo.getNodesForExport(pid, limit = 12000)
+                val dexClasses = repo.getDexClassesBounded(pid, limit = 20000)
+                val dexLookup = com.example.core.engine.StreamingProjectExporter.buildDexClassLookup(dexClasses)
+                val mayHaveUnindexedDex = dexClasses.size >= 20000
                 val sourceFile = File(project.workspacePath)
                 val tempDexDir = WorkspacePaths.tempDexDir(app.filesDir, pid)
 
@@ -1529,14 +1532,16 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                             metadataJson = project.metadataJson,
                             outputStream = out,
                             renderNodeContent = { node ->
-                                val cls = repo.findDexClassForNode(pid, node)
+                                val cls = dexLookup.findForNode(node)
+                                    ?: if (mayHaveUnindexedDex) repo.findDexClassForNode(pid, node) else null
                                 engine.backendManager.reconstructNode(
                                     workspaceArchive = sourceFile,
                                     tempDexDir = tempDexDir,
                                     node = node,
                                     classSummary = cls,
                                     requestedBackend = node.recommendedBackend,
-                                    projectMetaJson = project.metadataJson
+                                    projectMetaJson = project.metadataJson,
+                                    bypassCache = true
                                 )
                             },
                             onProgress = { cur, total, name ->

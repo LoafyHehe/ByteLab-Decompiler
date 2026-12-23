@@ -487,6 +487,7 @@ fun main(args: Array<String>) {
                 }
 
                 val res = runCatching {
+                    val dexLookup = com.example.core.engine.StreamingProjectExporter.buildDexClassLookup(bundle.dexClasses)
                     targetFile.parentFile?.mkdirs()
                     targetFile.outputStream().use { out ->
                         engine.exporter.exportProjectZip(
@@ -496,16 +497,15 @@ fun main(args: Array<String>) {
                             metadataJson = bundle.metadataJson,
                             outputStream = out,
                             renderNodeContent = { n ->
-                                val summary = bundle.dexClasses.firstOrNull {
-                                    n.displayName == it.simpleName || n.virtualPath.endsWith("${it.binaryName}.java")
-                                }
+                                val summary = dexLookup.findForNode(n)
                                 engine.backendManager.reconstructNode(
                                     workspaceArchive = archiveFile,
                                     tempDexDir = tempDexDir,
                                     node = n,
                                     classSummary = summary,
                                     requestedBackend = n.recommendedBackend,
-                                    projectMetaJson = bundle.metadataJson
+                                    projectMetaJson = bundle.metadataJson,
+                                    bypassCache = true
                                 )
                             },
                             onProgress = { idx, total, item ->

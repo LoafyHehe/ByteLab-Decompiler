@@ -14,6 +14,7 @@ class CacheManager(
 ) {
     private val hits = AtomicLong(0L)
     private val misses = AtomicLong(0L)
+    private val spillWrites = java.util.concurrent.atomic.AtomicInteger(0)
     private val baseCodeLimitKb = 8 * 1024       // 8 MB cap for decompiled source views
     private val baseMetaLimitKb = 3 * 1024       // 3 MB cap for archive/resource metadata
     private val baseNodeLimitKb = 1 * 1024       // 1 MB cap for frequently accessed nodes
@@ -70,7 +71,9 @@ class CacheManager(
         val file = spillFileFor(key)
         if (file != null && content.length <= MAX_DISK_SPILL_BYTES) {
             runCatching {
-                enforceSpillQuota()
+                if (spillWrites.incrementAndGet() % 32 == 0) {
+                    enforceSpillQuota()
+                }
                 file.writeText(content, Charsets.UTF_8)
             }
         }
