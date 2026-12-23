@@ -21,23 +21,36 @@ class StreamingProjectExporter(
         metadataJson: String,
         outputStream: OutputStream,
         renderNodeContent: suspend (ReconstructedNode) -> ReconstructionOutput,
-        onProgress: (Int, Int, String) -> Unit
+        onProgress: (Int, Int, String) -> Unit,
+        maxEntries: Int = MAX_EXPORT_ENTRIES
     ): ExportSummary {
         var exportedFiles = 0
         var skippedFiles = 0
         var totalBytesOut = 0L
 
+        val prioritized = prioritizeExportNodes(nodes, metadataJson)
+        val totalCandidates = prioritized.size
+        val exportable = prioritized.take(maxEntries.coerceAtLeast(1))
+        val wasTruncated = totalCandidates > exportable.size
+        val total = exportable.size.coerceAtLeast(1)
+        val usedPaths = HashSet<String>(exportable.size + 4)
+
         ZipOutputStream(BufferedOutputStream(outputStream, STREAM_BUF)).use { zipOut ->
             zipOut.setLevel(Deflater.DEFAULT_COMPRESSION)
 
             // 1. Write ByteLab provenance manifest & metadata
-            val readme = buildProvenanceReadme(projectName, nodes)
+            val readme = buildProvenanceReadme(
+                projectName = projectName,
+                allCandidates = prioritized,
+                exportedSubset = exportable,
+                wasTruncated = wasTruncated,
+                maxEntries = maxEntries.coerceAtLeast(1)
+            )
+            usedPaths.add("BYTELAB_RECONSTRUCTION_REPORT.md")
             totalBytesOut += writeTextEntry(zipOut, "BYTELAB_RECONSTRUCTION_REPORT.md", readme)
+            usedPaths.add("bytelab_metadata.json")
             totalBytesOut += writeTextEntry(zipOut, "bytelab_metadata.json", metadataJson)
             exportedFiles += 2
-
-            val exportable = nodes.filter { it.kind != NodeKind.FOLDER }.take(MAX_EXPORT_ENTRIES)
-            val total = exportable.size.coerceAtLeast(1)
 
             for ((index, node) in exportable.withIndex()) {
                 val safePath = archiveReader.sanitizeZipPath(node.virtualPath) ?: continue
@@ -52,7 +65,8 @@ class StreamingProjectExporter(
                                 node.kind == NodeKind.RESOURCE_TABLE) &&
                             node.sizeBytes <= MAX_STREAM_ASSET_BYTES &&
                             archiveReader.isZipArchive(sourceFile) -> {
-                            val entry = ZipEntry(safePath)
+                            val uniquePath = deduplicateZipPath(safePath, usedPaths)
+                            val entry = ZipEntry(uniquePath)
                             zipOut.putNextEntry(entry)
                             val copied = archiveReader.copyEntryToStreamBounded(
                                 sourceFile,
@@ -68,7 +82,9 @@ class StreamingProjectExporter(
                         // Reconstructed code/XML/metadata renders lazily one class at a time
                         else -> {
                             val rendered = renderNodeContent(node)
-                            totalBytesOut += writeTextEntry(zipOut, safePath, rendered.content)
+                            val resolvedPath = resolveExportPath(safePath, rendered)
+                            val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
+                            totalBytesOut += writeTextEntry(zipOut, uniquePath, rendered.content)
                             exportedFiles++
                         }
                     }
@@ -81,7 +97,9 @@ class StreamingProjectExporter(
         return ExportSummary(
             exportedFiles = exportedFiles,
             skippedFiles = skippedFiles,
-            approxBytesWritten = totalBytesOut
+            approxBytesWritten = totalBytesOut,
+            totalCandidates = totalCandidates,
+            wasTruncated = wasTruncated
         )
     }
 
@@ -94,16 +112,48 @@ class StreamingProjectExporter(
         return bytes.size.toLong()
     }
 
-    private fun buildProvenanceReadme(projectName: String, nodes: List<ReconstructedNode>): String {
-        val counts = nodes.filter { it.kind != NodeKind.FOLDER }.groupingBy { it.provenance }.eachCount()
+    private fun deduplicateZipPath(path: String, usedPaths: MutableSet<String>): String {
+        if (usedPaths.add(path)) return path
+        val dot = path.lastIndexOf('.')
+        val slash = path.lastIndexOf('/')
+        val base = if (dot > slash) path.substring(0, dot) else path
+        val ext = if (dot > slash) path.substring(dot) else ""
+        var i = 1
+        while (true) {
+            val candidate = "${base}_$i$ext"
+            if (usedPaths.add(candidate)) return candidate
+            i++
+        }
+    }
+
+    private fun buildProvenanceReadme(
+        projectName: String,
+        allCandidates: List<ReconstructedNode>,
+        exportedSubset: List<ReconstructedNode>,
+        wasTruncated: Boolean,
+        maxEntries: Int
+    ): String {
+        val fullCounts = allCandidates.groupingBy { it.provenance }.eachCount()
+        val exportedCounts = exportedSubset.groupingBy { it.provenance }.eachCount()
         return buildString {
             appendLine("# ByteLab Reconstruction Report — $projectName")
             appendLine()
             appendLine("Generated with bounded streaming export. ByteLab strictly distinguishes original recovered source from decompiled or inferred output.")
             appendLine()
+            if (wasTruncated) {
+                appendLine("> **Export Note:** Exported **${exportedSubset.size}** of **${allCandidates.size}** available project items (cap: $maxEntries).")
+                appendLine("> Manifests, original source, resources, and app-package classes were prioritized ahead of obfuscated short packages and third-party libraries.")
+                appendLine()
+            } else {
+                appendLine("Exported **${exportedSubset.size}** project items (complete bounded set).")
+                appendLine()
+            }
             appendLine("## Provenance Breakdown")
             SourceProvenance.entries.forEach { p ->
-                appendLine("- **${p.shortLabel}**: ${counts[p] ?: 0} items — ${p.description}")
+                val exp = exportedCounts[p] ?: 0
+                val tot = fullCounts[p] ?: 0
+                val countLabel = if (wasTruncated && tot != exp) "$exp exported ($tot indexed)" else "$exp items"
+                appendLine("- **${p.shortLabel}**: $countLabel — ${p.description}")
             }
             appendLine()
             appendLine("Note: Comments, local variable names, and original formatting stripped during compilation cannot be recovered.")
@@ -113,12 +163,129 @@ class StreamingProjectExporter(
     data class ExportSummary(
         val exportedFiles: Int,
         val skippedFiles: Int,
-        val approxBytesWritten: Long
+        val approxBytesWritten: Long,
+        val totalCandidates: Int = exportedFiles,
+        val wasTruncated: Boolean = false
     )
 
     companion object {
         private const val STREAM_BUF = 16 * 1024
-        private const val MAX_EXPORT_ENTRIES = 600
+        const val MAX_EXPORT_ENTRIES = 3000
         private const val MAX_STREAM_ASSET_BYTES = 16L * 1024L * 1024L
+        private val PACKAGE_JSON_REGEX = Regex(""""packageName"\s*:\s*"([^"]+)"""")
+
+        /**
+         * Ensures the exported archive filename extension matches the actual backend output
+         * so Smali disassembly is never written into a `.java` or `.kt.meta` file.
+         */
+        fun resolveExportPath(safePath: String, rendered: ReconstructionOutput): String {
+            val isSmali = rendered.backend == BackendType.SMALI ||
+                rendered.content.trimStart().startsWith("# ByteLab SmaliBackend")
+            if (isSmali) {
+                return when {
+                    safePath.endsWith(".kt.meta", ignoreCase = true) ->
+                        safePath.dropLast(".kt.meta".length) + ".smali"
+                    safePath.endsWith(".java", ignoreCase = true) ->
+                        safePath.dropLast(".java".length) + ".smali"
+                    safePath.endsWith(".kt", ignoreCase = true) ->
+                        safePath.dropLast(".kt".length) + ".smali"
+                    else -> safePath
+                }
+            }
+            if (rendered.backend == BackendType.KOTLIN && safePath.endsWith(".java", ignoreCase = true)) {
+                return safePath.dropLast(".java".length) + ".kt.meta"
+            }
+            return safePath
+        }
+
+        /**
+         * Orders non-folder export candidates so manifests, original source, resources,
+         * and the app's own package are exported before R8-obfuscated short packages
+         * (e.g. `a/`, `ax/`, `b0/`) and library/framework classes.
+         */
+        fun prioritizeExportNodes(
+            nodes: List<ReconstructedNode>,
+            metadataJson: String
+        ): List<ReconstructedNode> {
+            val appPkg = extractPackageName(metadataJson)
+            val appRootPrefix = appPkg?.let { pkg ->
+                val parts = pkg.split('.').filter { it.isNotBlank() }
+                if (parts.size >= 2) "${parts[0]}.${parts[1]}" else pkg
+            }
+
+            return nodes
+                .asSequence()
+                .filter { it.kind != NodeKind.FOLDER }
+                .sortedWith(
+                    compareBy<ReconstructedNode> { bucketFor(it, appPkg, appRootPrefix) }
+                        .thenBy { it.virtualPath }
+                )
+                .toList()
+        }
+
+        private fun bucketFor(
+            node: ReconstructedNode,
+            appPkg: String?,
+            appRootPrefix: String?
+        ): Int {
+            if (node.kind == NodeKind.MANIFEST || node.kind == NodeKind.GRADLE_META) return 0
+            if (node.provenance == SourceProvenance.ORIGINAL_SOURCE) return 1
+            if (node.isFrameworkGenerated) return 7
+            if (isCodeNode(node)) {
+                val pkg = extractPackageFromVirtualPath(node.virtualPath)
+                if (matchesAppPackage(pkg, appPkg, appRootPrefix)) return 2
+                return if (looksObfuscatedShortPackage(pkg)) 5 else 4
+            }
+            if (node.kind == NodeKind.RESOURCE_XML ||
+                node.kind == NodeKind.PLIST ||
+                node.kind == NodeKind.DOTNET_PROJECT ||
+                node.kind == NodeKind.CPP_HEADER
+            ) {
+                return 3
+            }
+            return 6
+        }
+
+        private fun isCodeNode(node: ReconstructedNode): Boolean = when (node.kind) {
+            NodeKind.DEX_CLASS,
+            NodeKind.JVM_CLASS,
+            NodeKind.DOTNET_CLASS,
+            NodeKind.DOTNET_FSHARP,
+            NodeKind.DOTNET_VB,
+            NodeKind.CPP_UNIT,
+            NodeKind.GO_PACKAGE,
+            NodeKind.RUST_CRATE,
+            NodeKind.PYTHON_MODULE,
+            NodeKind.LUA_SCRIPT,
+            NodeKind.ACTIONSCRIPT,
+            NodeKind.IOS_SYMBOL -> true
+            else -> false
+        }
+
+        private fun extractPackageName(metadataJson: String): String? {
+            val match = PACKAGE_JSON_REGEX.find(metadataJson)?.groupValues?.getOrNull(1)?.trim()
+            return match?.takeIf { it.contains('.') && !it.equals("unknown", ignoreCase = true) }
+        }
+
+        private fun extractPackageFromVirtualPath(virtualPath: String): String {
+            val withoutRoot = virtualPath.trimStart('/').substringAfter('/', "")
+            val folder = withoutRoot.substringBeforeLast('/', "")
+            return folder.replace('/', '.')
+        }
+
+        private fun matchesAppPackage(pkg: String, appPkg: String?, appRootPrefix: String?): Boolean {
+            if (pkg.isBlank()) return false
+            if (appPkg != null && (pkg == appPkg || pkg.startsWith("$appPkg."))) return true
+            if (appRootPrefix != null && (pkg == appRootPrefix || pkg.startsWith("$appRootPrefix."))) return true
+            return false
+        }
+
+        private fun looksObfuscatedShortPackage(pkg: String): Boolean {
+            if (pkg.isBlank()) return true
+            val segments = pkg.split('.').filter { it.isNotBlank() }
+            if (segments.isEmpty()) return true
+            // Packages like "a", "ax.a", "b0.c", "d1" are almost always R8-renamed helpers
+            return segments.all { it.length <= 2 }
+        }
     }
 }

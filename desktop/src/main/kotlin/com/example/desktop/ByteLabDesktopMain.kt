@@ -519,7 +519,8 @@ fun main(args: Array<String>) {
                 withContext(Dispatchers.Main) {
                     res.onSuccess { summary ->
                         progress = AnalysisProgress.Idle
-                        statusMessage = "Exported ${summary.exportedFiles} files (${formatBytes(summary.approxBytesWritten)}) to ${targetFile.name}"
+                        val capNote = if (summary.wasTruncated) " (prioritized subset of ${summary.totalCandidates})" else ""
+                        statusMessage = "Exported ${summary.exportedFiles} files$capNote (${formatBytes(summary.approxBytesWritten)}) to ${targetFile.name}"
                     }.onFailure { err ->
                         progress = AnalysisProgress.Idle
                         statusMessage = "Export failed: ${err.message}"

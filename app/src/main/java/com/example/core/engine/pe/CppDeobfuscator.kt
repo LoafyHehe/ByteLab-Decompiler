@@ -187,16 +187,16 @@ object CppDeobfuscator {
      */
     fun simplifyExpr(raw: Expr, statsCounter: IntArray? = null): Expr {
         val folded = foldAlgebraic(raw)
-        if (folded != raw && raw.nodeCount() >= 3) {
+        if (folded != raw && raw.nodeCount() >= 5 && folded.nodeCount() < raw.nodeCount()) {
             statsCounter?.let { it[0]++ }
         }
         if (folded.nodeCount() < 3 || folded.nodeCount() > 36) return folded
         val oracle = simplifyByTruthTable(folded)
-        if (oracle != null && oracle.nodeCount() < folded.nodeCount()) {
+        if (oracle != null && oracle.nodeCount() < folded.nodeCount() && folded.nodeCount() >= 5) {
             statsCounter?.let { it[0]++ }
             return oracle
         }
-        return folded
+        return if (oracle != null && oracle.nodeCount() < folded.nodeCount()) oracle else folded
     }
 
     private fun foldAlgebraic(e: Expr, depth: Int = 0): Expr {
@@ -665,7 +665,7 @@ object CppDeobfuscator {
                 add("OLLVM / Pluto-Obfuscator / Polaris-Obfuscator (CFF + MBA)")
             } else if (DetectedTechnique.CFF in allTechniques) {
                 add("OLLVM / Hikari Control-Flow Flattening")
-            } else if (DetectedTechnique.MBA in allTechniques) {
+            } else if (DetectedTechnique.MBA in allTechniques && totalMba >= 3) {
                 add("Mixed Boolean Arithmetic (Pluto / Polaris / LLVM-MBA)")
             }
             if (DetectedTechnique.STRING_ENCRYPT in allTechniques) {
@@ -844,7 +844,7 @@ object CppDeobfuscator {
                         }
                     }
                     ins.flowKind == X86Disassembler.FlowKind.CALL -> {
-                        VOLATILE_CALL_REGS.forEach { env.remove(it) }
+                        invalidateVolatileAfterCall(env)
                         lastCmpLeft = null
                         lastCmpRight = null
                         isTestSelf = false
@@ -1003,7 +1003,6 @@ object CppDeobfuscator {
             }
         }
         if (hasPebSeg) detected += DetectedTechnique.PEB_API_HASH
-        if (aluMixCount >= 18) detected += DetectedTechnique.MBA
     }
 
     /**
@@ -1012,12 +1011,15 @@ object CppDeobfuscator {
      */
     private fun recoverStackAndXmmStrings(insns: List<X86Disassembler.DecodedInstruction>): List<String> {
         val stackMem = sortedMapOf<Int, Byte>()
+        val decryptedOffsets = HashSet<Int>()
         val regVals = HashMap<String, Long>()
+        val decryptedRegs = HashSet<String>()
         val out = LinkedHashSet<String>()
 
-        fun putIntLE(baseOff: Int, value: Long, byteCount: Int) {
+        fun putIntLE(baseOff: Int, value: Long, byteCount: Int, fromDecryptedReg: Boolean = false) {
             for (k in 0 until byteCount) {
                 stackMem[baseOff + k] = ((value ushr (k * 8)) and 0xFFL).toByte()
+                if (fromDecryptedReg) decryptedOffsets += (baseOff + k)
             }
         }
 
@@ -1026,6 +1028,7 @@ object CppDeobfuscator {
                 val cur = (stackMem[baseOff + k]?.toInt() ?: continue) and 0xFF
                 val mByte = ((mask ushr (k * 8)) and 0xFFL).toInt()
                 stackMem[baseOff + k] = (cur xor mByte).toByte()
+                if (mByte != 0) decryptedOffsets += (baseOff + k)
             }
         }
 
@@ -1034,6 +1037,7 @@ object CppDeobfuscator {
             if (byteCount == 1) {
                 val cur = (stackMem[baseOff]?.toInt() ?: return) and 0xFF
                 stackMem[baseOff] = ((cur + d) and 0xFF).toByte()
+                if (d != 0) decryptedOffsets += baseOff
             }
         }
 
@@ -1047,7 +1051,9 @@ object CppDeobfuscator {
                 val imm = parseImm(src)
                 if (imm != null) {
                     if (isSimpleReg(dst)) {
-                        regVals[normalizeReg(dst)] = imm
+                        val nr = normalizeReg(dst)
+                        regVals[nr] = imm
+                        decryptedRegs.remove(nr)
                     } else {
                         val stackOff = parseStackSlotOffset(dst)
                         if (stackOff != null) {
@@ -1056,11 +1062,12 @@ object CppDeobfuscator {
                         }
                     }
                 } else if (isSimpleReg(src)) {
+                    val nr = normalizeReg(src)
                     val stackOff = parseStackSlotOffset(dst)
-                    val rv = regVals[normalizeReg(src)]
+                    val rv = regVals[nr]
                     if (stackOff != null && rv != null) {
                         val width = if (src.length <= 3 && !src.startsWith("r") && src.endsWith("l")) 1 else if (src.startsWith("r")) 8 else 4
-                        putIntLE(stackOff, rv, width)
+                        putIntLE(stackOff, rv, width, fromDecryptedReg = (nr in decryptedRegs))
                     }
                 }
             } else if (ins.mnemonic == "xor") {
@@ -1070,8 +1077,12 @@ object CppDeobfuscator {
                     val width = if (dst.startsWith("byte ptr")) 1 else 4
                     xorIntLE(stackOff, imm, width)
                 } else if (imm != null && isSimpleReg(dst)) {
-                    val cur = regVals[normalizeReg(dst)]
-                    if (cur != null) regVals[normalizeReg(dst)] = cur xor imm
+                    val nr = normalizeReg(dst)
+                    val cur = regVals[nr]
+                    if (cur != null) {
+                        regVals[nr] = cur xor imm
+                        if (imm != 0L) decryptedRegs += nr
+                    }
                 }
             } else if (ins.mnemonic == "add" || ins.mnemonic == "sub") {
                 val imm = parseImm(src)
@@ -1082,20 +1093,27 @@ object CppDeobfuscator {
             }
         }
 
-        // Scan contiguous runs in stackMem for printable ASCII strings (after decryption)
-        if (stackMem.size >= 4) {
+        // Only emit strings that were actually touched by a XOR/ADD/SUB decryption operation
+        // and pass basic diversity checks (rejects filler patterns like "UUUUUUUU-UUUU-...").
+        if (stackMem.size >= 4 && decryptedOffsets.isNotEmpty()) {
             val keys = stackMem.keys.toList()
             val run = ArrayList<Byte>()
+            var runHasDecrypted = false
             var prev = Int.MIN_VALUE
             fun flushRun() {
-                if (run.size >= 4) {
-                    // Trim trailing NUL
+                if (runHasDecrypted && run.size >= 4) {
                     while (run.isNotEmpty() && run.last() == 0.toByte()) run.removeAt(run.lastIndex)
                     if (run.size >= 4 && run.all { (it.toInt() and 0xFF) in 0x20..0x7E }) {
-                        out += String(run.toByteArray(), Charsets.UTF_8)
+                        val s = String(run.toByteArray(), Charsets.UTF_8)
+                        val distinct = s.toSet().size
+                        val maxFreq = s.groupingBy { it }.eachCount().values.maxOrNull() ?: 0
+                        if (distinct >= 3 && maxFreq * 10 <= s.length * 6) {
+                            out += s
+                        }
                     }
                 }
                 run.clear()
+                runHasDecrypted = false
             }
             for (k in keys) {
                 if (prev != Int.MIN_VALUE && k != prev + 1) {
@@ -1106,6 +1124,7 @@ object CppDeobfuscator {
                     flushRun()
                 } else {
                     run += b
+                    if (k in decryptedOffsets) runHasDecrypted = true
                 }
                 prev = k
             }
@@ -1460,10 +1479,21 @@ object CppDeobfuscator {
                 if (parts.size == 2) {
                     val a = normalizeVar(parts[0])
                     val b = normalizeVar(parts[1])
-                    val va = env[a] ?: Expr.Var(a)
-                    val vb = env[b] ?: Expr.Var(b)
-                    env[a] = vb
-                    env[b] = va
+                    if (!isSimpleReg(parts[0]) || !isSimpleReg(parts[1])) {
+                        if (isSimpleReg(parts[0])) {
+                            env.remove(a)
+                            invalidateDependentEnvEntries(env, a)
+                        }
+                        if (isSimpleReg(parts[1])) {
+                            env.remove(b)
+                            invalidateDependentEnvEntries(env, b)
+                        }
+                    } else {
+                        val va = env[a] ?: Expr.Var(a)
+                        val vb = env[b] ?: Expr.Var(b)
+                        env[a] = vb
+                        env[b] = va
+                    }
                 }
             }
             "imul" -> {
@@ -1496,10 +1526,16 @@ object CppDeobfuscator {
                 }
             }
         }
-        // Invalidate cached dereferences after any write to memory so subsequent reads aren't stale.
+        // Invalidate cached dereferences and RIP globals after any write to memory so subsequent reads aren't stale.
         val dstTok = parts.getOrNull(0).orEmpty()
         if (dstTok.contains("[") && ins.mnemonic !in listOf("cmp", "test", "lea", "bt")) {
-            env.entries.removeAll { it.value is Expr.Mem || (it.value is Expr.Bin && containsMem(it.value)) }
+            val ripGlobalName = if (dstTok.contains("rip") && ins.memDispRva != null) {
+                "g_data_${ins.memDispRva.toString(16)}"
+            } else null
+            env.entries.removeAll { (_, v) ->
+                v is Expr.Mem || (v is Expr.Bin && containsMem(v)) ||
+                    (ripGlobalName != null && exprMentionsVar(v, ripGlobalName))
+            }
         }
     }
 
@@ -1647,8 +1683,8 @@ object CppDeobfuscator {
                         argState.clear()
                         val cleanCall = targetName.replace('!', '_')
                         out += "    rax = $cleanCall($callArgs);"
-                        // Invalidate volatile caller-saved registers across calls; do NOT clone side-effecting calls into env
-                        VOLATILE_CALL_REGS.forEach { env.remove(it) }
+                        // Invalidate volatile caller-saved registers and any env entries depending on them or memory
+                        invalidateVolatileAfterCall(env)
                         lastCmpLeft = "rax"
                         lastCmpRight = "0"
                     }
@@ -1784,6 +1820,13 @@ object CppDeobfuscator {
     private fun invalidateDependentEnvEntries(env: MutableMap<String, Expr>, mutatedVar: String) {
         if (mutatedVar.isEmpty()) return
         env.entries.removeAll { (k, v) -> k != mutatedVar && exprMentionsVar(v, mutatedVar) }
+    }
+
+    private fun invalidateVolatileAfterCall(env: MutableMap<String, Expr>) {
+        VOLATILE_CALL_REGS.forEach { env.remove(it) }
+        env.entries.removeAll { (_, v) ->
+            containsMem(v) || VOLATILE_CALL_REGS.any { reg -> exprMentionsVar(v, reg) }
+        }
     }
 
     private fun resolveIndirectCallTarget(

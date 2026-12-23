@@ -2,10 +2,12 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.engine.ClipboardOp
 import com.example.core.engine.DeviceDirectoryListing
@@ -242,5 +244,94 @@ class CxFileExplorerUpgradeTest {
         composeRule.onNodeWithText("Videos (42)").assertIsDisplayed()
         composeRule.onNodeWithTag("analyze_clean_cache_button").performClick()
         assertTrue(cleaned)
+    }
+
+    @Test
+    fun tempAndDuplicateDetectionVerifiesContentBeforeGrouping() {
+        assertTrue(DeviceFileTools.isTempOrJunkFile("download.tmp"))
+        assertTrue(DeviceFileTools.isTempOrJunkFile("notes.bak"))
+        assertTrue(DeviceFileTools.isTempOrJunkFile("session.log"))
+        assertTrue(DeviceFileTools.isTempOrJunkFile("partial.crdownload"))
+        assertTrue(DeviceFileTools.isTempOrJunkFile("Thumbs.db"))
+        assertFalse(DeviceFileTools.isTempOrJunkFile("MainActivity.kt"))
+        assertFalse(DeviceFileTools.isTempOrJunkFile("photo.jpg"))
+
+        val dirA = File(tempDir, "a").apply { mkdirs() }
+        val dirB = File(tempDir, "b").apply { mkdirs() }
+        val dirC = File(tempDir, "c").apply { mkdirs() }
+
+        val payload = ByteArray(80_000) { (it % 251).toByte() }
+        val differentPayload = ByteArray(80_000) { ((it + 7) % 251).toByte() }
+
+        val dup1 = File(dirA, "archive.zip").apply { writeBytes(payload) }
+        val dup2 = File(dirB, "archive.zip").apply { writeBytes(payload) }
+        val sameNameDifferentBytes = File(dirC, "archive.zip").apply { writeBytes(differentPayload) }
+
+        val entries = listOf(dup1, dup2, sameNameDifferentBytes).map {
+            DeviceFileEntry(
+                id = "file:${it.absolutePath}",
+                name = it.name,
+                isDirectory = false,
+                sizeBytes = it.length(),
+                lastModifiedMs = it.lastModified(),
+                extension = "zip",
+                localPath = it.absolutePath
+            )
+        }
+
+        val groups = DeviceFileTools.findDuplicateGroups(entries)
+        assertEquals(1, groups.size)
+        assertEquals(2, groups.first().files.size)
+        assertEquals(80_000L, groups.first().reclaimableBytes)
+    }
+
+    @Test
+    fun storageAnalyzerRendersTempAndDuplicateSections() {
+        val tempEntry = DeviceFileEntry(
+            id = "file:/tmp/cache.tmp",
+            name = "cache.tmp",
+            isDirectory = false,
+            sizeBytes = 2_048_000L,
+            lastModifiedMs = 0L,
+            extension = "tmp",
+            localPath = "/tmp/cache.tmp",
+            subtitleHint = "Download"
+        )
+        val dupA = tempEntry.copy(id = "file:/a/video.mp4", name = "video.mp4", extension = "mp4", localPath = "/a/video.mp4", sizeBytes = 4_000_000L)
+        val dupB = dupA.copy(id = "file:/b/video.mp4", localPath = "/b/video.mp4")
+
+        val report = StorageAnalysisReport(
+            totalBytes = 64_000_000_000L,
+            usedBytes = 32_000_000_000L,
+            freeBytes = 32_000_000_000L,
+            tempFiles = listOf(tempEntry),
+            duplicateGroups = listOf(
+                com.example.core.engine.DuplicateFileGroup("video.mp4", 4_000_000L, listOf(dupA, dupB))
+            ),
+            hasAllFilesAccess = true
+        )
+
+        composeRule.setContent {
+            ByteLabTheme {
+                StorageAnalyzerScreen(
+                    report = report,
+                    isLoading = false,
+                    fileSizeUnit = "AUTO",
+                    onBack = {},
+                    onRefresh = {},
+                    onGrantAllFilesAccess = {},
+                    onOpenLibrary = {},
+                    onOpenFile = {},
+                    onCleanCache = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Temporary & Junk Files (1)").assertIsDisplayed()
+        composeRule.onNodeWithTag("storage_temp_cache.tmp").assertIsDisplayed()
+        composeRule.onNodeWithTag("storage_analyzer_list")
+            .performScrollToNode(hasTestTag("storage_dup_video.mp4"))
+        composeRule.onNodeWithText("Duplicate Files (1 group)").assertIsDisplayed()
+        composeRule.onNodeWithTag("storage_dup_video.mp4").assertIsDisplayed()
     }
 }

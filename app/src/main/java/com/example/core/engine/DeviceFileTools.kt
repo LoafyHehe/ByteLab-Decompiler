@@ -47,12 +47,22 @@ data class StorageCategoryStat(
     val colorKey: String
 )
 
+data class DuplicateFileGroup(
+    val label: String,
+    val sizeBytes: Long,
+    val files: List<DeviceFileEntry>
+) {
+    val reclaimableBytes: Long get() = sizeBytes * (files.size - 1).coerceAtLeast(0)
+}
+
 data class StorageAnalysisReport(
     val totalBytes: Long = 0L,
     val usedBytes: Long = 0L,
     val freeBytes: Long = 0L,
     val categories: List<StorageCategoryStat> = emptyList(),
     val largeFiles: List<DeviceFileEntry> = emptyList(),
+    val tempFiles: List<DeviceFileEntry> = emptyList(),
+    val duplicateGroups: List<DuplicateFileGroup> = emptyList(),
     val cacheBytes: Long = 0L,
     val workspaceBytes: Long = 0L,
     val hasAllFilesAccess: Boolean = false
@@ -575,6 +585,8 @@ object DeviceFileTools {
         var othBytes = 0L; var othCnt = 0
 
         val allLarge = ArrayList<DeviceFileEntry>()
+        val allTemp = ArrayList<DeviceFileEntry>()
+        val allScanned = ArrayList<DeviceFileEntry>()
         val seen = HashSet<String>()
 
         fun accountFile(entry: DeviceFileEntry) {
@@ -591,8 +603,12 @@ object DeviceFileTools {
                 ext in DeviceFileBrowser.ARCHIVE_CONTAINER_EXTS -> { arcBytes += sz; arcCnt++ }
                 else -> { othBytes += sz; othCnt++ }
             }
+            allScanned.add(entry)
             if (sz >= 5L * 1024L * 1024L) {
                 allLarge.add(entry)
+            }
+            if (isTempOrJunkFile(entry.name)) {
+                allTemp.add(entry)
             }
         }
 
@@ -641,11 +657,83 @@ object DeviceFileTools {
             freeBytes = free,
             categories = categories,
             largeFiles = allLarge.sortedByDescending { it.sizeBytes }.take(25),
+            tempFiles = allTemp.sortedByDescending { it.sizeBytes }.take(25),
+            duplicateGroups = findDuplicateGroups(allScanned),
             cacheBytes = cacheBytes,
             workspaceBytes = workspaceBytes,
             hasAllFilesAccess = hasAllFilesAccess()
         )
     }
+
+    private val TEMP_EXTENSIONS = setOf("tmp", "temp", "bak", "old", "log", "part", "crdownload", "download", "swp", "dmp")
+    private val JUNK_EXACT_NAMES = setOf("thumbs.db", ".ds_store", "desktop.ini")
+
+    /**
+     * Identifies common temporary, leftover download, and OS junk files without touching user media or documents.
+     */
+    fun isTempOrJunkFile(name: String): Boolean {
+        val lower = name.lowercase(Locale.US)
+        if (lower in JUNK_EXACT_NAMES) return true
+        if (lower.endsWith("~")) return true
+        val ext = lower.substringAfterLast('.', "")
+        return ext in TEMP_EXTENSIONS
+    }
+
+    /**
+     * Detects duplicate files using size + name bucketing followed by a bounded head/tail SHA-256
+     * fingerprint for local readable files so distinct files sharing a name and size are not falsely grouped.
+     */
+    fun findDuplicateGroups(
+        entries: List<DeviceFileEntry>,
+        minSizeBytes: Long = 64L * 1024L,
+        maxGroups: Int = 15
+    ): List<DuplicateFileGroup> {
+        val bySizeAndName = entries
+            .asSequence()
+            .filter { !it.isDirectory && it.sizeBytes >= minSizeBytes }
+            .groupBy { it.sizeBytes to it.name.lowercase(Locale.US) }
+            .filterValues { it.size >= 2 }
+
+        val groups = ArrayList<DuplicateFileGroup>()
+        for ((key, bucket) in bySizeAndName) {
+            val (size, _) = key
+            val refined = bucket.groupBy { entry ->
+                val path = entry.localPath
+                if (path != null) fastContentFingerprint(File(path)) ?: "unreadable:${entry.id}"
+                else "uri:${entry.sizeBytes}:${entry.name.lowercase(Locale.US)}"
+            }
+            for ((fp, matches) in refined) {
+                if (matches.size >= 2 && !fp.startsWith("unreadable:")) {
+                    groups.add(
+                        DuplicateFileGroup(
+                            label = matches.first().name,
+                            sizeBytes = size,
+                            files = matches.sortedBy { it.localPath ?: it.id }
+                        )
+                    )
+                }
+            }
+        }
+        return groups.sortedByDescending { it.reclaimableBytes }.take(maxGroups)
+    }
+
+    private fun fastContentFingerprint(file: File): String? = runCatching {
+        if (!file.exists() || !file.canRead()) return@runCatching null
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val len = file.length()
+        val sample = 64 * 1024
+        val buf = ByteArray(minOf(sample.toLong(), len).toInt().coerceAtLeast(1))
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            val headRead = raf.read(buf)
+            if (headRead > 0) digest.update(buf, 0, headRead)
+            if (len > sample) {
+                raf.seek((len - sample).coerceAtLeast(0L))
+                val tailRead = raf.read(buf)
+                if (tailRead > 0) digest.update(buf, 0, tailRead)
+            }
+        }
+        digest.digest().take(8).joinToString("") { "%02x".format(it) } + ":$len"
+    }.getOrNull()
 
     private fun queryMediaStoreTable(
         cr: android.content.ContentResolver,

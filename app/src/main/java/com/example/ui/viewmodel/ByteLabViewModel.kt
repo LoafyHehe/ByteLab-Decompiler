@@ -1516,7 +1516,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
             _exportProgressText.value = "Preparing streaming ZIP…"
             runCatching {
                 val project = repo.getProject(pid) ?: throw IllegalStateException("No active project.")
-                val nodes = repo.getAllNodesBounded(pid, limit = 600)
+                val nodes = repo.getAllNodesBounded(pid, limit = 6000)
                 val sourceFile = File(project.workspacePath)
                 val tempDexDir = WorkspacePaths.tempDexDir(app.filesDir, pid)
 
@@ -1535,7 +1535,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                                     tempDexDir = tempDexDir,
                                     node = node,
                                     classSummary = cls,
-                                    requestedBackend = if (node.kind == NodeKind.DEX_CLASS) BackendType.SMALI else node.recommendedBackend,
+                                    requestedBackend = node.recommendedBackend,
                                     projectMetaJson = project.metadataJson
                                 )
                             },
@@ -1545,7 +1545,8 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                         )
                     } ?: throw IllegalStateException("Unable to open destination ZIP stream.")
                 }
-                _statusMessage.value = "Exported ${summary.exportedFiles} files (${summary.approxBytesWritten / 1024} KB)"
+                val capNote = if (summary.wasTruncated) " (prioritized subset of ${summary.totalCandidates})" else ""
+                _statusMessage.value = "Exported ${summary.exportedFiles} files$capNote (${summary.approxBytesWritten / 1024} KB)"
             }.onFailure { ex ->
                 _statusMessage.value = "Export failed: ${ex.message}"
             }

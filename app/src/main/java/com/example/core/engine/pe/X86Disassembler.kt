@@ -167,6 +167,169 @@ object X86Disassembler {
         }
 
         if (pos >= end) return finish(1, "db", "0x00")
+        val firstOp = bytes[pos].toInt() and 0xFF
+
+        // 64-bit VEX 3-byte (0xC4) and 2-byte (0xC5) AVX / AVX2 / BMI1 / BMI2 prefix decoding
+        if (is64Bit && !rexW && rexR == 0 && rexX == 0 && rexB == 0 && (firstOp == 0xC4 || firstOp == 0xC5)) {
+            val is3Byte = firstOp == 0xC4
+            val needBytes = if (is3Byte) 3 else 2
+            if (pos + needBytes < end) {
+                pos++
+                val vRexR: Int
+                val vRexX: Int
+                val vRexB: Int
+                val mmmmm: Int
+                val vexW: Boolean
+                val vvvv: Int
+                val vexL: Boolean
+                val pp: Int
+                if (is3Byte) {
+                    val b1 = bytes[pos].toInt() and 0xFF
+                    val b2 = bytes[pos + 1].toInt() and 0xFF
+                    pos += 2
+                    vRexR = if ((b1 and 0x80) == 0) 8 else 0
+                    vRexX = if ((b1 and 0x40) == 0) 8 else 0
+                    vRexB = if ((b1 and 0x20) == 0) 8 else 0
+                    mmmmm = b1 and 0x1F
+                    vexW = (b2 and 0x80) != 0
+                    vvvv = ((b2 ushr 3) and 0x0F) xor 0x0F
+                    vexL = (b2 and 0x04) != 0
+                    pp = b2 and 0x03
+                } else {
+                    val b1 = bytes[pos].toInt() and 0xFF
+                    pos += 1
+                    vRexR = if ((b1 and 0x80) == 0) 8 else 0
+                    vRexX = 0
+                    vRexB = 0
+                    mmmmm = 1
+                    vexW = false
+                    vvvv = ((b1 ushr 3) and 0x0F) xor 0x0F
+                    vexL = (b1 and 0x04) != 0
+                    pp = b1 and 0x03
+                }
+                val vexOp = bytes[pos].toInt() and 0xFF
+                pos++
+                val vecPrefix = if (vexL) "ymm" else "xmm"
+                fun vreg(idx: Int): String = "$vecPrefix${idx and 15}"
+
+                // Map 1 0x77: vzeroupper / vzeroall (no ModRM)
+                if (mmmmm == 1 && vexOp == 0x77) {
+                    return finish(pos - start, if (vexL) "vzeroall" else "vzeroupper", "")
+                }
+
+                val mod = decodeModRm(bytes, pos, end, rva, start, true, vRexB, vRexX, vexW, segPrefix)
+                var nextPos = mod.nextPos
+                val hasImm8 = mmmmm == 3 || (mmmmm == 1 && vexOp in setOf(0x70, 0x71, 0x72, 0x73, 0xC2, 0xC4, 0xC5, 0xC6))
+                val imm8 = if (hasImm8) {
+                    val v = readU8(bytes, nextPos, end)
+                    nextPos += 1
+                    v
+                } else null
+
+                val regIdx = (mod.reg or vRexR) and 15
+                val isBmiGpr = mmmmm == 2 && (vexOp in setOf(0xF2, 0xF3, 0xF5, 0xF6, 0xF7))
+                val mnem = when (mmmmm) {
+                    1 -> when (vexOp) {
+                        0x10, 0x11 -> if (pp == 3) "vmovsd" else if (pp == 2) "vmovss" else if (pp == 1) "vmovupd" else "vmovups"
+                        0x28, 0x29 -> if (pp == 1) "vmovapd" else "vmovaps"
+                        0x54 -> if (pp == 1) "vandpd" else "vandps"
+                        0x55 -> if (pp == 1) "vandnpd" else "vandnps"
+                        0x56 -> if (pp == 1) "vorpd" else "vorps"
+                        0x57 -> if (pp == 1) "vxorpd" else "vxorps"
+                        0x6C -> "vpunpcklqdq"
+                        0x6D -> "vpunpckhqdq"
+                        0x6E, 0x7E -> if (vexW || pp == 2) "vmovq" else "vmovd"
+                        0x6F, 0x7F -> if (pp == 2) "vmovdqu" else "vmovdqa"
+                        0x70 -> if (pp == 1) "vpshufd" else if (pp == 2) "vpshufhw" else "vpshuflw"
+                        0x71, 0x72, 0x73 -> when (mod.reg and 7) {
+                            2 -> "vpsrl"
+                            3 -> "vpsrldq"
+                            4 -> "vpsra"
+                            6 -> "vpsll"
+                            7 -> "vpslldq"
+                            else -> "vpshift"
+                        }
+                        0x74 -> "vpcmpeqb"
+                        0x75 -> "vpcmpeqw"
+                        0x76 -> "vpcmpeqd"
+                        0xD4 -> "vpaddq"
+                        0xD6 -> "vmovq"
+                        0xDB -> "vpand"
+                        0xEB -> "vpor"
+                        0xEF -> "vpxor"
+                        0xFB -> "vpsubq"
+                        else -> "vex_${vexOp.toString(16)}"
+                    }
+                    2 -> when (vexOp) {
+                        0x00 -> "vpshufb"
+                        0x18 -> "vbroadcastss"
+                        0x19 -> "vbroadcastsd"
+                        0x45 -> if (vexW) "vpsrlvq" else "vpsrlvd"
+                        0x46 -> "vpsravd"
+                        0x47 -> if (vexW) "vpsllvq" else "vpsllvd"
+                        0x58 -> "vpbroadcastd"
+                        0x59 -> "vpbroadcastq"
+                        0x78 -> "vpbroadcastb"
+                        0x79 -> "vpbroadcastw"
+                        0xF2 -> "andn"
+                        0xF5 -> when (pp) {
+                            0 -> "bzhi"
+                            2 -> "pext"
+                            3 -> "pdep"
+                            else -> "vex38_f5"
+                        }
+                        0xF6 -> "mulx"
+                        0xF7 -> when (pp) {
+                            0 -> "bextr"
+                            1 -> "shlx"
+                            2 -> "sarx"
+                            3 -> "shrx"
+                            else -> "vex38_f7"
+                        }
+                        else -> "vex38_${vexOp.toString(16)}"
+                    }
+                    3 -> when (vexOp) {
+                        0x00 -> "vpermq"
+                        0x01 -> "vpermpd"
+                        0x0F -> "vpalignr"
+                        0x18 -> "vinsertf128"
+                        0x19 -> "vextractf128"
+                        0x38 -> "vinserti128"
+                        0x39 -> "vextracti128"
+                        0x46 -> "vperm2i128"
+                        else -> "vex3a_${vexOp.toString(16)}"
+                    }
+                    else -> "vex_${vexOp.toString(16)}"
+                }
+                val ops = when {
+                    isBmiGpr -> {
+                        val dstGpr = if (vexW) GPR64[regIdx] else GPR32[regIdx]
+                        val vvvvGpr = if (vexW) GPR64[vvvv] else GPR32[vvvv]
+                        if (vexOp == 0xF7 && pp in 1..3) "$dstGpr, ${mod.memText}, $vvvvGpr"
+                        else "$dstGpr, $vvvvGpr, ${mod.memText}"
+                    }
+                    mmmmm == 1 && (vexOp == 0x11 || vexOp == 0x29 || vexOp == 0x7F || vexOp == 0xD6) -> {
+                        val rm = if (mod.isRegister) vreg(mod.rmRegIndex) else mod.memText
+                        "$rm, ${vreg(regIdx)}"
+                    }
+                    mmmmm == 1 && vexOp in 0x71..0x73 -> {
+                        val rm = if (mod.isRegister) vreg(mod.rmRegIndex) else mod.memText
+                        "${vreg(vvvv)}, $rm, 0x${(imm8 ?: 0).toString(16)}"
+                    }
+                    else -> {
+                        val rm = if (mod.isRegister) vreg(mod.rmRegIndex) else mod.memText
+                        val base = if (mmmmm == 1 && vexOp in setOf(0x10, 0x28, 0x6F, 0x70)) {
+                            "${vreg(regIdx)}, $rm"
+                        } else {
+                            "${vreg(regIdx)}, ${vreg(vvvv)}, $rm"
+                        }
+                        if (imm8 != null) "$base, 0x${imm8.toString(16)}" else base
+                    }
+                }
+                return finish(nextPos - start, mnem, ops, memDispRva = mod.ripTargetRva)
+            }
+        }
+
         val op = bytes[pos].toInt() and 0xFF
         pos++
 
@@ -515,6 +678,8 @@ object X86Disassembler {
                         0x64 -> "pcmpgtb"
                         0x65 -> "pcmpgtw"
                         0x66 -> "pcmpgtd"
+                        0x6C -> "punpcklqdq"
+                        0x6D -> "punpckhqdq"
                         0xDB -> "pand"
                         0xDF -> "pandn"
                         0xEB -> "por"

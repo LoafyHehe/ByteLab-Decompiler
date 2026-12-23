@@ -595,4 +595,75 @@ class CppDeobfuscatorTest {
         assertFalse("Must not emit unparenthesized stale lea<<4:\n$rendered", rendered.contains("rax*8 << 4"))
         assertTrue("Non-self-ref lea followed by shl must parenthesize:\n$rendered", rendered.contains("rcx = (r15 + r15*4) << 5;"))
     }
+
+    @Test
+    fun x64DisassemblerDecodesVexAvx2AndPunpcklqdqWithoutDesync() {
+        // Exact sequence from unobfuscated MSVC sub_AE33F:
+        // 66 0F 6C C0          punpcklqdq xmm0, xmm0
+        // C4 E2 D9 45 C0       vpsrlvq    xmm0, xmm4, xmm0
+        // 66 0F 38 00 C5       pshufb     xmm0, xmm5
+        val bytes = byteArrayOf(
+            0x66, 0x0F, 0x6C, 0xC0.toByte(),
+            0xC4.toByte(), 0xE2.toByte(), 0xD9.toByte(), 0x45, 0xC0.toByte(),
+            0x66, 0x0F, 0x38, 0x00, 0xC5.toByte()
+        )
+        val decoded = X86Disassembler.disassembleRange(bytes, 0, 0xAE35EL, bytes.size, is64Bit = true)
+        assertEquals(listOf("punpcklqdq", "vpsrlvq", "pshufb"), decoded.map { it.mnemonic })
+        assertFalse("Must not emit db fallback", decoded.any { it.mnemonic == "db" })
+    }
+
+    @Test
+    fun plaintextStackStringsDoNotTriggerFalseXorstrAlert() {
+        val pe = dummyPeInfo()
+        val fn = CppControlFlowLifter.DiscoveredFunction(
+            name = "sub_12cfe0",
+            rawSymbol = "sub_12cfe0",
+            rva = 0x12CFE0L,
+            sizeBytes = 0x80
+        )
+        val insns = listOf(
+            DecodedInstruction(0x12CFE0L, 8, "c74424686d6e6f70", "mov", "[rsp+0x68], 0x706f6e6d", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x12CFE8L, 8, "c744246c71727374", "mov", "[rsp+0x6c], 0x74737271", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x12CFF0L, 8, "c744247075767778", "mov", "[rsp+0x70], 0x78777675", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x12CFF8L, 7, "66c7442474797a", "mov", "[rsp+0x74], 0x7a79", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x12CFFFL, 1, "c3", "ret", "", FlowKind.RETURN)
+        )
+        val result = CppDeobfuscator.deobfuscateFunction(fn, insns, pe, emptyMap(), CppControlFlowLifter.TargetLanguage.CPP)
+        assertFalse("Plaintext stack alphabet must not trigger STRING_ENCRYPT", DetectedTechnique.STRING_ENCRYPT in result.detectedTechniques)
+        assertTrue("Plaintext stack alphabet must not appear in decrypted strings", result.recoveredStrings.isEmpty())
+    }
+
+    @Test
+    fun xchgRipWriteAndCallInvalidateStaleSymbolicState() {
+        val pe = dummyPeInfo()
+        val fn = CppControlFlowLifter.DiscoveredFunction(
+            name = "sub_7000",
+            rawSymbol = "sub_7000",
+            rva = 0x7000L,
+            sizeBytes = 0x80
+        )
+        val insns = listOf(
+            // mov eax, 1; xchg [rip+0x45e52c], al; test al, al; jnz must NOT emit `if ([rip+0x45e52c] != 0)`
+            DecodedInstruction(0x7000L, 5, "b801000000", "mov", "eax, 0x1", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x7005L, 6, "86052ce54500", "xchg", "byte ptr [rip+0x45e52c], al", FlowKind.SEQUENTIAL, memDispRva = 0x6C145DL),
+            DecodedInstruction(0x700BL, 2, "84c0", "test", "al, al", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x700DL, 2, "7520", "jnz", "0x702f", FlowKind.CONDITIONAL_JUMP, targetRva = 0x702FL, branchCond = "nz"),
+            // mov rax, [rip+0x100]; mov [rip+0x100], rcx; mov [rsp+0x20], rax must NOT store new global into stack_20
+            DecodedInstruction(0x700FL, 7, "488b0500010000", "mov", "rax, [rip+0x100]", FlowKind.SEQUENTIAL, memDispRva = 0x6D1BF0L),
+            DecodedInstruction(0x7016L, 7, "48890d00010000", "mov", "[rip+0x100], rcx", FlowKind.SEQUENTIAL, memDispRva = 0x6D1BF0L),
+            DecodedInstruction(0x701DL, 5, "4889442420", "mov", "[rsp+0x20], rax", FlowKind.SEQUENTIAL),
+            // mov rdi, [rax]; call sub_4eb3d0; mov rax, rdi must emit `rax = rdi;`, NOT `rax = *(rax);`
+            DecodedInstruction(0x7022L, 3, "488b38", "mov", "rdi, [rax]", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x7025L, 5, "e800000000", "call", "0x7050", FlowKind.CALL, targetRva = 0x7050L),
+            DecodedInstruction(0x702AL, 3, "4889f8", "mov", "rax, rdi", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x702FL, 1, "c3", "ret", "", FlowKind.RETURN)
+        )
+        val result = CppDeobfuscator.deobfuscateFunction(fn, insns, pe, emptyMap(), CppControlFlowLifter.TargetLanguage.CPP)
+        val rendered = result.renderedLines.joinToString("\n")
+        assertFalse("xchg must not leak raw [rip+...] into branch test:\n$rendered", rendered.contains("[rip+0x45e52c] != 0"))
+        assertTrue("xchg test al, al should check rax != 0:\n$rendered", rendered.contains("if (rax != 0)"))
+        assertFalse("RIP write must invalidate cached g_data_6d1bf0 in rax:\n$rendered", rendered.contains("stack_20 = g_data_6d1bf0"))
+        assertFalse("Call must invalidate rdi = *(rax) dependent on volatile rax:\n$rendered", rendered.contains("rax = *(rax);"))
+        assertTrue("Post-call mov rax, rdi should emit rax = rdi;\n$rendered", rendered.contains("rax = rdi;"))
+    }
 }
