@@ -11,13 +11,16 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import android.content.pm.PackageManager
 import androidx.core.content.FileProvider
 import kotlinx.serialization.Serializable
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.Locale
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -76,6 +79,57 @@ enum class ClipboardOp {
 data class FileClipboard(
     val entries: List<DeviceFileEntry>,
     val operation: ClipboardOp
+)
+
+data class FileChecksumResult(
+    val crc32: String,
+    val md5: String,
+    val sha1: String,
+    val sha256: String,
+    val bytesHashed: Long
+)
+
+data class FolderSummary(
+    val fileCount: Int,
+    val folderCount: Int,
+    val totalBytes: Long,
+    val truncated: Boolean = false
+)
+
+data class ApkQuickInfo(
+    val packageName: String,
+    val appLabel: String?,
+    val versionName: String?,
+    val versionCode: Long,
+    val minSdk: Int,
+    val targetSdk: Int,
+    val permissionsCount: Int
+)
+
+enum class BatchRenameCase(val label: String) {
+    KEEP("Original"),
+    LOWER("lowercase"),
+    UPPER("UPPERCASE"),
+    TITLE("Title Case")
+}
+
+data class BatchRenameConfig(
+    val findText: String = "",
+    val replaceText: String = "",
+    val prefix: String = "",
+    val suffix: String = "",
+    val numberPatternBase: String = "",
+    val startNumber: Int = 1,
+    val zeroPadDigits: Int = 2,
+    val caseMode: BatchRenameCase = BatchRenameCase.KEEP,
+    val ignoreCaseFind: Boolean = true
+)
+
+data class BatchRenamePreviewItem(
+    val entry: DeviceFileEntry,
+    val newName: String,
+    val changed: Boolean,
+    val conflict: Boolean
 )
 
 /**
@@ -845,5 +899,241 @@ object DeviceFileTools {
         }
         walk(dir)
         return total
+    }
+
+    /**
+     * Computes CRC32, MD5, SHA-1, and SHA-256 in a single streaming pass using a 64 KB buffer
+     * (CX File Explorer Checksum dialog parity).
+     */
+    fun computeChecksums(
+        context: Context,
+        entry: DeviceFileEntry,
+        maxBytes: Long = 512L * 1024L * 1024L
+    ): Result<FileChecksumResult> = runCatching {
+        require(!entry.isDirectory) { "Select a file to compute checksums." }
+        val inputStream = when {
+            entry.localPath != null && entry.archiveInternalPath == null -> {
+                val f = File(entry.localPath)
+                require(f.exists() && f.canRead()) { "File is unreadable: ${entry.name}" }
+                require(f.length() <= maxBytes) { "File exceeds 512 MB checksum limit." }
+                FileInputStream(f)
+            }
+            entry.documentUri != null -> {
+                context.contentResolver.openInputStream(entry.documentUri)
+                    ?: error("Unable to open stream for ${entry.name}")
+            }
+            else -> error("Unsupported entry for checksums.")
+        }
+
+        val crc = CRC32()
+        val md5 = MessageDigest.getInstance("MD5")
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(64 * 1024)
+        var totalRead = 0L
+
+        inputStream.use { stream ->
+            var read = stream.read(buf)
+            while (read > 0) {
+                totalRead += read
+                require(totalRead <= maxBytes) { "File exceeds 512 MB checksum limit." }
+                crc.update(buf, 0, read)
+                md5.update(buf, 0, read)
+                sha1.update(buf, 0, read)
+                sha256.update(buf, 0, read)
+                read = stream.read(buf)
+            }
+        }
+
+        fun ByteArray.toHex(): String = joinToString("") { "%02x".format(Locale.US, it) }
+        FileChecksumResult(
+            crc32 = String.format(Locale.US, "%08x", crc.value),
+            md5 = md5.digest().toHex(),
+            sha1 = sha1.digest().toHex(),
+            sha256 = sha256.digest().toHex(),
+            bytesHashed = totalRead
+        )
+    }
+
+    /**
+     * Bounded recursive folder inspection returning file count, subfolder count, and total size.
+     */
+    fun summarizeFolder(dir: File, maxEntries: Int = 5000): FolderSummary {
+        if (!dir.exists() || !dir.isDirectory || !dir.canRead()) {
+            return FolderSummary(0, 0, 0L, truncated = false)
+        }
+        var files = 0
+        var folders = 0
+        var bytes = 0L
+        var visited = 0
+        var truncated = false
+        val queue = ArrayDeque<File>()
+        queue.add(dir)
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            val children = cur.listFiles() ?: continue
+            for (c in children) {
+                visited++
+                if (visited > maxEntries) {
+                    truncated = true
+                    return FolderSummary(files, folders, bytes, truncated = true)
+                }
+                if (c.isDirectory) {
+                    folders++
+                    queue.add(c)
+                } else {
+                    files++
+                    bytes += c.length().coerceAtLeast(0L)
+                }
+            }
+        }
+        return FolderSummary(files, folders, bytes, truncated)
+    }
+
+    /**
+     * Extracts quick package metadata for local APK files using PackageManager archive parser.
+     */
+    @Suppress("DEPRECATION")
+    fun readApkQuickInfo(context: Context, entry: DeviceFileEntry): ApkQuickInfo? {
+        val local = entry.localPath ?: return null
+        if (entry.isDirectory || entry.archiveInternalPath != null) return null
+        if (!entry.extension.equals("apk", ignoreCase = true)) return null
+        val file = File(local)
+        if (!file.exists() || !file.canRead()) return null
+        return runCatching {
+            val pm = context.packageManager
+            val flags = PackageManager.GET_PERMISSIONS
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(file.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                pm.getPackageArchiveInfo(file.absolutePath, flags)
+            } ?: return@runCatching null
+
+            val appInfo = pkgInfo.applicationInfo?.apply {
+                sourceDir = file.absolutePath
+                publicSourceDir = file.absolutePath
+            }
+            val label = appInfo?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() }
+            val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode else pkgInfo.versionCode.toLong()
+            val minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo?.minSdkVersion ?: 0 else 0
+            val targetSdk = appInfo?.targetSdkVersion ?: 0
+            val permCount = pkgInfo.requestedPermissions?.size ?: 0
+            ApkQuickInfo(
+                packageName = pkgInfo.packageName,
+                appLabel = label,
+                versionName = pkgInfo.versionName,
+                versionCode = vCode,
+                minSdk = minSdk,
+                targetSdk = targetSdk,
+                permissionsCount = permCount
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Returns (usedBytes, totalBytes) for the given root path via StatFs.
+     */
+    fun internalStorageStats(root: File): Pair<Long, Long>? = runCatching {
+        if (!root.exists()) return@runCatching null
+        val sf = StatFs(root.absolutePath)
+        val total = sf.totalBytes
+        val free = sf.availableBytes
+        val used = (total - free).coerceAtLeast(0L)
+        if (total > 0L) used to total else null
+    }.getOrNull()
+
+    /**
+     * Generates a live CX File Explorer-style preview for multi-file batch renaming,
+     * preserving extensions and detecting target collisions before touching disk.
+     */
+    fun previewBatchRename(
+        entries: List<DeviceFileEntry>,
+        config: BatchRenameConfig
+    ): List<BatchRenamePreviewItem> {
+        if (entries.isEmpty()) return emptyList()
+        val sanitizeRegex = Regex("""[/\\<>:"|?*\u0000]""")
+        val totalCount = (entries.size + config.startNumber).coerceAtLeast(10)
+        val autoPad = config.zeroPadDigits.coerceAtLeast(totalCount.toString().length.coerceAtLeast(1))
+
+        val candidateNames = entries.mapIndexed { idx, entry ->
+            val dot = if (!entry.isDirectory) entry.name.lastIndexOf('.') else -1
+            val rawStem = if (dot > 0) entry.name.substring(0, dot) else entry.name
+            val ext = if (dot > 0) entry.name.substring(dot) else ""
+
+            var stem = if (config.numberPatternBase.isNotBlank()) {
+                val seq = (config.startNumber + idx).toString().padStart(autoPad, '0')
+                "${config.numberPatternBase.trim()}_$seq"
+            } else {
+                var working = rawStem
+                if (config.findText.isNotEmpty()) {
+                    working = working.replace(
+                        oldValue = config.findText,
+                        newValue = config.replaceText,
+                        ignoreCase = config.ignoreCaseFind
+                    )
+                }
+                working
+            }
+
+            if (config.prefix.isNotEmpty() && config.numberPatternBase.isBlank()) {
+                stem = config.prefix + stem
+            }
+            if (config.suffix.isNotEmpty() && config.numberPatternBase.isBlank()) {
+                stem += config.suffix
+            }
+
+            stem = when (config.caseMode) {
+                BatchRenameCase.KEEP -> stem
+                BatchRenameCase.LOWER -> stem.lowercase(Locale.US)
+                BatchRenameCase.UPPER -> stem.uppercase(Locale.US)
+                BatchRenameCase.TITLE -> stem.split(' ', '_', '-').joinToString(" ") { part ->
+                    part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString() }
+                }
+            }
+
+            val cleanStem = stem.replace(sanitizeRegex, "_").trim().ifBlank { rawStem }
+            cleanStem + ext
+        }
+
+        val counts = HashMap<String, Int>()
+        candidateNames.forEach { n ->
+            val key = n.lowercase(Locale.US)
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        val selectedSourceLower = entries.map { it.name.lowercase(Locale.US) }.toSet()
+
+        return entries.mapIndexed { idx, entry ->
+            val targetName = candidateNames[idx]
+            val targetLower = targetName.lowercase(Locale.US)
+            val changed = targetName != entry.name
+            val dupInBatch = (counts[targetLower] ?: 0) > 1
+            val existsOutsideBatch = if (changed && entry.localPath != null && targetLower !in selectedSourceLower) {
+                val parent = File(entry.localPath).parentFile
+                parent != null && File(parent, targetName).exists()
+            } else false
+            BatchRenamePreviewItem(
+                entry = entry,
+                newName = targetName,
+                changed = changed,
+                conflict = changed && (dupInBatch || existsOutsideBatch)
+            )
+        }
+    }
+
+    fun applyBatchRename(
+        browser: DeviceFileBrowser,
+        previews: List<BatchRenamePreviewItem>
+    ): Pair<Int, Int> {
+        val actionable = previews.filter { it.changed && !it.conflict }
+        var renamed = 0
+        var failed = previews.count { it.changed && it.conflict }
+        for (item in actionable) {
+            if (browser.renameEntry(item.entry, item.newName).isSuccess) {
+                renamed++
+            } else {
+                failed++
+            }
+        }
+        return renamed to failed
     }
 }

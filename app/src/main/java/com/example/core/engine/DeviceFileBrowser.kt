@@ -176,13 +176,45 @@ class DeviceFileBrowser(private val context: Context) {
         categoryFilter: DeviceCategoryFilter = DeviceCategoryFilter.ALL,
         sortMode: DeviceSortMode = DeviceSortMode.NAME_ASC,
         searchQuery: String = "",
-        showHiddenFiles: Boolean = false
+        showHiddenFiles: Boolean = false,
+        searchSubfolders: Boolean = false
     ): DeviceDirectoryListing {
         val rootPath = internalStorageRoot().absolutePath
         val rawFiles = if (dir.exists() && dir.isDirectory && dir.canRead()) dir.listFiles() else null
         val isSharedExternal = dir.absolutePath.startsWith(rootPath)
         val hasFullAccess = DeviceFileTools.hasAllFilesAccess()
-        val mapped = (rawFiles ?: emptyArray()).mapNotNull { file ->
+        val qTrim = searchQuery.trim()
+
+        val sourceFiles: List<File> = if (searchSubfolders && qTrim.isNotEmpty() && dir.exists() && dir.canRead()) {
+            val collected = ArrayList<File>(64)
+            fun walkSearch(current: File, depth: Int) {
+                if (depth > 5 || collected.size >= 300) return
+                val children = current.listFiles() ?: return
+                for (child in children) {
+                    if (collected.size >= 300) break
+                    if (!showHiddenFiles && child.name.startsWith(".")) continue
+                    if (child.name.startsWith(".android_") || child.name == ".DS_Store") continue
+                    if (child.name == "Android" && depth == 0 && current.absolutePath == rootPath) continue
+                    val matchesName = child.name.contains(qTrim, ignoreCase = true)
+                    if (matchesName) {
+                        val isDir = child.isDirectory
+                        val ext = if (isDir) "" else child.extension.lowercase(Locale.US)
+                        if (isDir || categoryFilter == DeviceCategoryFilter.ALL || matchesCategory(child.name, ext, categoryFilter)) {
+                            collected.add(child)
+                        }
+                    }
+                    if (child.isDirectory && depth < 5) {
+                        walkSearch(child, depth + 1)
+                    }
+                }
+            }
+            walkSearch(dir, 0)
+            collected
+        } else {
+            (rawFiles ?: emptyArray()).toList()
+        }
+
+        val mapped = sourceFiles.mapNotNull { file ->
             if (!showHiddenFiles && file.name.startsWith(".")) return@mapNotNull null
             if (file.name.startsWith(".android_") || file.name == ".DS_Store") return@mapNotNull null
             val isDir = file.isDirectory
@@ -190,14 +222,18 @@ class DeviceFileBrowser(private val context: Context) {
             if (!isDir && categoryFilter != DeviceCategoryFilter.ALL && !matchesCategory(file.name, ext, categoryFilter)) {
                 return@mapNotNull null
             }
-            if (searchQuery.isNotBlank() && !file.name.contains(searchQuery.trim(), ignoreCase = true)) {
+            if (qTrim.isNotEmpty() && !file.name.contains(qTrim, ignoreCase = true)) {
                 return@mapNotNull null
             }
             val inspectable = !isDir && isInspectableBinary(file.name)
+            val relativeHint = if (searchSubfolders && qTrim.isNotEmpty()) {
+                val parentRel = file.parentFile?.absolutePath?.removePrefix(dir.absolutePath)?.trimStart('/')
+                if (!parentRel.isNullOrEmpty()) parentRel else null
+            } else null
             val childCountHint = if (isDir) {
                 val c = runCatching { file.list()?.size }.getOrNull()
                 if (c != null) "$c items" else "Protected"
-            } else null
+            } else relativeHint
 
             DeviceFileEntry(
                 id = "file:${file.absolutePath}",
@@ -569,6 +605,36 @@ class DeviceFileBrowser(private val context: Context) {
         }
     }
 
+    fun isEditableTextFile(entry: DeviceFileEntry): Boolean {
+        if (entry.isDirectory || entry.archiveInternalPath != null) return false
+        if (entry.sizeBytes > 512L * 1024L) return false
+        val writable = (entry.localPath != null && File(entry.localPath).canWrite()) ||
+            (entry.documentUri != null && entry.treeRootUri != null)
+        if (!writable) return false
+        val ext = entry.extension.lowercase(Locale.US)
+        if (ext in BINARY_EXTENSIONS || DeviceFileTools.isMediaFile(entry.name)) return false
+        return ext in EDITABLE_TEXT_EXTS || ext.isEmpty()
+    }
+
+    fun saveEditableText(entry: DeviceFileEntry, content: String): Result<Unit> = runCatching {
+        require(!entry.isDirectory && entry.archiveInternalPath == null) { "Read-only or non-file entry." }
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        when {
+            entry.localPath != null -> {
+                val f = File(entry.localPath)
+                require(f.exists() && f.canWrite()) { "File '${entry.name}' is read-only." }
+                f.writeBytes(bytes)
+            }
+            entry.documentUri != null -> {
+                context.contentResolver.openOutputStream(entry.documentUri, "wt")?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                } ?: error("Provider denied write access to '${entry.name}'.")
+            }
+            else -> error("Unsupported file target for saving.")
+        }
+    }
+
     private fun detectMagicSummary(bytes: ByteArray): String {
         if (bytes.size >= 4) {
             val b0 = bytes[0].toInt() and 0xFF
@@ -845,6 +911,7 @@ class DeviceFileBrowser(private val context: Context) {
         val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "avi", "mov", "wmv", "3gp", "flv", "m4v", "ts")
         val AUDIO_EXTS = setOf("mp3", "wav", "ogg", "m4a", "aac", "flac", "opus", "wma", "mid", "midi")
         val CODE_EXTS = setOf("java", "kt", "kts", "py", "pyc", "pyo", "cs", "fs", "fsi", "fsx", "vb", "cpp", "cc", "c", "cxx", "hpp", "h", "js", "jsx", "ts", "tsx", "html", "htm", "css", "scss", "json", "xml", "yaml", "yml", "toml", "lua", "luac", "lub", "rs", "go", "swf", "rb", "php", "sh", "bat", "ps1", "sql")
+        val EDITABLE_TEXT_EXTS = setOf("txt", "log", "md", "markdown", "csv", "tsv", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf", "properties", "gradle", "kts", "kt", "java", "py", "js", "jsx", "ts", "tsx", "html", "htm", "css", "scss", "sh", "bat", "ps1", "sql", "cpp", "cc", "c", "h", "hpp", "cs", "rs", "go", "rb", "php", "lua", "smali", "pro")
 
         private val BINARY_EXTENSIONS = APK_EXTS + DOTNET_EXTS + IOS_EXTS + ARCHIVE_CONTAINER_EXTS + setOf("so", "dylib", "class", "bin", "o", "obj", "elf")
 

@@ -526,6 +526,9 @@ private fun ByteLabRoot(
                         onOpenBookmark = { viewModel.openBookmark(it) },
                         onSizeFilterSelected = { viewModel.setDeviceSizeFilter(it) },
                         onDateFilterSelected = { viewModel.setDeviceDateFilter(it) },
+                        onBatchRename = { viewModel.batchRenameEntries(it) },
+                        onSaveTextFile = { entry, text -> viewModel.saveDeviceTextFile(entry, text) },
+                        onToggleSearchSubfolders = { viewModel.toggleSearchSubfolders() },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
@@ -580,6 +583,8 @@ private fun ByteLabRoot(
                             viewModel.clearCaches()
                             viewModel.analyzeDeviceStorage()
                         },
+                        onDeleteFile = { entry -> viewModel.deleteStorageEntryAndRefresh(entry) },
+                        onCleanTempFiles = { entries -> viewModel.cleanStorageTempFiles(entries) },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }

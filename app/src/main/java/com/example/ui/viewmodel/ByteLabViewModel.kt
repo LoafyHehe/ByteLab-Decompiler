@@ -107,11 +107,15 @@ data class DeviceBrowserUiState(
     val isLoading: Boolean = false,
     val previewTitle: String? = null,
     val previewContent: String? = null,
+    val previewEntry: DeviceFileEntry? = null,
+    val previewIsEditable: Boolean = false,
     val showHiddenFiles: Boolean = false,
     val hasAllFilesAccess: Boolean = false,
     val selectedIds: Set<String> = emptySet(),
     val clipboard: FileClipboard? = null,
-    val activeLibrarySection: LibrarySection? = null
+    val activeLibrarySection: LibrarySection? = null,
+    val searchSubfolders: Boolean = false,
+    val storageUsedTotal: Pair<Long, Long>? = null
 )
 
 class ByteLabViewModel(application: Application) : AndroidViewModel(application) {
@@ -383,6 +387,30 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
             }
             _storageReport.value = report
             _isAnalyzingStorage.value = false
+        }
+    }
+
+    fun deleteStorageEntryAndRefresh(entry: DeviceFileEntry) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { deviceBrowser.deleteEntry(entry) }
+            res.onSuccess {
+                _statusMessage.value = "Deleted '${entry.name}'"
+                analyzeDeviceStorage()
+            }.onFailure { ex ->
+                _statusMessage.value = ex.message ?: "Unable to delete '${entry.name}'."
+            }
+        }
+    }
+
+    fun cleanStorageTempFiles(entries: List<DeviceFileEntry>) {
+        if (entries.isEmpty()) return
+        viewModelScope.launch {
+            var deleted = 0
+            withContext(Dispatchers.IO) {
+                entries.forEach { if (deviceBrowser.deleteEntry(it).isSuccess) deleted++ }
+            }
+            _statusMessage.value = "Cleaned $deleted temporary file(s)."
+            analyzeDeviceStorage()
         }
     }
 
@@ -702,20 +730,31 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         refreshDeviceListing()
     }
 
+    fun toggleSearchSubfolders() {
+        _deviceBrowserState.value = _deviceBrowserState.value.copy(
+            searchSubfolders = !_deviceBrowserState.value.searchSubfolders
+        )
+        refreshDeviceListing()
+    }
+
     fun refreshDeviceListing() {
         val state = _deviceBrowserState.value
         _deviceBrowserState.value = state.copy(isLoading = true)
         viewModelScope.launch {
-            val triple = withContext(Dispatchers.IO) {
+            val resultTuple = withContext(Dispatchers.IO) {
                 val mounts = deviceBrowser.loadMountedTrees()
                 val bookmarks = deviceBrowser.loadBookmarks()
+                val storageStats = if (currentBrowseMode == DeviceBrowseMode.LOCAL_DIR) {
+                    DeviceFileTools.internalStorageStats(deviceBrowser.internalStorageRoot())
+                } else null
                 val dirListing = when (currentBrowseMode) {
                     DeviceBrowseMode.LOCAL_DIR -> deviceBrowser.listLocalDirectory(
                         dir = currentLocalDir,
                         categoryFilter = state.categoryFilter,
                         sortMode = state.sortMode,
                         searchQuery = state.searchQuery,
-                        showHiddenFiles = state.showHiddenFiles
+                        showHiddenFiles = state.showHiddenFiles,
+                        searchSubfolders = state.searchSubfolders
                     )
                     DeviceBrowseMode.MOUNTED_TREE -> {
                         val treeUri = currentTreeUri
@@ -747,7 +786,8 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                                 categoryFilter = state.categoryFilter,
                                 sortMode = state.sortMode,
                                 searchQuery = state.searchQuery,
-                                showHiddenFiles = state.showHiddenFiles
+                                showHiddenFiles = state.showHiddenFiles,
+                                searchSubfolders = state.searchSubfolders
                             )
                         }
                     }
@@ -776,13 +816,14 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 } else {
                     dirListing
                 }
-                Triple(filteredListing, mounts, bookmarks)
+                Triple(filteredListing, Pair(mounts, bookmarks), storageStats)
             }
             _deviceBrowserState.value = _deviceBrowserState.value.copy(
                 mode = currentBrowseMode,
-                listing = triple.first,
-                mountedTrees = triple.second,
-                bookmarks = triple.third,
+                listing = resultTuple.first,
+                mountedTrees = resultTuple.second.first,
+                bookmarks = resultTuple.second.second,
+                storageUsedTotal = resultTuple.third,
                 hasAllFilesAccess = DeviceFileTools.hasAllFilesAccess(),
                 isLoading = false
             )
@@ -826,6 +867,23 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun batchRenameEntries(previews: List<com.example.core.engine.BatchRenamePreviewItem>) {
+        if (previews.isEmpty()) return
+        viewModelScope.launch {
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(isLoading = true, selectedIds = emptySet())
+            val (renamed, failed) = withContext(Dispatchers.IO) {
+                DeviceFileTools.applyBatchRename(deviceBrowser, previews)
+            }
+            _deviceBrowserState.value = _deviceBrowserState.value.copy(isLoading = false)
+            _statusMessage.value = if (failed == 0) {
+                "Renamed $renamed item(s)."
+            } else {
+                "Renamed $renamed item(s), $failed skipped."
+            }
+            refreshDeviceListing()
+        }
+    }
+
     fun deleteDeviceEntry(entry: DeviceFileEntry) {
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) { deviceBrowser.deleteEntry(entry) }
@@ -840,11 +898,16 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
 
     fun previewDeviceEntry(entry: DeviceFileEntry) {
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { deviceBrowser.readPreview(entry) }
+            val editable = withContext(Dispatchers.IO) { deviceBrowser.isEditableTextFile(entry) }
+            val cap = if (editable) 256 * 1024 else 64 * 1024
+            val res = withContext(Dispatchers.IO) { deviceBrowser.readPreview(entry, maxBytes = cap) }
             res.onSuccess { text ->
+                val safeText = if (text == "(empty file)" && editable) "" else text
                 _deviceBrowserState.value = _deviceBrowserState.value.copy(
                     previewTitle = entry.name,
-                    previewContent = text
+                    previewContent = safeText,
+                    previewEntry = entry,
+                    previewIsEditable = editable
                 )
             }.onFailure { ex ->
                 _statusMessage.value = ex.message ?: "Unable to preview '${entry.name}'."
@@ -852,10 +915,27 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun saveDeviceTextFile(entry: DeviceFileEntry, content: String) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { deviceBrowser.saveEditableText(entry, content) }
+            res.onSuccess {
+                _deviceBrowserState.value = _deviceBrowserState.value.copy(
+                    previewContent = content
+                )
+                _statusMessage.value = "Saved '${entry.name}'"
+                refreshDeviceListing()
+            }.onFailure { ex ->
+                _statusMessage.value = ex.message ?: "Unable to save '${entry.name}'."
+            }
+        }
+    }
+
     fun dismissDevicePreview() {
         _deviceBrowserState.value = _deviceBrowserState.value.copy(
             previewTitle = null,
-            previewContent = null
+            previewContent = null,
+            previewEntry = null,
+            previewIsEditable = false
         )
     }
 

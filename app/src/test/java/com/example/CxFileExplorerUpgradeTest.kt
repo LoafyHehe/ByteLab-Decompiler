@@ -8,7 +8,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.engine.BatchRenameCase
+import com.example.core.engine.BatchRenameConfig
 import com.example.core.engine.ClipboardOp
 import com.example.core.engine.DeviceDirectoryListing
 import com.example.core.engine.DeviceFileBrowser
@@ -333,5 +336,189 @@ class CxFileExplorerUpgradeTest {
             .performScrollToNode(hasTestTag("storage_dup_video.mp4"))
         composeRule.onNodeWithText("Duplicate Files (1 group)").assertIsDisplayed()
         composeRule.onNodeWithTag("storage_dup_video.mp4").assertIsDisplayed()
+    }
+
+    @Test
+    fun checksumsFolderSummaryBatchRenameAndTextEditorWork() {
+        val sample = File(tempDir, "hello.txt").apply { writeText("abc") }
+        val entry = DeviceFileEntry(
+            id = "file:${sample.absolutePath}",
+            name = sample.name,
+            isDirectory = false,
+            sizeBytes = sample.length(),
+            lastModifiedMs = sample.lastModified(),
+            extension = "txt",
+            localPath = sample.absolutePath
+        )
+
+        val hashes = DeviceFileTools.computeChecksums(ctx, entry).getOrThrow()
+        assertEquals("352441c2", hashes.crc32)
+        assertEquals("900150983cd24fb0d6963f7d28e17f72", hashes.md5)
+        assertEquals("a9993e364706816aba3e25717850c26c9cd0d89d", hashes.sha1)
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hashes.sha256)
+
+        val nestedDir = File(tempDir, "sub").apply { mkdirs() }
+        File(nestedDir, "child.kt").writeText("fun main() {}")
+        val summary = DeviceFileTools.summarizeFolder(tempDir)
+        assertEquals(2, summary.fileCount)
+        assertEquals(1, summary.folderCount)
+        assertTrue(summary.totalBytes >= 16L)
+
+        val browser = DeviceFileBrowser(ctx)
+        assertTrue(browser.isEditableTextFile(entry))
+        browser.saveEditableText(entry, "updated content").getOrThrow()
+        assertEquals("updated content", sample.readText())
+
+        val subListing = browser.listLocalDirectory(
+            dir = tempDir,
+            searchQuery = "child",
+            searchSubfolders = true
+        )
+        assertEquals(1, subListing.entries.size)
+        assertEquals("child.kt", subListing.entries.first().name)
+        assertEquals("sub", subListing.entries.first().subtitleHint)
+
+        val b1 = File(tempDir, "img a.png").apply { writeBytes(byteArrayOf(1)) }
+        val b2 = File(tempDir, "img b.png").apply { writeBytes(byteArrayOf(2)) }
+        val batchEntries = listOf(b1, b2).map {
+            DeviceFileEntry("file:${it.absolutePath}", it.name, false, 1L, 0L, "png", localPath = it.absolutePath)
+        }
+        val numbered = DeviceFileTools.previewBatchRename(
+            batchEntries,
+            BatchRenameConfig(numberPatternBase = "Shot", startNumber = 1, caseMode = BatchRenameCase.LOWER)
+        )
+        assertEquals(listOf("shot_01.png", "shot_02.png"), numbered.map { it.newName })
+        assertTrue(numbered.none { it.conflict })
+
+        val (renamed, failed) = DeviceFileTools.applyBatchRename(browser, numbered)
+        assertEquals(2, renamed)
+        assertEquals(0, failed)
+        assertTrue(File(tempDir, "shot_01.png").exists())
+        assertTrue(File(tempDir, "shot_02.png").exists())
+    }
+
+    @Test
+    fun batchRenameDialogInlineEditorAndSubfolderChipWorkInUi() {
+        var batchAppliedCount = 0
+        var savedText = ""
+        var toggledSubfolders = false
+
+        val noteFile = DeviceFileEntry(
+            id = "file:/tmp/readme.txt",
+            name = "readme.txt",
+            isDirectory = false,
+            sizeBytes = 12L,
+            lastModifiedMs = 1_700_000_000_000L,
+            extension = "txt",
+            localPath = "/tmp/readme.txt"
+        )
+        val uiState = DeviceBrowserUiState(
+            mode = DeviceBrowseMode.LOCAL_DIR,
+            listing = DeviceDirectoryListing(
+                title = "Notes",
+                pathLabel = "/tmp",
+                breadcrumbs = listOf("Internal" to "/tmp"),
+                entries = listOf(noteFile)
+            ),
+            selectedIds = setOf(noteFile.id),
+            storageUsedTotal = 32_000_000_000L to 64_000_000_000L,
+            previewTitle = "readme.txt",
+            previewContent = "old line",
+            previewEntry = noteFile,
+            previewIsEditable = true
+        )
+
+        composeRule.setContent {
+            ByteLabTheme {
+                DeviceFileExplorerScreen(
+                    state = uiState,
+                    fileSizeUnit = "AUTO",
+                    onBackHome = {},
+                    onNavigateUp = { false },
+                    onOpenInternalRoot = {},
+                    onOpenDownloads = {},
+                    onOpenDocuments = {},
+                    onOpenWorkspaces = {},
+                    onOpenMountedTree = {},
+                    onUnmountTree = {},
+                    onMountFolderRequest = {},
+                    onOpenSystemPicker = {},
+                    onBreadcrumbClick = {},
+                    onEntryClick = {},
+                    onInspectEntry = {},
+                    onPreviewEntry = {},
+                    onDismissPreview = {},
+                    onCategorySelected = {},
+                    onSortSelected = {},
+                    onSearchQueryChanged = {},
+                    onCreateFolder = {},
+                    onRenameEntry = { _, _ -> },
+                    onDeleteEntry = {},
+                    onRefresh = {},
+                    onBatchRename = { items -> batchAppliedCount = items.size },
+                    onSaveTextFile = { _, txt -> savedText = txt },
+                    onToggleSearchSubfolders = { toggledSubfolders = true }
+                )
+            }
+        }
+
+        // Inline Text Editor Save
+        composeRule.onNodeWithTag("device_editor_textfield").performTextReplacement("new line")
+        composeRule.onNodeWithTag("device_editor_save_button").performClick()
+        assertEquals("new line", savedText)
+
+        // Subfolder search toggle & storage capacity bar visible
+        composeRule.onNodeWithTag("device_storage_capacity_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("device_search_subfolders_chip").performClick()
+        assertTrue(toggledSubfolders)
+
+        // Batch Rename Dialog from multi-select top bar
+        composeRule.onNodeWithTag("device_batch_rename_button").performClick()
+        composeRule.onNodeWithTag("batch_rename_prefix_input").performTextReplacement("v2_")
+        composeRule.onNodeWithTag("device_batch_rename_confirm").performClick()
+        assertEquals(1, batchAppliedCount)
+    }
+
+    @Test
+    fun storageAnalyzerCleanTempFilesActionWorks() {
+        var cleanedTempCount = 0
+        val tempEntry = DeviceFileEntry(
+            id = "file:/tmp/cache.tmp",
+            name = "cache.tmp",
+            isDirectory = false,
+            sizeBytes = 2_048_000L,
+            lastModifiedMs = 0L,
+            extension = "tmp",
+            localPath = "/tmp/cache.tmp"
+        )
+        val report = StorageAnalysisReport(
+            totalBytes = 64_000_000_000L,
+            usedBytes = 32_000_000_000L,
+            freeBytes = 32_000_000_000L,
+            tempFiles = listOf(tempEntry),
+            hasAllFilesAccess = true
+        )
+
+        composeRule.setContent {
+            ByteLabTheme {
+                StorageAnalyzerScreen(
+                    report = report,
+                    isLoading = false,
+                    fileSizeUnit = "AUTO",
+                    onBack = {},
+                    onRefresh = {},
+                    onGrantAllFilesAccess = {},
+                    onOpenLibrary = {},
+                    onOpenFile = {},
+                    onCleanCache = {},
+                    onDeleteFile = {},
+                    onCleanTempFiles = { cleanedTempCount = it.size }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("storage_clean_temp_button").performClick()
+        composeRule.onNodeWithTag("storage_confirm_clean_temp").performClick()
+        assertEquals(1, cleanedTempCount)
     }
 }

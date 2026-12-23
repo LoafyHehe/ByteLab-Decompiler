@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FileCopy
@@ -32,16 +33,24 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,9 +92,56 @@ fun StorageAnalyzerScreen(
     onOpenLibrary: (LibrarySection) -> Unit,
     onOpenFile: (DeviceFileEntry) -> Unit,
     onCleanCache: () -> Unit,
+    onDeleteFile: ((DeviceFileEntry) -> Unit)? = null,
+    onCleanTempFiles: ((List<DeviceFileEntry>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
+
+    var pendingDeleteFile by remember { mutableStateOf<DeviceFileEntry?>(null) }
+    var confirmCleanTemp by remember { mutableStateOf(false) }
+
+    pendingDeleteFile?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteFile = null },
+            title = { Text("Delete File?") },
+            text = { Text("Permanently remove \"${target.name}\"?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteFile = null
+                        onDeleteFile?.invoke(target)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AlertRose),
+                    modifier = Modifier.height(48.dp).testTag("storage_confirm_delete_file")
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteFile = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (confirmCleanTemp) {
+        AlertDialog(
+            onDismissRequest = { confirmCleanTemp = false },
+            title = { Text("Clean ${report.tempFiles.size} Temp File(s)?") },
+            text = { Text("Delete detected temporary and junk files to reclaim ${formatBytes(report.tempFiles.sumOf { it.sizeBytes }, fileSizeUnit)}?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmCleanTemp = false
+                        onCleanTempFiles?.invoke(report.tempFiles)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AlertRose),
+                    modifier = Modifier.height(48.dp).testTag("storage_confirm_clean_temp")
+                ) { Text("Clean All") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCleanTemp = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -335,12 +391,25 @@ fun StorageAnalyzerScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Text(
-                            text = formatBytes(tempTotal, fileSizeUnit),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SignalAmber,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = formatBytes(tempTotal, fileSizeUnit),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SignalAmber,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (onCleanTempFiles != null) {
+                                OutlinedButton(
+                                    onClick = { confirmCleanTemp = true },
+                                    modifier = Modifier.height(48.dp).testTag("storage_clean_temp_button")
+                                ) {
+                                    Text("Clean All")
+                                }
+                            }
+                        }
                     }
                 }
                 items(report.tempFiles, key = { "temp_${it.id}" }) { file ->
@@ -354,7 +423,7 @@ fun StorageAnalyzerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -384,6 +453,18 @@ fun StorageAnalyzerScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (onDeleteFile != null) {
+                                IconButton(
+                                    onClick = { pendingDeleteFile = file },
+                                    modifier = Modifier.testTag("storage_delete_temp_${file.name}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Delete ${file.name}",
+                                        tint = AlertRose
+                                    )
+                                }
+                            }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
@@ -489,6 +570,18 @@ fun StorageAnalyzerScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (onDeleteFile != null) {
+                                        IconButton(
+                                            onClick = { pendingDeleteFile = f },
+                                            modifier = Modifier.testTag("storage_delete_dup_${f.name}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Delete,
+                                                contentDescription = "Delete duplicate ${f.name}",
+                                                tint = AlertRose
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

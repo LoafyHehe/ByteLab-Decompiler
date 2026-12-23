@@ -86,6 +86,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -107,13 +108,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.core.engine.BatchRenamePreviewItem
 import com.example.core.engine.ClipboardOp
 import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.DeviceFileEntry
@@ -124,8 +125,11 @@ import com.example.core.engine.FileSizeFilter
 import com.example.core.engine.FolderBookmark
 import com.example.core.engine.LibrarySection
 import com.example.core.engine.MountedTree
+import com.example.ui.components.BatchRenameDialog
 import com.example.ui.components.CxFolderIcon
 import com.example.ui.components.CxTopBar
+import com.example.ui.components.DevicePropertiesDialog
+import com.example.ui.components.InlineTextEditorDialog
 import com.example.ui.components.bounceClick
 import com.example.ui.components.formatBytes
 import com.example.ui.components.rememberBounceInteraction
@@ -190,6 +194,9 @@ fun DeviceFileExplorerScreen(
     onOpenBookmark: ((FolderBookmark) -> Unit)? = null,
     onSizeFilterSelected: ((FileSizeFilter) -> Unit)? = null,
     onDateFilterSelected: ((FileDateFilter) -> Unit)? = null,
+    onBatchRename: ((List<BatchRenamePreviewItem>) -> Unit)? = null,
+    onSaveTextFile: ((DeviceFileEntry, String) -> Unit)? = null,
+    onToggleSearchSubfolders: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isSelecting = state.selectedIds.isNotEmpty()
@@ -213,6 +220,7 @@ fun DeviceFileExplorerScreen(
     var itemsToCompress by remember { mutableStateOf<List<DeviceFileEntry>?>(null) }
     var compressNameInput by remember { mutableStateOf("") }
     var propertiesEntry by remember { mutableStateOf<DeviceFileEntry?>(null) }
+    var itemsToBatchRename by remember { mutableStateOf<List<DeviceFileEntry>?>(null) }
 
     // Dialogs
     if (showCreateFolderDialog) {
@@ -304,34 +312,13 @@ fun DeviceFileExplorerScreen(
     }
 
     if (state.previewTitle != null && state.previewContent != null) {
-        AlertDialog(
-            onDismissRequest = onDismissPreview,
-            title = {
-                Text(
-                    text = state.previewTitle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            text = {
-                Box(
-                    modifier = Modifier
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState())
-                        .horizontalScroll(rememberScrollState())
-                ) {
-                    Text(
-                        text = state.previewContent,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = onDismissPreview) { Text("Close") }
-            }
+        InlineTextEditorDialog(
+            title = state.previewTitle,
+            initialContent = state.previewContent,
+            isEditable = state.previewIsEditable,
+            entry = state.previewEntry,
+            onDismiss = onDismissPreview,
+            onSave = onSaveTextFile
         )
     }
 
@@ -381,32 +368,22 @@ fun DeviceFileExplorerScreen(
         )
     }
 
-    propertiesEntry?.let { prop ->
-        val modStr = remember(prop.lastModifiedMs) {
-            if (prop.lastModifiedMs > 0L) SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(prop.lastModifiedMs)) else "—"
-        }
-        AlertDialog(
-            onDismissRequest = { propertiesEntry = null },
-            title = { Text("Properties") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Name: ${prop.name}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                    Text("Type: ${if (prop.isDirectory) "Folder" else DeviceFileTools.mimeTypeFor(prop.name)}", style = MaterialTheme.typography.bodySmall)
-                    if (!prop.isDirectory) {
-                        Text("Size: ${formatBytes(prop.sizeBytes, fileSizeUnit)} (${prop.sizeBytes} bytes)", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text("Modified: $modStr", style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        text = "Path: ${prop.localPath ?: prop.documentUri?.toString() ?: "—"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { propertiesEntry = null }) { Text("Close") }
+    itemsToBatchRename?.let { targets ->
+        BatchRenameDialog(
+            entries = targets,
+            onDismiss = { itemsToBatchRename = null },
+            onApply = { previews ->
+                itemsToBatchRename = null
+                onBatchRename?.invoke(previews)
             }
+        )
+    }
+
+    propertiesEntry?.let { prop ->
+        DevicePropertiesDialog(
+            entry = prop,
+            fileSizeUnit = fileSizeUnit,
+            onDismiss = { propertiesEntry = null }
         )
     }
 
@@ -448,6 +425,14 @@ fun DeviceFileExplorerScreen(
                     }
                     IconButton(onClick = { onStageClipboard?.invoke(selectedEntries, ClipboardOp.MOVE) }) {
                         Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = "Move selected")
+                    }
+                    if (onBatchRename != null) {
+                        IconButton(
+                            onClick = { itemsToBatchRename = selectedEntries },
+                            modifier = Modifier.testTag("device_batch_rename_button")
+                        ) {
+                            Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = "Batch rename selected")
+                        }
                     }
                     IconButton(onClick = {
                         compressNameInput = if (selectedEntries.size == 1) {
@@ -856,35 +841,89 @@ fun DeviceFileExplorerScreen(
             )
         }
 
-        // Inline Filter Search
-        OutlinedTextField(
-            value = state.searchQuery,
-            onValueChange = onSearchQueryChanged,
-            placeholder = { Text("Filter files in current view…", style = MaterialTheme.typography.bodySmall) },
-            leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            },
-            trailingIcon = {
-                if (state.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchQueryChanged("") }) {
-                        Icon(Icons.Rounded.Clear, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(10.dp),
-            textStyle = MaterialTheme.typography.bodySmall,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            ),
+        // Compact Storage Capacity Strip for local folders
+        if (state.mode == DeviceBrowseMode.LOCAL_DIR && state.storageUsedTotal != null) {
+            val (used, total) = state.storageUsedTotal
+            val frac = if (total > 0L) (used.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .testTag("device_storage_capacity_bar"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LinearProgressIndicator(
+                    progress = { frac },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = if (frac > 0.9f) AlertRose else MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "${formatBytes(used, fileSizeUnit)} / ${formatBytes(total, fileSizeUnit)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Inline Filter Search (+ recursive subfolder toggle for local browsing)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .testTag("device_search_input")
-        )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = state.searchQuery,
+                onValueChange = onSearchQueryChanged,
+                placeholder = {
+                    Text(
+                        text = if (state.searchSubfolders && state.mode == DeviceBrowseMode.LOCAL_DIR) {
+                            "Search folder & subfolders…"
+                        } else {
+                            "Filter files in current view…"
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                },
+                trailingIcon = {
+                    if (state.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChanged("") }) {
+                            Icon(Icons.Rounded.Clear, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                textStyle = MaterialTheme.typography.bodySmall,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("device_search_input")
+            )
+            if (state.mode == DeviceBrowseMode.LOCAL_DIR && onToggleSearchSubfolders != null) {
+                FilterChip(
+                    selected = state.searchSubfolders,
+                    onClick = onToggleSearchSubfolders,
+                    label = { Text("Subfolders", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("device_search_subfolders_chip")
+                )
+            }
+        }
 
         if (state.listing.accessRestricted && state.listing.restrictionHint != null) {
             Surface(
