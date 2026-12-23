@@ -1,0 +1,4302 @@
+// ByteLab Rust PE Reconstructor
+// Binary   : module.dll • x64 (AMD64)
+// Crates   : alloc, core, crossbeam-deque-0.8.6, crossbeam-epoch-0.9.18, fixedbitset-0.4.2, generic-array-0.14.7, hashbrown-0.12.3, indexmap-1.9.3, itertools-0.10.5, nom-7.1.3
+// Sources  : .llvm./rust/deps/rustc-demangle-0.1.27/src/lib.rs, ///f/00ast/src/formatter.rs, /Users/admin/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-deque-0.8.6/src/deque.rs, /Users/admin/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.18/src/atomic.rs, /Users/admin/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.18/src/internal.rs
+
+/* === ByteLab Deobfuscation & Protection Report ===
+ * Suspected Obfuscators : TLS Pre-Main Callbacks (2); Mixed Boolean Arithmetic (Pluto / Polaris / LLVM-MBA)
+ * Techniques Observed   : Indirect Calls / Indirect Branches, Mixed Boolean Arithmetic (MBA), Bogus Control Flow / Opaque Predicates
+ * Static Passes Applied : CFF hubs removed=0, BCF bogus blocks pruned=1, MBA expressions simplified=34
+ * Protection Telemetry  : maxEntropy=6.56 bits/byte, RWX=false, sparseIAT=false, TLS=2, antiDebugImports=IsDebuggerPresent, AddVectoredExceptionHandler, QueryPerformanceCounter
+ */
+
+// RVA 0x9c7c90 (19 insns, 4 blocks)
+pub unsafe fn DllMain_entry() -> i64 {
+    stack_8 = rbx;
+    stack_10 = rsi;
+    rdi = r8;
+    ebx = rdx;
+    rsi = rcx;
+    if (rdx != 1) goto loc_9c7cb1;
+loc_9c7cac:
+    rax = sub_9C8040();
+loc_9c7cb1:
+    r8 = rdi;
+    edx = rbx;
+    rcx = rsi;
+    rbx = stack_30;
+    rsi = stack_38;
+    return sub_9C7B60(); // tail call
+}
+
+// RVA 0x5c1ad0 (116 insns, 29 blocks)
+pub unsafe fn sub_5C1AD0() -> i64 {
+    rsi = rcx;
+    rax = *(rcx+0x18);
+    local_n20 = rcx;
+    if (*(rcx+0x18) == 0) goto loc_5c1b40;
+loc_5c1af4:
+    local_n10 = rax;
+    rax = *(rsi+0x20);
+    local_n18 = rax;
+    rax = *(rax);
+    if (*(rax) == 0) goto loc_5c1b0f;
+loc_5c1b08:
+    rax = rax(local_n10);
+loc_5c1b0f:
+    rax = local_n18;
+    rsi = local_n20;
+    rdi = local_n10;
+    if (*(rax+0x8) == 0) goto loc_5c1b40;
+loc_5c1b22:
+    if (*(rax+0x10) < 0x11) goto loc_5c1b2c;
+loc_5c1b28:
+    rdi = *(rdi-0x8);
+loc_5c1b2c:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, rdi);
+loc_5c1b40:
+    rax = *(rsi+0x28);
+    if (*(rsi+0x28) == 0) goto loc_5c1b95;
+loc_5c1b49:
+    local_n10 = rax;
+    rax = *(rsi+0x30);
+    local_n18 = rax;
+    rax = *(rax);
+    if (*(rax) == 0) goto loc_5c1b64;
+loc_5c1b5d:
+    rax = rax(local_n10);
+loc_5c1b64:
+    rax = local_n18;
+    rsi = local_n20;
+    rdi = local_n10;
+    if (*(rax+0x8) == 0) goto loc_5c1b95;
+loc_5c1b77:
+    if (*(rax+0x10) < 0x11) goto loc_5c1b81;
+loc_5c1b7d:
+    rdi = *(rdi-0x8);
+loc_5c1b81:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, rdi);
+loc_5c1b95:
+    rax = *(rsi+0x38);
+    if (*(rsi+0x38) == 0) goto loc_5c1bea;
+loc_5c1b9e:
+    local_n10 = rax;
+    rax = *(rsi+0x40);
+    local_n18 = rax;
+    rax = *(rax);
+    if (*(rax) == 0) goto loc_5c1bb9;
+loc_5c1bb2:
+    rax = rax(local_n10);
+loc_5c1bb9:
+    rax = local_n18;
+    rsi = local_n20;
+    rdi = local_n10;
+    if (*(rax+0x8) == 0) goto loc_5c1bea;
+loc_5c1bcc:
+    if (*(rax+0x10) < 0x11) goto loc_5c1bd6;
+loc_5c1bd2:
+    rdi = *(rdi-0x8);
+loc_5c1bd6:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, rdi);
+loc_5c1bea:
+    rax = *(rsi+0x48);
+    if (*(rsi+0x48) == 0) goto loc_5c1c43;
+loc_5c1bf3:
+    local_n20 = rax;
+    rax = *(rsi+0x50);
+    local_n10 = rax;
+    rax = *(rax);
+    if (*(rax) == 0) goto loc_5c1c0e;
+loc_5c1c07:
+    rax = rax(local_n20);
+loc_5c1c0e:
+    rax = local_n10;
+    rsi = local_n20;
+    if (*(rax+0x8) == 0) goto loc_5c1c43;
+loc_5c1c1d:
+    if (*(rax+0x10) < 0x11) goto loc_5c1c27;
+loc_5c1c23:
+    rsi = *(rsi-0x8);
+loc_5c1c27:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rcx = rax;
+    edx = 0;
+    r8 = rsi;
+    return KERNEL32.dll_HeapFree(); // tail call
+loc_5c1c43:
+    return rax;
+}
+
+// RVA 0x6c52b0 (296 insns, 54 blocks)
+pub unsafe fn sub_6C52B0() -> i64 {
+    stack_10 = rbx;
+    stack_18 = rsi;
+    rax = g_data_c86440;
+    rax = g_data_c86440 ^ rsp;
+    local_1f0 = g_data_c86440 ^ rsp;
+    rbx = rcx;
+    stack_38 = rcx;
+    r14d = 0;
+    stack_20 = 0;
+    stack_28 = 0;
+    rax = KERNEL32.dll_GetModuleHandleExW(6, &sub_6C52B0, rsp + 0x28);
+    if (rax == 0) goto loc_6c5717;
+loc_6c5312:
+    rdi = stack_28;
+    if (stack_28 == 0) goto loc_6c5717;
+loc_6c5320:
+    rax = sub_a69f90(&local_n20, 0, 0x208);
+    rax = KERNEL32.dll_GetModuleFileNameW(rdi, &local_n20, 0x104);
+    rax--;
+    if (rax - 1 > 0x102) goto loc_6c56f7;
+loc_6c5351:
+    rax = rsp + 0x40;
+    stack_30 = rsp + 0x40;
+    rax = sub_a439e0(&local_n20);
+    xmm0 = xorps(xmm0, xmm0);
+    stack_40 = movups(stack_40, xmm0);
+    stack_50 = r14;
+    stack_58 = r14;
+    rax = sub_6b0660(rsp + 0x40, &local_n20, rax);
+    edi = 4;
+    stack_20 = 4;
+    edi &= -0x5;
+    stack_20 = 0;
+    edi |= 0x2;
+    stack_20 = 2;
+    edi &= -0x3;
+    stack_20 = 0;
+    r11 = rsp + 0x40;
+    if (r14 > 7) r11 = stack_40;
+    rax = r14;
+    rax = sub_69ae40(r11, &[r11+rax*2]);
+    if (rax == rdx) goto loc_6c5429;
+loc_6c53cd:
+    // loop_head @ 0x6c53d0
+loc_6c53d0:
+    ecx = *(rax);
+    if (*(rax) == 0x5c) goto loc_6c53df;
+loc_6c53d9:
+    if (rcx != 0x2f) goto loc_6c53f0;
+loc_6c53df:
+    rax = rax + 2;
+    if (rax + 2 != rdx) goto loc_6c53d0;
+loc_6c53e8:
+    goto loc_6c5429;
+    // loop_head @ 0x6c53f0
+loc_6c53f0:
+    ecx = *(rdx-0x2);
+    if (*(rdx-0x2) == 0x5c) goto loc_6c540b;
+loc_6c53fa:
+    if (rcx == 0x2f) goto loc_6c540b;
+loc_6c5400:
+    rdx = rdx - 2;
+    if (rax != rdx - 2) goto loc_6c53f0;
+loc_6c5409:
+    goto loc_6c5429;
+loc_6c540b:
+    if (rax == rdx) goto loc_6c5429;
+    // loop_head @ 0x6c5410
+loc_6c5410:
+    ecx = *(rdx-0x2);
+    if (*(rdx-0x2) == 0x5c) goto loc_6c5420;
+loc_6c541a:
+    if (rcx != 0x2f) goto loc_6c5429;
+loc_6c5420:
+    rdx = rdx - 2;
+    if (rax != rdx - 2) goto loc_6c5410;
+loc_6c5429:
+    rdx = rdx - r11;
+    rdx >>= 1;
+    rax = &local_n80;
+    stack_30 = &local_n80;
+    xmm0 = xorps(xmm0, xmm0);
+    local_n80 = movups(local_n80, xmm0);
+    local_n70 = r14;
+    local_n68 = r14;
+    rax = sub_6b0660(&local_n80, r11, rdx);
+    edi = rdi | 0x20;
+    stack_20 = rdi | 0x20;
+    edi = rdi & 0xffffffdf;
+    stack_20 = rdi & 0xffffffdf;
+    edi = (rdi & 0xffffffdf) | 0x10;
+    stack_20 = (rdi & 0xffffffdf) | 0x10;
+    edi = rdi & 0xffffffdf & 0xffffffef;
+    stack_20 = rdi & 0xffffffdf & 0xffffffef;
+    edi |= 0x8;
+    stack_20 = (rdi & 0xffffffdf & 0xffffffef) | 8;
+    rax = sub_69b300(&local_n80, rsp + 0x60);
+    edi &= -0x9;
+    stack_20 = rdi & 0xffffffdf & 0xffffffef & 0xfffffff7;
+    rdx = r14;
+    esi = 0x29;
+    if (r14 <= 7) goto loc_6c54df;
+loc_6c549e:
+    rcx = local_n80;
+    rax = rdx*2 + 2;
+    if (rdx*2 + 2 < 0x1000) goto loc_6c54cb;
+loc_6c54b2:
+    r8 = *(rcx-0x8);
+    rcx = rcx - *(rcx-0x8);
+    rax = &[rcx-0x8];
+    if (&[rcx-0x8] > 0x1f) goto loc_6c576d;
+loc_6c54c7:
+    eax = rsi;
+    goto loc_6c54d3;
+loc_6c54cb:
+    r8 = rcx;
+    eax = 2;
+loc_6c54d3:
+    rax = sub_9c6e40(r8, &[rax+rdx*2]);
+loc_6c54df:
+    local_n70 = r14;
+    local_n68 = 7;
+    local_n80 = r14w;
+    rdx = stack_58;
+    if (stack_58 <= 7) goto loc_6c553e;
+loc_6c54fb:
+    rcx = stack_40;
+    rax = rdx*2 + 2;
+    if (rdx*2 + 2 < 0x1000) goto loc_6c552a;
+loc_6c5510:
+    r8 = *(rcx-0x8);
+    rcx = rcx - *(rcx-0x8);
+    rax = &[rcx-0x8];
+    if (&[rcx-0x8] > 0x1f) goto loc_6c575f;
+loc_6c5525:
+    rax = rsi;
+    goto loc_6c5532;
+loc_6c552a:
+    r8 = rcx;
+    eax = 2;
+loc_6c5532:
+    rax = sub_9c6e40(r8, &[rax+rdx*2]);
+loc_6c553e:
+    stack_50 = r14;
+    stack_58 = 7;
+    stack_40 = r14w;
+    if (stack_70 != 0) goto loc_6c55df;
+loc_6c555e:
+    xmm0 = xorps(xmm0, xmm0);
+    [rbx] = movups([rbx], xmm0);
+    [rbx+0x10] = r14;
+    [rbx+0x18] = 7;
+    [rbx] = r14w;
+    edi = rdi | 1;
+    stack_20 = rdi | 1;
+    rdx = stack_78;
+    if (stack_78 <= 7) goto loc_6c55c6;
+loc_6c5586:
+    rcx = stack_60;
+    rax = rdx*2 + 2;
+    if (rdx*2 + 2 < 0x1000) goto loc_6c55b2;
+loc_6c559b:
+    r8 = *(rcx-0x8);
+    rcx = rcx - *(rcx-0x8);
+    rax = &[rcx-0x8];
+    if (&[rcx-0x8] > 0x1f) goto loc_6c5766;
+loc_6c55b0:
+    goto loc_6c55ba;
+    // loop_head @ 0x6c55b2
+loc_6c55b2:
+    r8 = rcx;
+    esi = 2;
+    // loop_head @ 0x6c55ba
+loc_6c55ba:
+    rax = sub_9c6e40(r8, &[rsi+rdx*2]);
+    // loop_head @ 0x6c55c6
+loc_6c55c6:
+    stack_70 = r14;
+    stack_78 = 7;
+    stack_60 = r14w;
+}
+
+// RVA 0x61f380 (730 insns, 155 blocks)
+pub unsafe fn sub_61F380() -> i64 {
+    local_e0 = movdqa(local_e0, xmm6);
+    local_78 = rdx;
+    if (*(rdx+0x18) == 0) goto loc_61ff7c;
+loc_61f3bd:
+    r15 = *(rcx+0x8);
+    rax = *(rcx+0x10);
+    rax = &[rax+rax*8];
+    rax = &[rax+rax*8] << 4;
+    rax = (&[rax+rax*8] << 4) + *(rcx+0x8);
+    local_n50 = rax;
+    rax = local_78;
+    rsi = *(rax);
+    rcx = *(rax+0x8);
+    local_98 = rcx;
+    rax = *(rax+0x18);
+    local_n48 = rax;
+    rbx = &local_n20;
+    local_80 = rsi;
+    // loop_head @ 0x61f400
+loc_61f400:
+    if (r15 == local_n50) goto loc_61ff7c;
+loc_61f40a:
+    rax = local_78;
+    local_b8 = rax;
+    rax = *(r15);
+    rax = *(r15) - 0xd;
+    ecx = 0x13;
+    if (rax < 0) rax = rcx;
+    rcx = &g_data_b1ca90;
+    rax = *(rcx+rax*4);
+    rax = *(rcx+rax*4) + &g_data_b1ca90;
+    goto *(void*)(*(rcx+rax*4) + &g_data_b1ca90); // indirect jump / switch table
+    local_n20 = 8;
+    local_n10 = 0;
+    local_n18 = 8;
+    local_n8 = 8;
+    rax = sub_621e20(rbx, rbp + 0xb8);
+    rdi = local_n20;
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, local_n20);
+    goto loc_61f4a0;
+    rcx = r15 + 8;
+    // loop_head @ 0x61f489
+loc_61f489:
+    rax = sub_a1220(rbp + 0xb8, &g_data_afaa70);
+    // loop_head @ 0x61f4a0
+loc_61f4a0:
+    local_88 = r15;
+    rax = sub_605710(rbx, r15);
+    rax = local_n20;
+    local_b0 = rax;
+    r13 = local_n18;
+    rax = local_n10;
+    r11 = local_80;
+    rsi = local_98;
+    if (local_n10 == 0) goto loc_61f5e0;
+loc_61f4dc:
+    rdi = rax*8;
+    rdi = rax*8 + r13;
+    r14 = r13;
+    goto loc_61f50e;
+    // loop_head @ 0x61f4f0
+loc_61f4f0:
+    [r15] = r12;
+    [r15+0x8] = rsi;
+    r11 = local_80;
+    rsi = local_98;
+    // loop_head @ 0x61f505
+loc_61f505:
+    if (r14 == rdi) goto loc_61f5e0;
+loc_61f50e:
+    r15 = *(r14);
+    r14 = r14 + 8;
+    rax = *(r15+0x8);
+    rcx = *(r15+0x8);
+    rdx = 0x517cc1b727220a95;
+    rcx = *(r15+0x8) * 0x517cc1b727220a95;
+    rdx = *(r15+0x8) * 0x517cc1b727220a95;
+    rdx = (*(r15+0x8) * 0x517cc1b727220a95) >> 0x39;
+    edx = 0;
+    // loop_head @ 0x61f545
+loc_61f545:
+    rcx = rcx & rsi;
+    xmm1 = movdqu(xmm1, [r11+rcx]);
+    xmm2 = movdqa(xmm2, xmm1);
+    xmm2 = pcmpeqb(xmm2, xmm0);
+    r8w = pmovmskb(r8w, xmm2);
+    if (r8 == 0) goto loc_61f590;
+    // loop_head @ 0x61f560
+loc_61f560:
+    r10 = r10 + rcx;
+    r10 = (r10 + rcx) & rsi;
+    r10 <<= 0x5;
+    r9 = r11;
+    r9 -= r10;
+    if (rax == *(r9-0x18)) goto loc_61f5b0;
+loc_61f57b:
+    r9d = &[r8-0x1];
+    r9d = &[r8-0x1] & r8;
+    r8d = &[r8-0x1] & r8;
+    if (r9d != 0) goto loc_61f560;
+loc_61f588:
+loc_61f590:
+    xmm1 = pcmpeqb(xmm1, xmm6);
+    r8w = pmovmskb(r8w, xmm1);
+    if (r8 != 0) goto loc_61f505;
+loc_61f5a2:
+    rcx = rcx + rdx;
+    rcx = rcx + rdx + 0x10;
+    rdx = rdx + 0x10;
+    goto loc_61f545;
+loc_61f5b0:
+    r12 = *(r9-0x10);
+    [r12]++;
+    if ([r12] <= 0) goto loc_620009;
+loc_61f5bf:
+    rsi = *(r9-0x8);
+    rax = *(r15);
+    [rax]--;
+    if ([rax] != 0) goto loc_61f4f0;
+loc_61f5d0:
+    rax = sub_2f30(*(r15));
+    goto loc_61f4f0;
+loc_61f5e0:
+    if (local_b0 == 0) goto loc_61f5fe;
+loc_61f5ea:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, r13);
+loc_61f5fe:
+    rsi = local_88;
+    rcx = *(rsi);
+    rcx = *(rsi) - 0xd;
+    eax = 0x13;
+    if (rcx < 0) rcx = rax;
+    eax = 8;
+    r9b = 1;
+    r8d = 0;
+    rcx = rcx + 0xfffffffc;
+    if (rcx + 0xfffffffc > 0xa) goto loc_61f6d0;
+loc_61f62e:
+    rdx = &g_data_b1cae4;
+    rcx = *(rdx+rcx*4);
+    rcx = *(rdx+rcx*4) + &g_data_b1cae4;
+    goto *(void*)(*(rdx+rcx*4) + &g_data_b1cae4); // indirect jump / switch table
+    rax = sub_662d10(0, 8);
+    if (rax == 0) goto loc_61ffd7;
+loc_61f653:
+    rcx = rsi + 0x58;
+    goto loc_61f6c4;
+    rax = sub_662d10(0, 0x10);
+    if (rax == 0) goto loc_61ffe8;
+loc_61f66e:
+    rdx = rsi + 0x58;
+    rcx = rsi + 0x60;
+    [rax] = rsi + 0x58;
+    [rax+0x8] = rsi + 0x60;
+    r8d = 2;
+    goto loc_61f6cd;
+    rax = sub_662d10(0, 8);
+    if (rax == 0) goto loc_61ffd7;
+loc_61f69a:
+    rdx = *(rsi+0x8);
+    ecx = 0x100;
+    rdx = *(rsi+0x8) + 0x100;
+    [rax] = rdx;
+    goto loc_61f6c7;
+    rax = sub_662d10(0, 8);
+    if (rax == 0) goto loc_61ffd7;
+loc_61f6c0:
+    rcx = rsi + 0x68;
+loc_61f6c4:
+    [rax] = rcx;
+loc_61f6c7:
+    r8d = 1;
+loc_61f6cd:
+    r9d = 0;
+loc_61f6d0:
+    local_a4 = r9;
+    rsi = rsi + 0x90;
+    local_88 = rsi + 0x90;
+}
+
+// RVA 0x9c90a0 (218 insns, 19 blocks)
+pub unsafe fn sub_9C90A0() -> i64 {
+    stack_10 = rbx;
+    stack_18 = rbp;
+    rax = g_data_c86440;
+    rax = g_data_c86440 ^ rsp;
+    stack_a0 = g_data_c86440 ^ rsp;
+    rax = *(rcx+0x70);
+    rdi = rcx;
+    rbx = *(rax+0x10);
+    rax = "=> derive keys";
+    stack_20 = &g_data_b24460;
+    rax = sub_9eb010(2, &g_data_b23d30, 0x1c03);
+    rax = &g_data_9cf990;
+    rdx = *(rdi+0x70);
+    r12 = &g_data_9cf940;
+    if (*(rbx+0x11) != 0xa) rax = r12;
+    r9 = &g_data_9cdfa0;
+    r8 = &g_data_9cddc0;
+    rsi = "master secret";
+    [rdx+0x30] = rax;
+    rax = &g_data_9cdfc0;
+    if (*(rbx+0x11) != 0xa) rax = r9;
+    [rdx+0x20] = rax;
+    rax = &g_data_9cde10;
+    if (*(rbx+0x11) != 0xa) rax = r8;
+    [rdx+0x28] = rax;
+    eax = 0x40;
+    rbx = *(rdi+0x70);
+    r15 = *(rdi+0x68);
+    r15 = *(rdi+0x68) + 0x40;
+    stack_50 = 0x40;
+    r14 = rbx + 0x848;
+    if (*(rbx) == 0) goto loc_9c9197;
+loc_9c916c:
+    rax = "no premaster (session resumed)";
+    stack_20 = &g_data_b243d0;
+    rax = sub_9eb010(rdi, 3, &g_data_b23d30, 0x1b64);
+    goto loc_9c9348;
+loc_9c9197:
+    if (*(rbx+0xc) != 1) goto loc_9c924a;
+loc_9c91a1:
+    rax = *(rbx+0x20);
+    rsi = "extended master secret";
+    r14 = rsp + 0x60;
+    rcx = rdi;
+    if (*(rbx+0x20) != r9) goto loc_9c91d1;
+loc_9c91b9:
+    rax = sub_9cde60(rbx + 0x7c0, rsp + 0x60, rsp + 0x50);
+    goto loc_9c91dd;
+loc_9c91d1:
+    rax = rax(rsp + 0x60, rsp + 0x50);
+loc_9c91dd:
+    if (rax == 0) goto loc_9c920b;
+loc_9c91e1:
+    stack_28 = rax;
+    rax = "calc_verify";
+    stack_20 = &g_data_b24408;
+    rax = sub_9eb120(rdi, 1, &g_data_b23d30, 0x1b6e);
+loc_9c920b:
+    rax = stack_50;
+    stack_30 = rax;
+    rax = rsp + 0x60;
+    stack_28 = rsp + 0x60;
+    rax = "session hash for extended master secret";
+    stack_20 = &g_data_b24418;
+    rax = sub_9ea7a0(rdi, 3, &g_data_b23d30, 0x1b72);
+    rax = stack_50;
+loc_9c924a:
+    r10 = *(rbx+0x30);
+    rdx = *(rbx+0xcc0);
+    if (*(rbx+0x30) != r12) goto loc_9c928e;
+loc_9c9261:
+    stack_38 = 0x30;
+    stack_30 = r15;
+    stack_28 = rax;
+    stack_20 = r14;
+    rax = sub_9cf670(9, rbp, rdx, rsi);
+    goto loc_9c92ad;
+loc_9c928e:
+    stack_30 = 0x30;
+    stack_28 = r15;
+    stack_20 = rax;
+    rax = r10(rbp, rsi, r14);
+loc_9c92ad:
+    r8 = &g_data_b23d30;
+    esi = rax;
+    rcx = rdi;
+    if (rax == 0) goto loc_9c930e;
+loc_9c92bd:
+    stack_28 = rax;
+    rax = &g_data_b24440;
+    stack_20 = &g_data_b24440;
+    rax = sub_9eb120(1, 0x1bee);
+    rax = "ssl_compute_master";
+    stack_28 = rsi;
+    stack_20 = &g_data_b24470;
+    rax = sub_9eb120(rdi, 1, &g_data_b23d30, 0x1c12);
+    eax = rsi;
+    goto loc_9c9483;
+loc_9c930e:
+    rax = *(rbx+0xcc0);
+    stack_30 = rax;
+    rax = "premaster secret";
+    stack_28 = rbp;
+    stack_20 = &g_data_b24448;
+    rax = sub_9ea7a0(3, 0x1bf4);
+    rax = sub_9f6230(rbp, 0x434);
+loc_9c9348:
+    rax = *(rdi+0x70);
+    xmm0 = movups(xmm0, [rax+0x848]);
+    stack_60 = movaps(stack_60, xmm0);
+    xmm1 = movups(xmm1, [rax+0x858]);
+    stack_70 = movaps(stack_70, xmm1);
+    xmm2 = movups(xmm2, [rax+0x868]);
+    stack_80 = movaps(stack_80, xmm2);
+    xmm0 = movups(xmm0, [rax+0x878]);
+    stack_90 = movaps(stack_90, xmm0);
+    [rax+0x848] = movups([rax+0x848], xmm2);
+    xmm0 = movaps(xmm0, stack_90);
+    [rax+0x858] = movups([rax+0x858], xmm0);
+    rax = *(rdi+0x70);
+    xmm0 = movaps(xmm0, stack_60);
+    [rax+0x868] = movups([rax+0x868], xmm0);
+    xmm1 = movaps(xmm1, stack_70);
+    [rax+0x878] = movups([rax+0x878], xmm1);
+    rax = sub_9f6230(rsp + 0x60, 0x40);
+    rax = *(rdi);
+    r9 = *(rdi+0x70);
+    r10 = *(rdi+0x68);
+    stack_40 = rdi;
+    ecx = *(rax+0x8);
+    eax = *(rdi+0x14);
+    rdx = r9 + 0x848;
+    stack_38 = ecx;
+    stack_30 = rax;
+    rax = *(r9+0x30);
+    stack_28 = r9 + 0x848;
+    stack_20 = rax;
+    rax = sub_9ceb20(*(rdi+0x90), *(r10+0x10), r10 + 0x40, *(r10+0xe8));
+    ebx = rax;
+    if (rax == 0) goto loc_9c9446;
+loc_9c9418:
+    stack_28 = rax;
+    rax = "ssl_tls12_populate_transform";
+    stack_20 = &g_data_b24488;
+    rax = sub_9eb120(rdi, 1, &g_data_b23d30, 0x1c2e);
+    eax = rbx;
+    goto loc_9c9483;
+loc_9c9446:
+    rcx = *(rdi+0x70);
+    rcx = *(rdi+0x70) + 0x848;
+    rax = sub_9f6230(0x40);
+    rax = "<= derive keys";
+    stack_20 = &g_data_b244a8;
+    rax = sub_9eb010(rdi, 2, &g_data_b23d30, 0x1c36);
+    eax = 0;
+loc_9c9483:
+    rcx = stack_a0;
+    rcx = stack_a0 ^ rsp;
+    rax = sub_9c6e20();
+    r11 = rsp + 0xb0;
+    rbx = *(r11+0x38);
+    return rax;
+}
+
+// RVA 0x666840 (135 insns, 32 blocks)
+pub unsafe fn sub_666840() -> i64 {
+    rdi = rcx;
+    r14 = rcx + 0x18;
+    rsi = *(rcx+0x18);
+    rax = *(rcx+0x20);
+    bl = (*(rcx+0x20) != 0);
+    if (*(rcx+0x18) == 0) goto loc_6668d0;
+loc_666873:
+    if (rax == 0) goto loc_6668d0;
+loc_666878:
+    local_n10 = rax;
+    local_n20 = r14;
+    local_n18 = rdi;
+    rax = *(rdi+0x28);
+    local_n28 = rax;
+    rax = *(rax);
+    if (*(rax) == 0) goto loc_66689b;
+loc_666894:
+    rax = rax(local_n10);
+loc_66689b:
+    rax = local_n28;
+    rdi = local_n18;
+    r14 = local_n20;
+    r15 = local_n10;
+    if (*(rax+0x8) == 0) goto loc_6668d0;
+loc_6668b2:
+    if (*(rax+0x10) < 0x11) goto loc_6668bc;
+loc_6668b8:
+    r15 = *(r15-0x8);
+loc_6668bc:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, r15);
+loc_6668d0:
+    [rdi+0x18] = 0;
+    rax = *(rdi+0x10);
+    if (*(rdi+0x10) == 0) goto loc_666983;
+loc_6668e5:
+    sil = rsi & rbx;
+    if (sil == 0) goto loc_6668ee;
+loc_6668ea:
+    [rax+0x20] = 1;
+loc_6668ee:
+    [rax+0x18]--;
+    if ([rax+0x18] != 0) goto loc_66690c;
+loc_6668f5:
+    rcx = *(rax+0x10);
+    al = 1;
+    swap([rcx+0x28], al);
+    if ([rcx+0x28] != 0xff) goto loc_66690c;
+loc_666902:
+    rcx = rcx + 0x28;
+    rax = api-ms-win-core-synch-l1-2-0.dll_WakeByAddressSingle();
+loc_66690c:
+    rax = *(rdi+0x10);
+    if (*(rdi+0x10) == 0) goto loc_666924;
+loc_666915:
+    [rax]--;
+    if ([rax] != 0) goto loc_666924;
+loc_66691b:
+    rax = sub_666bc0(*(rdi+0x10));
+loc_666924:
+    if (*(r14) == 0) goto loc_666983;
+loc_66692a:
+    rax = *(rdi+0x20);
+    if (*(rdi+0x20) == 0) goto loc_666983;
+loc_666933:
+    local_n10 = rax;
+    local_n18 = rdi;
+    rax = *(rdi+0x28);
+    local_n20 = rax;
+    rax = *(rax);
+    if (*(rax) == 0) goto loc_666952;
+loc_66694b:
+    rax = rax(local_n10);
+loc_666952:
+    rax = local_n20;
+    rdi = local_n18;
+    rsi = local_n10;
+    if (*(rax+0x8) == 0) goto loc_666983;
+loc_666965:
+    if (*(rax+0x10) < 0x11) goto loc_66696f;
+loc_66696b:
+    rsi = *(rsi-0x8);
+loc_66696f:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, rsi);
+loc_666983:
+    if (rdi == 0xffffffff) goto loc_6669b1;
+loc_666989:
+    [rdi+0x8]--;
+    if ([rdi+0x8] != 0) goto loc_6669b1;
+loc_666990:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rcx = rax;
+    edx = 0;
+    r8 = rdi;
+    return KERNEL32.dll_HeapFree(); // tail call
+loc_6669b1:
+    return rax;
+    local_n30 = 0;
+    local_n2c = 0;
+    rax = sub_65d1b0(&local_n30, &g_data_b00565, 0x7d);
+    local_n38 = rax;
+    if (rax == 0) goto loc_6669f3;
+loc_6669e9:
+    rax = sub_65d390(&local_n38);
+loc_6669f3:
+    ecx = 7;
+    return rax;
+}
+
+// RVA 0x909e20 (727 insns, 109 blocks)
+pub unsafe fn sub_909E20() -> i64 {
+    stack_180 = movaps(stack_180, xmm6);
+    rdi = rcx;
+    rsi = rcx + 0x94;
+    xmm0 = movups(xmm0, [rsi]);
+    local_n38 = movups(local_n38, xmm0);
+    rax = sub_921770();
+    rax = sub_9132a0(rcx, &local_n28, 0);
+    if (*(rdi+0x90) != 0x3d) goto loc_90a1a5;
+loc_909e76:
+    rax = *(rsi);
+    stack_40 = rax;
+    rax = sub_921770(rdi);
+    rax = sub_919240(rdi, 0);
+    stack_60 = rax;
+    rcx = rdi;
+    if (*(rdi+0x90) == 0x2c) goto loc_909ebf;
+loc_909ea1:
+    rax = sub_9205c0(0x2c, "index range");
+    if (rax != 0) goto loc_909ec4;
+loc_909eb6:
+    r12 = 0xffffffff;
+    goto loc_909ecb;
+loc_909ebf:
+    rax = sub_921770();
+loc_909ec4:
+    r12 = *(rdi+0xb0);
+loc_909ecb:
+    rax = sub_919240(rdi, 0);
+    stack_48 = rax;
+    local_e0 = 0xffffffff;
+    r15d = 0;
+    if (*(rdi+0x90) != 0x2c) goto loc_909f0b;
+loc_909ef1:
+    rbx = *(rsi);
+    rax = sub_921770(rdi);
+    rax = sub_919240(rdi, 0);
+    r15 = rax;
+    goto loc_909f12;
+loc_909f0b:
+    rbx = local_e0;
+loc_909f12:
+    eax = *(rdi+0x90);
+    local_e0 = eax;
+    xmm0 = movups(xmm0, [rdi+0x94]);
+    local_14 = movups(local_14, xmm0);
+    xmm1 = movups(xmm1, [rdi+0xa0]);
+    local_20 = movups(local_20, xmm1);
+    rcx = rdi;
+    if (rax == 0x125) goto loc_909f55;
+loc_909f3e:
+    rax = sub_9205c0(0x125, "for loop");
+    r13d = rax;
+    goto loc_909f5d;
+loc_909f55:
+    rax = sub_921770();
+    r13b = 1;
+loc_909f5d:
+    r14 = *(rdi+0x1b8);
+    r14 = *(rdi+0x1b8) - *(rdi+0x1b0);
+    r14 >>= 0x3;
+    rax = *(rdi+0x160);
+    [rax-0x4]++;
+    rax = sub_91fbc0(rdi, &local_n28);
+    local_f8 = rax;
+    rsi = *(rdi+0x1b8);
+    rsi = *(rdi+0x1b8) - *(rdi+0x1b0);
+    rsi >>= 0x3;
+    rax = sub_908210(rdi);
+    local_e8 = rax;
+    rax = sub_920030(rdi, rsi);
+    rcx = *(rdi+0x160);
+    [rcx-0x4]--;
+    rax = sub_920030(rdi, r14);
+    xmm0 = movups(xmm0, [rdi+0x94]);
+    local_n60 = movups(local_n60, xmm0);
+    ecx = local_e0;
+    stack_50 = ecx;
+    rcx = local_14;
+    stack_54 = rcx;
+    rax = sub_920b50(rdi, 0x128, rsp + 0x50);
+    rcx = rax;
+    [rcx+0x38] = rax;
+    r14 = *(rdi+0xe8);
+    rax = local_n38;
+    local_e0 = rax;
+    rax = local_n58;
+    local_f0 = rax;
+    rdx = *(r14);
+    if (*(r14) == 0) goto loc_90a05a;
+loc_90a02b:
+    rsi = *(r14+0x8);
+    rsi = *(r14+0x8) + 0xf;
+    rsi = *(r14+0x8) + 0xf + rdx;
+    rsi &= -0x8;
+    rcx = ((*(r14+0x8) + 0xf + rdx) & 0xfffffff8) + 0x68;
+    rax = rdx + 0x2008;
+    if (((*(r14+0x8) + 0xf + rdx) & 0xfffffff8) + 0x68 > rdx + 0x2008) goto loc_90a05a;
+loc_90a04a:
+    rax = rdx + 8;
+    rcx = rsi;
+    rcx = rsi - (rdx + 8);
+    rcx += 0x68;
+    goto loc_90a076;
+loc_90a05a:
+    rax = sub_9c6fa0(0x2008);
+    rcx = *(r14);
+    [rax] = rcx;
+    [r14] = rax;
+    rsi = rax + 8;
+    ecx = 0x68;
+loc_90a076:
+    [r14+0x8] = rcx;
+    eax = g_data_ca04b0;
+    [rsi+0x8] = g_data_ca04b0;
+    rax = local_e0;
+    [rsi+0xc] = rax;
+    rax = local_f0;
+    [rsi+0x14] = rax;
+    [rsi+0x20] = 0;
+    rax = &g_data_b5b3b0;
+    [rsi] = &g_data_b5b3b0;
+    rax = local_f8;
+    [rsi+0x28] = rax;
+    rax = stack_60;
+    [rsi+0x30] = rax;
+    rax = stack_48;
+    [rsi+0x38] = rax;
+    [rsi+0x40] = r15;
+    rax = local_e8;
+    [rsi+0x48] = rax;
+    [rsi+0x50] = r13;
+    xmm0 = movups(xmm0, local_14);
+    [rsi+0x54] = movups([rsi+0x54], xmm0);
+    if (*(rdi+0x68) == 0) goto loc_90a186;
+loc_90a0e9:
+    r15 = *(rdi+0xe8);
+    rdx = *(r15);
+    if (*(r15) == 0) goto loc_90a127;
+loc_90a0f8:
+    r14 = *(r15+0x8);
+    r14 = *(r15+0x8) + 0xf;
+    r14 = *(r15+0x8) + 0xf + rdx;
+    r14 &= -0x8;
+    rcx = rdx + 0x2008;
+    rax = ((*(r15+0x8) + 0xf + rdx) & 0xfffffff8) + 0x24;
+    if (((*(r15+0x8) + 0xf + rdx) & 0xfffffff8) + 0x24 > rdx + 0x2008) goto loc_90a127;
+loc_90a117:
+    rax = rdx + 8;
+    rcx = r14;
+    rcx = r14 - (rdx + 8);
+    rcx += 0x24;
+    goto loc_90a143;
+loc_90a127:
+    rax = sub_9c6fa0(0x2008);
+    rcx = *(r15);
+    [rax] = rcx;
+    [r15] = rax;
+    r14 = rax + 8;
+    ecx = 0x24;
+loc_90a143:
+    [r15+0x8] = rcx;
+    ecx = g_data_ca1d38;
+    [r14] = g_data_ca1d38;
+    rcx = local_n8;
+    [r14+0x4] = rcx;
+    rax = stack_40;
+    [r14+0xc] = rax;
+    [r14+0x14] = r12;
+    [r14+0x1c] = rbx;
+    local_e0 = rsi;
+    rax = sub_9242f0(rdi + 0x4e8, rbp + 0xe0);
+    [rax] = r14;
+loc_90a186:
+    rax = rsi;
+    // loop_head @ 0x90a189
+loc_90a189:
+    xmm6 = movaps(xmm6, stack_180);
+    return rax;
+loc_90a1a5:
+    r13 = rdi + 0x330;
+}
+
+// RVA 0x415320 (193 insns, 27 blocks)
+pub unsafe fn sub_415320() -> i64 {
+    rsi = rdx;
+    rdi = rcx;
+    rax = *(rcx);
+    r14 = &g_data_b16234;
+    rcx = *(r14+rax*4);
+    rcx = *(r14+rax*4) + &g_data_b16234;
+    goto *(void*)(*(r14+rax*4) + &g_data_b16234); // indirect jump / switch table
+    rbx = *(rdi+0x20);
+    rax = sub_415140(*(rsi), *(rdi+0x20));
+    rax = sub_415320(*(rdi+0x20), rsi);
+    rax = *(rdi+0x18);
+    if (*(rdi+0x18) == 0) goto loc_4155f3;
+loc_415369:
+    rdi = *(rdi+0x10);
+    rax = rax << 4;
+    rbx = &[rax+rax*4];
+    // loop_head @ 0x415380
+loc_415380:
+    r14 = rdi + 0x50;
+    rax = sub_415140(*(rsi), rdi);
+    rax = sub_415320(rdi, rsi);
+    rdi = rdi + 0x50;
+    rbx = rbx + 0xffffffb0;
+    if (rbx != 0) goto loc_415380;
+loc_4153a3:
+    goto loc_4155f3;
+    rbx = *(rdi+0x38);
+    rax = sub_415140(*(rsi), *(rdi+0x38));
+    rax = sub_415320(*(rdi+0x38), rsi);
+    rax = *(rdi+0x30);
+    if (*(rdi+0x30) == 0) goto loc_4155f3;
+loc_4153cf:
+    rdi = *(rdi+0x28);
+    rax = rax << 4;
+    rbx = &[rax+rax*4];
+    // loop_head @ 0x4153e0
+loc_4153e0:
+    r14 = rdi + 0x50;
+    rax = sub_415140(*(rsi), rdi);
+    rax = sub_415320(rdi, rsi);
+    rdi = rdi + 0x50;
+    rbx = rbx + 0xffffffb0;
+    if (rbx != 0) goto loc_4153e0;
+loc_415403:
+    goto loc_4155f3;
+    rax = *(rdi+0x18);
+    if (*(rdi+0x18) == 0) goto loc_4155f3;
+loc_415415:
+    rdi = *(rdi+0x10);
+    rax = rax << 5;
+    rbx = &[rax+rax*4];
+    goto loc_415461;
+    // loop_head @ 0x415430
+loc_415430:
+    r14 = rdi + 0xa0;
+    rdi = rdi + 0x50;
+    rax = sub_415140(*(rsi), rdi + 0x50);
+    rax = sub_415320(rdi + 0x50, rsi);
+    rdi = rdi + 0xa0;
+    rbx = rbx + 0xffffff60;
+    if (rbx == 0) goto loc_4155f3;
+loc_415461:
+    if (*(rdi) == 0xffffffff) goto loc_415430;
+loc_415466:
+    rax = sub_415140(*(rsi), rdi);
+    rax = sub_415320(rdi, rsi);
+    goto loc_415430;
+    rbx = *(rdi+0x8);
+    rax = sub_415140(*(rsi), *(rdi+0x8));
+    rax = sub_415320(*(rdi+0x8), rsi);
+    eax = 0x10;
+    rdi = *(rdi+rax);
+    rax = sub_415140(*(rsi), *(rdi+rax));
+    rax = *(rdi);
+    rcx = *(r14+rax*4);
+    rcx = *(r14+rax*4) + r14;
+    goto *(void*)(*(r14+rax*4) + r14); // indirect jump / switch table
+    rbx = *(rdi+0x8);
+    rax = sub_415140(*(rsi), *(rdi+0x8));
+    rax = sub_415320(*(rdi+0x8), rsi);
+    rbx = *(rdi+0x10);
+    rax = sub_415140(*(rsi), *(rdi+0x10));
+    rax = sub_415320(*(rdi+0x10), rsi);
+    rdi = *(rdi+0x18);
+    rax = sub_415140(*(rsi), *(rdi+0x18));
+    rax = *(rdi);
+    rcx = *(r14+rax*4);
+    rcx = *(r14+rax*4) + r14;
+    goto *(void*)(*(r14+rax*4) + r14); // indirect jump / switch table
+    rax = *(rdi+0x8);
+    rcx = 0x8000000000000000;
+    rcx = *(rdi+0x8);
+    eax = 2;
+    if (*(rdi+0x8) < 0) rax = rcx;
+    if (rax == 0) goto loc_4155f3;
+loc_41552d:
+    if (rax != 1) goto loc_415595;
+loc_415533:
+    rbx = *(rdi+0x28);
+    rax = sub_415140(*(rsi), *(rdi+0x28));
+    rax = sub_415320(*(rdi+0x28), rsi);
+    rax = *(rdi+0x20);
+    if (*(rdi+0x20) == 0) goto loc_4155f3;
+loc_41555a:
+    rdi = *(rdi+0x18);
+    rax = rax << 4;
+    rbx = &[rax+rax*4];
+    // loop_head @ 0x415570
+loc_415570:
+    r14 = rdi + 0x50;
+    rax = sub_415140(*(rsi), rdi);
+    rax = sub_415320(rdi, rsi);
+    rdi = rdi + 0x50;
+    rbx = rbx + 0xffffffb0;
+    if (rbx != 0) goto loc_415570;
+loc_415593:
+    goto loc_4155f3;
+loc_415595:
+    rbx = *(rdi+0x38);
+    rax = sub_415140(*(rsi), *(rdi+0x38));
+    rax = sub_415320(*(rdi+0x38), rsi);
+    rax = *(rdi+0x30);
+    if (*(rdi+0x30) == 0) goto loc_4155f3;
+loc_4155b8:
+    rdi = *(rdi+0x28);
+    rax = rax << 4;
+    rbx = &[rax+rax*4];
+    // loop_head @ 0x4155d0
+loc_4155d0:
+    r14 = rdi + 0x50;
+    rax = sub_415140(*(rsi), rdi);
+    rax = sub_415320(rdi, rsi);
+    rdi = rdi + 0x50;
+    rbx = rbx + 0xffffffb0;
+    if (rbx != 0) goto loc_4155d0;
+loc_4155f3:
+    return rax;
+}
+
+// RVA 0x9caf00 (148 insns, 22 blocks)
+pub unsafe fn sub_9CAF00() -> i64 {
+    stack_10 = rbx;
+    rax = g_data_c86440;
+    rax = g_data_c86440 ^ rsp;
+    stack_40 = g_data_c86440 ^ rsp;
+    rax = "=> parse finished";
+    stack_20 = &g_data_b248f8;
+    rbx = rcx;
+    rax = sub_9eb010(2, &g_data_b23d30, 0x20e6);
+    rax = *(rbx);
+    r8d = *(rax+0x8);
+    rax = *(rbx+0x70);
+    r8d = *(rax+0x8) ^ 1;
+    rax = r9(rcx, rsp + 0x30, *(rax+0x28));
+    if (rax == 0) goto loc_9caf8c;
+loc_9caf62:
+    stack_28 = rax;
+    rax = "calc_finished";
+    stack_20 = &g_data_b24860;
+    rax = sub_9eb120(rbx, 1, &g_data_b23d30, 0x20ea);
+loc_9caf8c:
+    rax = sub_9d3600(rbx, 1);
+    edi = rax;
+    if (rax == 0) goto loc_9cafce;
+loc_9caf9f:
+    stack_28 = rax;
+    rax = "mbedtls_ssl_read_record";
+    stack_20 = &g_data_b246e8;
+    rax = sub_9eb120(rbx, 1, &g_data_b23d30, 0x20ee);
+    goto loc_9cb169;
+loc_9cafce:
+    if (*(rbx+0xf8) == 0x16) goto loc_9cb014;
+loc_9cafd7:
+    rax = "bad finished message";
+    stack_20 = &g_data_b24910;
+    rax = sub_9eb010(rbx, 1, &g_data_b23d30, 0x20f3);
+    // loop_head @ 0x9caffd
+loc_9caffd:
+    r8b = 0xa;
+    dl = 2;
+    rax = sub_9d3d40(rbx);
+    edi = 0xffff8900;
+    goto loc_9cb169;
+loc_9cb014:
+    rdx = *(rbx+0xe8);
+    if (*(rdx) != 0x14) goto loc_9caffd;
+loc_9cb020:
+    rax = *(rbx);
+    ecx = 0x10;
+    r8d = *(rax+0x9);
+    eax = 0x18;
+    if (*(rax+0x9) != 1) eax = ecx;
+    if (*(rbx+0x130) == rax) goto loc_9cb07f;
+loc_9cb042:
+    rax = "bad finished message";
+    stack_20 = &g_data_b24910;
+    rax = sub_9eb010(rbx, 1, &g_data_b23d30, 0x2102);
+    r8b = 0x32;
+    dl = 2;
+    rax = sub_9d3d40(rbx);
+    edi = 0xffff8d00;
+    goto loc_9cb169;
+loc_9cb07f:
+    eax = 4;
+    ecx = 0xc;
+    if (r8 != 1) ecx = eax;
+    rcx = rcx + rdx;
+    rax = sub_a06bd0(rsp + 0x30, 0xc);
+    if (rax == 0) goto loc_9cb0e4;
+loc_9cb0a7:
+    rax = "bad finished message";
+    stack_20 = &g_data_b24910;
+    rax = sub_9eb010(rbx, 1, &g_data_b23d30, 0x210b);
+    r8b = 0x33;
+    dl = 2;
+    rax = sub_9d3d40(rbx);
+    edi = 0xffff9200;
+    goto loc_9cb169;
+loc_9cb0e4:
+    eax = stack_38;
+    xmm0 = movups(xmm0, stack_30);
+    [rbx+0x1d8] = 0xc;
+    [rbx+0x1ec] = movups([rbx+0x1ec], xmm0);
+    [rbx+0x1f4] = rax;
+    rax = *(rbx+0x70);
+    if (*(rax) == 0) goto loc_9cb12f;
+loc_9cb110:
+    rax = *(rbx);
+    if (*(rax+0x8) != 0) goto loc_9cb120;
+loc_9cb119:
+    [rbx+0x8] = 0xa;
+loc_9cb120:
+    if (*(rax+0x8) != 1) goto loc_9cb132;
+loc_9cb126:
+    [rbx+0x8] = 0xf;
+    goto loc_9cb132;
+loc_9cb12f:
+    [rbx+0x8]++;
+loc_9cb132:
+    rax = *(rbx);
+    if (*(rax+0x9) != 1) goto loc_9cb143;
+loc_9cb13b:
+    rax = sub_9D39E0(rbx);
+loc_9cb143:
+    rax = "<= parse finished";
+    stack_20 = &g_data_b24928;
+    rax = sub_9eb010(rbx, 2, &g_data_b23d30, 0x212c);
+loc_9cb169:
+    rax = sub_9f6230(rsp + 0x30, 0xc);
+    eax = rdi;
+    rcx = stack_40;
+    rcx = stack_40 ^ rsp;
+    rax = sub_9c6e20();
+    rbx = stack_68;
+    return rax;
+}
+
+// RVA 0x1a2f10 (91 insns, 19 blocks)
+pub unsafe fn sub_1A2F10() -> i64 {
+    rdi = *(rcx+0x8);
+    stack_20 = rcx;
+    r14 = *(rcx+0x10);
+    if (*(rcx+0x10) == 0) goto loc_1a2fad;
+loc_1a2f32:
+    r15d = 0;
+    r13 = KERNEL32.dll_HeapFree;
+    goto loc_1a2f48;
+    // loop_head @ 0x1a2f40
+loc_1a2f40:
+    r15++;
+    if (r15 + 1 == r14) goto loc_1a2fad;
+loc_1a2f48:
+    local_0 = rbp << 5;
+    r12 = *(rdi+rbp+0x10);
+    rsi = *(rdi+rbp+0x18);
+    if (*(rdi+rbp+0x18) == 0) goto loc_1a2f90;
+loc_1a2f5e:
+    rbx = r12;
+    goto loc_1a2f79;
+    // loop_head @ 0x1a2f70
+loc_1a2f70:
+    rbx = rbx + 0x10;
+    rsi--;
+    if (rsi == 0) goto loc_1a2f90;
+loc_1a2f79:
+    rax = *(rbx);
+    [rax]--;
+    if ([rax] != 0) goto loc_1a2f70;
+loc_1a2f82:
+    rax = sub_2f30(*(rbx));
+    goto loc_1a2f70;
+loc_1a2f90:
+    local_0 = rbp + rdi;
+    if (local_8 == 0) goto loc_1a2f40;
+loc_1a2f9a:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = r13(rax, 0, r12);
+    goto loc_1a2f40;
+loc_1a2fad:
+    rsi = stack_20;
+    if (*(rsi) == 0) goto loc_1a2fcc;
+loc_1a2fb8:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, rdi);
+loc_1a2fcc:
+    rcx = *(rsi+0x28);
+    if (*(rsi+0x28) == 0) goto loc_1a3016;
+loc_1a2fd5:
+    rax = rcx*8 + 0x17;
+    rax = (rcx*8 + 0x17) & 0xfffffff0;
+    rcx += rax;
+    if (rcx + ((rcx*8 + 0x17) & 0xfffffff0) == 0xffffffef) goto loc_1a3016;
+loc_1a2fea:
+    rsi = *(rsi+0x20);
+    rsi = *(rsi+0x20) - rax;
+    rax = KERNEL32.dll_GetProcessHeap();
+    rcx = rax;
+    edx = 0;
+    r8 = *(rsi+0x20) - rax;
+    return KERNEL32.dll_HeapFree(); // tail call
+loc_1a3016:
+    return rax;
+}
+
+// RVA 0x9c5280 (59 insns, 19 blocks)
+pub unsafe fn sub_9C5280() -> i64 {
+    stack_8 = rbx;
+    rdi = rdx;
+    rbx = rcx;
+    if (rdx > 0xe) goto loc_9c5338;
+loc_9c5299:
+    rcx = &g_data_0;
+    r8d = *(rcx+rdi*4+0x9c5384);
+    r8 = *(rcx+rdi*4+0x9c5384) + &g_data_0;
+    goto *(void*)(*(rcx+rdi*4+0x9c5384) + &g_data_0); // indirect jump / switch table
+    rax = "regex_error(error_collate): The expression contained an invalid collating element name.";
+    goto loc_9c533f;
+    rax = "regex_error(error_ctype): The expression contained an invalid character class name.";
+    goto loc_9c533f;
+    rax = "regex_error(error_escape): The expression contained an invalid escaped character, or a trailing ";
+    goto loc_9c533f;
+    rax = "regex_error(error_backref): The expression contained an invalid back reference.";
+    goto loc_9c533f;
+    rax = "regex_error(error_brack): The expression contained mismatched [ and ].";
+    goto loc_9c533f;
+    rax = "regex_error(error_paren): The expression contained mismatched ( and ).";
+    goto loc_9c533f;
+    rax = "regex_error(error_brace): The expression contained mismatched { and }.";
+    goto loc_9c533f;
+    rax = "regex_error(error_badbrace): The expression contained an invalid range in a {} expression.";
+    goto loc_9c533f;
+    rax = "regex_error(error_range): The expression contained an invalid character range, such as [b-a] in ";
+    goto loc_9c533f;
+    rax = "regex_error(error_space): There was insufficient memory to convert the expression into a finite ";
+    goto loc_9c533f;
+    rax = "regex_error(error_badrepeat): One of *?+{ was not preceded by a valid regular expression.";
+    goto loc_9c533f;
+    rax = "regex_error(error_complexity): The complexity of an attempted match against a regular expression";
+    goto loc_9c533f;
+    rax = "regex_error(error_stack): There was insufficient memory to determine whether the regular express";
+    goto loc_9c533f;
+    rax = "regex_error(error_parse)";
+    goto loc_9c533f;
+    rax = "regex_error(error_syntax)";
+    goto loc_9c533f;
+loc_9c5338:
+    rax = "regex_error";
+loc_9c533f:
+    rcx = &g_data_b21b80;
+    stack_20 = rax;
+    [rbx] = &g_data_b21b80;
+    rdx = rbx + 8;
+    xmm0 = xorps(xmm0, xmm0);
+    stack_28 = 1;
+    [rdx] = movups([rdx], xmm0);
+    rax = sub_a34b00(rsp + 0x20);
+    rax = &g_data_b21d40;
+    [rbx+0x18] = rdi;
+    [rbx] = &g_data_b21d40;
+    rax = rbx;
+    rbx = stack_40;
+    return rbx;
+}
+
+// RVA 0x9cb820 (74 insns, 6 blocks)
+pub unsafe fn sub_9CB820() -> i64 {
+    stack_10 = rbx;
+    stack_18 = rbp;
+    stack_20 = rsi;
+    stack_8 = rcx;
+    r15d = r9;
+    r12 = r8;
+    r13d = rdx;
+    ebx = 1;
+    rax = sub_9cf480(stack_b0);
+    stack_50 = rax;
+    rcx = "exists";
+    rdi = &g_data_b23750;
+    r14d = 0x1d;
+    // loop_head @ 0x9cb880
+loc_9cb880:
+    rsi = "does not exist";
+    if ((stack_b8 & rbx) != 0) rsi = rcx;
+    rax = sub_9c9790(rbp);
+    rcx = &g_data_c86490;
+    r9d = r15;
+    r8 = r12;
+    edx = r13;
+    rax = &[rcx+rax*8];
+    rcx = stack_c0;
+    rax = *(rax);
+    if (stack_c0 == 0) goto loc_9cb8f9;
+loc_9cb8c1:
+    stack_48 = rcx;
+    stack_40 = rsi;
+    stack_38 = rbp;
+    stack_30 = rax;
+    rax = stack_50;
+    stack_28 = rax;
+    rax = "%s: %s(%u) extension %s %s.";
+    stack_20 = &g_data_b23e30;
+    rax = sub_9eb010(stack_90);
+    goto loc_9cb92a;
+loc_9cb8f9:
+    stack_40 = rsi;
+    stack_38 = rbp;
+    stack_30 = rax;
+    rax = stack_50;
+    stack_28 = rax;
+    rax = "%s: %s(%u) extension %s.";
+    stack_20 = &g_data_b23e50;
+    rax = sub_9eb010(stack_90);
+loc_9cb92a:
+    ebx = _rotl(ebx, 1);
+    rcx = "exists";
+    rdi = rdi + 4;
+    r14 = r14 - 1;
+    if (r14 != 0) goto loc_9cb880;
+loc_9cb941:
+    r11 = rsp + 0x60;
+    rbx = *(r11+0x38);
+    rsi = *(r11+0x48);
+    return rax;
+}
+
+// RVA 0x10d840 (158 insns, 27 blocks)
+pub unsafe fn sub_10D840() -> i64 {
+    rbx = rcx;
+    rcx = *(rcx);
+    r14 = *(rbx+0x8);
+    r8 = *(rdx+0x10);
+    if (*(rdx+0x10) == 0) goto loc_10d8b0;
+loc_10d874:
+    rax = *(rbx+0x10);
+    rsi = &[r14+rax];
+    rdi = r14 + 1;
+    r15d = 0;
+    // loop_head @ 0x10d890
+loc_10d890:
+    if (rax == r15) goto loc_10da51;
+loc_10d899:
+    r12 = r15 + 1;
+    if (*(r14+r15) != 0) goto loc_10d954;
+loc_10d8a8:
+    r15 = r12;
+    if (r8 != r12) goto loc_10d890;
+loc_10d8b0:
+    if (rcx == 0) goto loc_10d8c9;
+    // loop_head @ 0x10d8b5
+loc_10d8b5:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, r14);
+    // loop_head @ 0x10d8c9
+loc_10d8c9:
+    rax = sub_10d380(rbx + 0x18);
+    rcx = *(rbx+0x38);
+    if (*(rbx+0x38) == 0) goto loc_10d90a;
+loc_10d8db:
+    rdx = *(rbx+0x40);
+    rax = *(rbx+0x48);
+    local_n40 = 0;
+    local_n38 = rcx;
+    local_n30 = rdx;
+    local_n20 = 0;
+    local_n18 = rcx;
+    local_n10 = rdx;
+    ecx = 1;
+    goto loc_10d90e;
+loc_10d90a:
+    ecx = 0;
+    eax = 0;
+loc_10d90e:
+    local_n48 = rcx;
+    local_n28 = rcx;
+    local_n8 = rax;
+    rsi = &local_n60;
+    rdi = &local_n48;
+    // loop_head @ 0x10d930
+loc_10d930:
+    rax = sub_4c4db0(rsi, rdi);
+    if (local_n60 != 0) goto loc_10d930;
+loc_10d942:
+    return rax;
+loc_10d954:
+    local_8 = r8;
+    local_30 = rcx;
+    local_38 = r14;
+    local_28 = rbx;
+    local_10 = rdx;
+    rax = *(rdx+0x8);
+    rcx = &[r15+r15*4];
+    rcx = &[r15+r15*4] << 5;
+    local_20 = rax;
+    rcx = (&[r15+r15*4] << 5) + rax;
+    local_50 = r12;
+    local_48 = r15;
+    rax = sub_eb410();
+    rdi = rdi + r15;
+    if (r12 < r8) goto loc_10d9c7;
+loc_10d992:
+    goto loc_10da2f;
+    // loop_head @ 0x10d9a0
+loc_10d9a0:
+    rcx = local_18;
+    rcx = local_18 + 0x50;
+    r12 = local_0;
+    local_50 = r12;
+    r15 = local_40;
+    local_48 = r15;
+    rax = sub_4190();
+    rdi = rbx;
+    if (r12 >= local_8) goto loc_10da2f;
+    // loop_head @ 0x10d9c7
+loc_10d9c7:
+    local_40 = r15;
+    if (rdi == rsi) goto loc_10da78;
+loc_10d9d4:
+    rdx = &[r12];
+    rdx = &[r12] << 5;
+    rdx = (&[r12] << 5) + local_20;
+    rbx = rdi + 1;
+    if (*(rdi) != 1) goto loc_10da05;
+loc_10d9e9:
+    r12++;
+    local_0 = r12 + 1;
+    local_18 = rdx;
+    if (*(rdx) == 0xffffffff) goto loc_10d9a0;
+loc_10d9f9:
+    rax = sub_4190(local_18);
+    goto loc_10d9a0;
+loc_10da05:
+    r15 = local_40;
+    rcx = &[r15+r15*4];
+    rcx = &[r15+r15*4] << 5;
+    rcx = (&[r15+r15*4] << 5) + local_20;
+    rax = sub_a698e0(0xa0);
+    r15++;
+    r12++;
+    rdi = rbx;
+    if (r12 + 1 < local_8) goto loc_10d9c7;
+loc_10da2f:
+    rax = local_10;
+    [rax+0x10] = r15;
+    rbx = local_28;
+    r14 = local_38;
+    rcx = local_30;
+    if (local_30 != 0) goto loc_10d8b5;
+loc_10da4c:
+    goto loc_10d8c9;
+loc_10da51:
+    local_30 = rcx;
+    local_38 = r14;
+    local_28 = rbx;
+    rax = sub_a957e0("one marker per stable entry", 0x1b, &g_data_adbae0);
+    goto loc_10da9d;
+loc_10da78:
+    local_50 = r12;
+    rax = local_40;
+    local_48 = rax;
+    rax = sub_a957e0("one marker per stable entry", 0x1b, &g_data_adbae0);
+loc_10da9d:
+    return rax;
+}
+
+// RVA 0x559300 (108 insns, 20 blocks)
+pub unsafe fn sub_559300() -> i64 {
+    rsi = *(rcx+0x10);
+    rdi = rdx;
+    rdi = rdx - *(rcx+0x10);
+    if (rdi <= 0) goto loc_559348;
+loc_559317:
+    r8 = *(rcx);
+    r8 = *(rcx) - rsi;
+    rax = rsi;
+    if (rdi > *(rcx) - rsi) goto loc_5593c0;
+loc_559329:
+    r8 = *(rcx+0x8);
+    rsi++;
+    if ((rdi & 1) != 0) goto loc_5593fb;
+    // loop_head @ 0x55933a
+loc_55933a:
+    if (rdx != rsi) goto loc_559433;
+loc_559343:
+    goto loc_55949f;
+loc_559348:
+    rax = *(rcx+0x8);
+    [rcx+0x10] = rdx;
+    rsi = rsi - rdx;
+    if (rsi == 0) goto loc_5594a3;
+loc_559359:
+    rcx = rdx * 0x38;
+    rbx = &[rcx+rax];
+    rbx = &[rcx+rax] + 0x20;
+    r14 = KERNEL32.dll_GetProcessHeap;
+    r15 = KERNEL32.dll_HeapFree;
+    goto loc_55938d;
+    // loop_head @ 0x559380
+loc_559380:
+    rbx = rbx + 0x38;
+    rsi--;
+    if (rsi == 0) goto loc_5594a3;
+loc_55938d:
+    if (*(rbx-0x20) == 0) goto loc_5593a6;
+loc_559394:
+    rdi = *(rbx-0x18);
+    rax = r14();
+    rax = r15(rax, 0, *(rbx-0x18));
+loc_5593a6:
+    if (*(rbx-0x8) == 0) goto loc_559380;
+loc_5593ad:
+    rdi = *(rbx);
+    rax = r14();
+    rax = r15(rax, 0, *(rbx));
+    goto loc_559380;
+loc_5593c0:
+    stack_20 = 0x38;
+    rbx = rcx;
+    r14 = rdx;
+    rax = sub_a83ed0(rsi, rdi, 8);
+    rax = *(rbx+0x10);
+    r8 = *(rcx+0x8);
+    rsi++;
+    if ((rdi & 1) == 0) goto loc_55933a;
+loc_5593fb:
+    rdi--;
+    r9 = rax * 0x38;
+    [r8+r9] = 0;
+    [r8+r9+0x8] = 8;
+    xmm0 = xorps(xmm0, xmm0);
+    [r8+r9+0x10] = movups([r8+r9+0x10], xmm0);
+    [r8+r9+0x20] = 8;
+    [r8+r9+0x28] = movups([r8+r9+0x28], xmm0);
+    rax++;
+    if (rdx == rsi) goto loc_55949f;
+loc_559433:
+    rdx = rax * 0x38;
+    rdx = (rax * 0x38) + r8;
+    rdx += 0x60;
+    rdi = -rdi;
+    r8d = 0;
+    xmm0 = xorps(xmm0, xmm0);
+    // loop_head @ 0x559450
+loc_559450:
+    [rdx-0x60] = 0;
+    [rdx-0x58] = 8;
+    [rdx-0x50] = movups([rdx-0x50], xmm0);
+    [rdx-0x40] = 8;
+    [rdx-0x38] = movups([rdx-0x38], xmm0);
+    [rdx-0x28] = 0;
+    [rdx-0x20] = 8;
+    [rdx-0x18] = movups([rdx-0x18], xmm0);
+    [rdx-0x8] = 8;
+    [rdx] = movups([rdx], xmm0);
+    rdx = rdx + 0x70;
+    r8 = r8 + 0xfffffffe;
+    if (rdi != r8 + 0xfffffffe) goto loc_559450;
+loc_55949c:
+    rax = rax - r8;
+loc_55949f:
+    [rcx+0x10] = rax;
+loc_5594a3:
+    return rax;
+}
+
+// RVA 0xf2560 (242 insns, 46 blocks)
+pub unsafe fn sub_F2560() -> i64 {
+    rsi = rdx;
+    rax = *(rcx);
+    rdx = &g_data_b08044;
+    rax = *(rdx+rax*4);
+    rax = *(rdx+rax*4) + &g_data_b08044;
+    goto *(void*)(*(rdx+rax*4) + &g_data_b08044); // indirect jump / switch table
+    // loop_head @ 0xf257f
+loc_f257f:
+    eax = 0;
+    goto loc_f287d;
+    rbx = rcx;
+    rdi = *(rcx+0x8);
+    rax = sub_F2560(*(rcx+0x8), rsi);
+    ecx = rax;
+    al = 1;
+    if (rax != 0) goto loc_f287d;
+loc_f25a4:
+    rax = sub_d2f30(*(rsi), rdi);
+    rdi = *(rbx+0x10);
+    goto loc_f2845;
+    rbx = rcx;
+    rdi = *(rcx+0x38);
+    rax = sub_F2560(*(rcx+0x38), rsi);
+    if (rax != 0) goto loc_f287b;
+loc_f25d2:
+    rax = sub_d2f30(*(rsi), rdi);
+    rax = *(rbx+0x30);
+    if (*(rbx+0x30) == 0) goto loc_f257f;
+loc_f25e6:
+    rdi = *(rbx+0x28);
+    rax = rax << 4;
+    rbx = &[rax+rax*4];
+    // loop_head @ 0xf2600
+loc_f2600:
+    rax = sub_F2560(rdi, rsi);
+    if (rax != 0) goto loc_f287b;
+loc_f2613:
+    r14 = rdi + 0x50;
+    rax = sub_d2f30(*(rsi), rdi);
+    eax = 0;
+    rdi = rdi + 0x50;
+    rbx = rbx + 0xffffffb0;
+    if (rbx != 0) goto loc_f2600;
+loc_f262d:
+    goto loc_f287d;
+    stack_27 = 0;
+    rax = rsp + 0x27;
+    stack_28 = rsp + 0x27;
+    stack_30 = rsi;
+    rbx = rcx;
+    rdi = *(rcx+0x8);
+    rax = sub_F2560(*(rcx+0x8), rsi);
+    ecx = rax;
+    al = 1;
+    if (rax != 0) goto loc_f287d;
+loc_f2664:
+    rax = sub_d2f30(*(rsi), rdi);
+    stack_27 = 0;
+    rdi = *(rbx+0x10);
+    rax = sub_F2560(*(rbx+0x10), rsi);
+    ecx = rax;
+    al = 1;
+    if (rax != 0) goto loc_f287d;
+loc_f268f:
+    rax = sub_d2f30(*(rsi), rdi);
+    stack_27 = 0;
+    rax = sub_f28e0(rsp + 0x28, *(rbx+0x18));
+    eax = 0;
+    goto loc_f287d;
+    rbx = rcx;
+    rdi = *(rcx+0x20);
+    rax = sub_F2560(*(rcx+0x20), rsi);
+    if (rax != 0) goto loc_f287b;
+loc_f26d1:
+    rax = sub_d2f30(*(rsi), rdi);
+    rax = *(rbx+0x18);
+    if (*(rbx+0x18) == 0) goto loc_f257f;
+loc_f26e9:
+    rdi = *(rbx+0x10);
+    rax = rax << 4;
+    rbx = &[rax+rax*4];
+    // loop_head @ 0xf2700
+loc_f2700:
+    rax = sub_F2560(rdi, rsi);
+    if (rax != 0) goto loc_f287b;
+loc_f2713:
+    r14 = rdi + 0x50;
+    rax = sub_d2f30(*(rsi), rdi);
+    eax = 0;
+    rdi = rdi + 0x50;
+    rbx = rbx + 0xffffffb0;
+    if (rbx != 0) goto loc_f2700;
+loc_f272d:
+    goto loc_f287d;
+    rax = *(rcx+0x8);
+    rdx = 0x8000000000000000;
+    rdx = *(rcx+0x8);
+    eax = 2;
+    if (*(rcx+0x8) < 0) rax = rdx;
+    if (rax == 0) goto loc_f257f;
+loc_f2758:
+    rbx = rcx;
+    if (rax != 1) goto loc_f2868;
+loc_f2765:
+    rdi = *(rcx+0x28);
+    rax = sub_F2560(*(rcx+0x28), rsi);
+    if (rax != 0) goto loc_f287b;
+loc_f277c:
+    rax = sub_d2f30(*(rsi), rdi);
+    rax = *(rbx+0x20);
+    if (*(rbx+0x20) == 0) goto loc_f257f;
+loc_f2794:
+    rdi = *(rbx+0x18);
+    rax = rax << 4;
+    rbx = &[rax+rax*4];
+    // loop_head @ 0xf27a0
+loc_f27a0:
+    rax = sub_F2560(rdi, rsi);
+    if (rax != 0) goto loc_f287b;
+loc_f27b3:
+    r14 = rdi + 0x50;
+    rax = sub_d2f30(*(rsi), rdi);
+    eax = 0;
+    rdi = rdi + 0x50;
+    rbx = rbx + 0xffffffb0;
+    if (rbx != 0) goto loc_f27a0;
+loc_f27cd:
+    goto loc_f287d;
+    rax = *(rcx+0x18);
+    if (*(rcx+0x18) == 0) goto loc_f257f;
+loc_f27df:
+    rdi = *(rcx+0x10);
+    rax = rax << 5;
+    r14 = &[rax+rax*4];
+    // loop_head @ 0xf27f0
+loc_f27f0:
+    if (*(rdi) == 0xffffffff) goto loc_f280f;
+loc_f27f5:
+    rax = sub_F2560(rdi, rsi);
+    if (rax != 0) goto loc_f287b;
+loc_f2804:
+    rax = sub_d2f30(*(rsi), rdi);
+loc_f280f:
+    rbx = rdi + 0x50;
+    rax = sub_F2560(rdi + 0x50, rsi);
+    if (rax != 0) goto loc_f287b;
+loc_f2822:
+    rdi = rdi + 0xa0;
+    rax = sub_d2f30(*(rsi), rbx);
+    eax = 0;
+    r14 = r14 + 0xffffff60;
+    if (r14 != 0) goto loc_f27f0;
+loc_f283f:
+    goto loc_f287d;
+    rdi = *(rcx+0x8);
+loc_f2845:
+    rax = sub_F2560(rdi, rsi);
+    ecx = rax;
+    al = 1;
+    if (rax != 0) goto loc_f287d;
+loc_f2858:
+    rax = sub_d2f30(*(rsi), rdi);
+    goto loc_f257f;
+loc_f2868:
+    rdi = *(rcx+0x38);
+    rax = sub_F2560(*(rcx+0x38), rsi);
+    if (rax == 0) goto loc_f2887;
+    // loop_head @ 0xf287b
+loc_f287b:
+    al = 1;
+    // loop_head @ 0xf287d
+loc_f287d:
+    return rax;
+loc_f2887:
+    rax = sub_d2f30(*(rsi), rdi);
+    rax = *(rbx+0x30);
+    if (*(rbx+0x30) == 0) goto loc_f257f;
+loc_f289f:
+    rdi = *(rbx+0x28);
+    rax = rax << 4;
+}
+
+// RVA 0x40210 (99 insns, 23 blocks)
+pub unsafe fn sub_40210() -> i64 {
+    stack_10 = rdx;
+    stack_20 = movdqa(stack_20, xmm9);
+    stack_30 = movaps(stack_30, xmm8);
+    stack_40 = movdqa(stack_40, xmm7);
+    stack_50 = movdqa(stack_50, xmm6);
+    rsi = local_1e0;
+    rbx = local_1e8;
+    if (local_1e8 != 0) goto loc_402d2;
+    // loop_head @ 0x40258
+loc_40258:
+    if (local_1d8 == 0) goto loc_40276;
+loc_40262:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, rsi);
+loc_40276:
+    if (local_d0 == 0) goto loc_40298;
+loc_40280:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, local_220);
+loc_40298:
+    rax = sub_35480(&local_n38);
+    local_262 = 0;
+    xmm6 = movdqa(xmm6, stack_50);
+    xmm7 = movdqa(xmm7, stack_40);
+    xmm8 = movaps(xmm8, stack_30);
+    xmm9 = movdqa(xmm9, stack_20);
+    return rax;
+loc_402d2:
+    r14d = 0;
+    goto loc_402ec;
+    // loop_head @ 0x402e0
+loc_402e0:
+    r14++;
+    if (r14 + 1 == rbx) goto loc_40258;
+loc_402ec:
+    rax = &[r14+r14*8];
+    r15 = &[rsi+rax*8];
+    if (*(rsi+rax*8) == 0) goto loc_40313;
+loc_402fb:
+    rdi = *(r15+0x8);
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, *(r15+0x8));
+loc_40313:
+    rdi = *(r15+0x20);
+    r12 = *(r15+0x28);
+    if (*(r15+0x28) == 0) goto loc_40360;
+loc_40320:
+    r13 = rdi + 8;
+    goto loc_40339;
+    // loop_head @ 0x40330
+loc_40330:
+    r13 = r13 + 0x18;
+    r12--;
+    if (r12 == 0) goto loc_40360;
+loc_40339:
+    rax = *(r13);
+    [rax]--;
+    if ([rax] != 0) goto loc_40330;
+loc_40348:
+    rax = sub_2f30(*(r13));
+    goto loc_40330;
+loc_40360:
+    if (*(r15+0x18) == 0) goto loc_4037b;
+loc_40367:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, rdi);
+loc_4037b:
+    if (*(r15+0x40) == 2) goto loc_402e0;
+loc_40386:
+    rax = *(r15+0x30);
+    [rax]--;
+    if ([rax] != 0) goto loc_402e0;
+loc_40394:
+    rax = sub_2f30(*(r15+0x30));
+    goto loc_402e0;
+}
+
+// RVA 0x568840 (105 insns, 21 blocks)
+pub unsafe fn sub_568840() -> i64 {
+    r15 = rcx;
+    rsi = *(rcx+0x30);
+    if (*(rcx+0x30) == 0) goto loc_5688cb;
+loc_568865:
+    rdi = *(rsi+0x8);
+    rbx = *(rsi+0x10);
+    if (*(rsi+0x10) == 0) goto loc_56889d;
+loc_568872:
+    r14d = 0;
+    goto loc_568888;
+    // loop_head @ 0x568880
+loc_568880:
+    r14++;
+    if (rbx == r14 + 1) goto loc_56889d;
+loc_568888:
+    rax = *(rdi+r14*8);
+    [rax]--;
+    if ([rax] != 0) goto loc_568880;
+loc_568892:
+    rax = sub_4140(*(rdi+r14*8));
+    goto loc_568880;
+loc_56889d:
+    if (*(rsi) == 0) goto loc_5688b7;
+loc_5688a3:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, rdi);
+loc_5688b7:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, rsi);
+loc_5688cb:
+    rcx = *(r15+0x8);
+    local_n18 = r15;
+    rax = *(r15+0x10);
+    local_n20 = rax;
+    local_n10 = 0;
+    local_n8 = rcx;
+    // loop_head @ 0x5688f0
+loc_5688f0:
+    rax = local_n10;
+    if (local_n20 == local_n10) goto loc_568910;
+loc_5688fa:
+    rax++;
+    local_n10 = rax + 1;
+    rsi = rcx + 0x28;
+    rax = sub_568c80();
+    rcx = rcx + 0x28;
+    goto loc_5688f0;
+loc_568910:
+    rsi = local_n18;
+    if (*(rsi) == 0) goto loc_56892f;
+loc_56891a:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, local_n8);
+loc_56892f:
+    rcx = *(rsi+0x20);
+    rax = *(rsi+0x28);
+    local_n20 = rax;
+    local_n10 = 0;
+    local_n8 = rcx;
+    // loop_head @ 0x568950
+loc_568950:
+    rax = local_n10;
+    if (local_n20 == local_n10) goto loc_568970;
+loc_56895a:
+    rax++;
+    local_n10 = rax + 1;
+    rsi = rcx + 0x50;
+    rax = sub_566960();
+    rcx = rcx + 0x50;
+    goto loc_568950;
+loc_568970:
+    rax = local_n18;
+    if (*(rax+0x18) == 0) goto loc_56899d;
+loc_56897b:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rcx = rax;
+    edx = 0;
+    r8 = local_n8;
+    return KERNEL32.dll_HeapFree(); // tail call
+loc_56899d:
+    return rax;
+}
+
+// RVA 0x7db61f (57 insns, 5 blocks)
+pub unsafe fn sub_7DB61F() -> i64 {
+    if (rcx != 0xe) goto loc_7db628;
+loc_7db624:
+    [r14] = 1;
+loc_7db628:
+    al = 0;
+    goto loc_7db6ec;
+    stack_38 = 0;
+    rax = WS2_32.dll_Ordinal_10(rsi, 0x8004667e, rsp + 0x38);
+    rcx = *(rdi+0x28);
+    rax = r13;
+    stack_20 = 4;
+    [rcx] *= ;
+    rdx >>= 0x7;
+    rcx = rdx;
+    rcx = rdx >> 0x3f;
+    rdx = rdx + (rdx >> 0x3f);
+    rcx = *(rdi+0x20);
+    r8d = *(rcx) * 0x3e8;
+    edx += r8d;
+    stack_38 = edx;
+    rax = WS2_32.dll_Ordinal_21(rsi, 0xffff, 0x1006, rsp + 0x38);
+    rcx = *(rdi+0x38);
+    rax = r13;
+    stack_20 = 4;
+    [rcx] *= ;
+    rdx >>= 0x7;
+    rax = rdx;
+    rax = rdx >> 0x3f;
+    rdx = rdx + (rdx >> 0x3f);
+    rax = *(rdi+0x30);
+    r8d = *(rax) * 0x3e8;
+    edx += r8d;
+    stack_38 = edx;
+    rax = WS2_32.dll_Ordinal_21(rsi, 0xffff, 0x1005, rsp + 0x38);
+    rax = *(rdi+0x8);
+    [rax] = 0;
+    al = 1;
+loc_7db6ec:
+    rcx = stack_58;
+    rcx = stack_58 ^ rsp;
+    rax = sub_9c6e20();
+    return rax;
+}
+
+// RVA 0x94ef50 (66 insns, 16 blocks)
+pub unsafe fn sub_94EF50() -> i64 {
+    stack_8 = rbx;
+    eax = g_data_ca0278;
+    r8d = 0;
+    rdi = rcx;
+    if (*(rdx+0x8) == g_data_ca0278) r8 = rdx;
+    if (r8 != 0) goto loc_94f02a;
+loc_94ef76:
+    // loop_head @ 0x94ef80
+loc_94ef80:
+    eax = *(rdx+0x8);
+    ecx = 0;
+    if (g_data_ca0080 == g_data_ca0080) rcx = rdx;
+    if (rcx == 0) goto loc_94ef9a;
+loc_94ef94:
+    rdx = *(rcx+0x20);
+    goto loc_94f011;
+loc_94ef9a:
+    if (g_data_ca00f8 == g_data_ca00f8) rcx = rdx;
+    if (rcx == 0) goto loc_94efaf;
+loc_94efa9:
+    rdx = *(rcx+0x20);
+    goto loc_94f011;
+loc_94efaf:
+    if (g_data_ca0034 == g_data_ca0034) rcx = rdx;
+    if (rcx == 0) goto loc_94efc4;
+loc_94efbe:
+    rdx = *(rcx+0x20);
+    goto loc_94f011;
+loc_94efc4:
+    ebx = 0;
+    if (g_data_ca00fc == g_data_ca00fc) rbx = rdx;
+    if (rbx == 0) goto loc_94efe7;
+loc_94efd5:
+    rax = sub_94EF50(rdi, *(rbx+0x30));
+    rdx = *(rbx+0x40);
+    goto loc_94f011;
+loc_94efe7:
+    if (g_data_ca0028 == g_data_ca0028) rbx = rdx;
+    if (rbx == 0) goto loc_94f037;
+loc_94eff6:
+    eax = *(rbx+0x20);
+    eax = *(rbx+0x20) - 0xe;
+    if (*(rbx+0x20) - 0xe > 1) goto loc_94f037;
+loc_94f001:
+    rax = sub_94EF50(rdi, *(rbx+0x28));
+    rdx = *(rbx+0x30);
+loc_94f011:
+    eax = g_data_ca0278;
+    r8d = 0;
+    if (*(rdx+0x8) == g_data_ca0278) r8 = rdx;
+    if (r8 == 0) goto loc_94ef80;
+loc_94f02a:
+    rax = sub_94b870(rdi + 0x10, r8 + 0x20);
+loc_94f037:
+    rbx = stack_30;
+    return rax;
+}
+
+// RVA 0x4e05e0 (260 insns, 59 blocks)
+pub unsafe fn sub_4E05E0() -> i64 {
+    // loop_head @ 0x4e05e0
+    ebx = r8;
+    rsi = rdx;
+    rdi = rcx;
+    rax = *(rcx);
+    if (*(rcx) == 0) goto loc_4e0652;
+loc_4e05fb:
+    if (rax == 9) goto loc_4e0624;
+loc_4e0600:
+    if (rax != 0xb) goto loc_4e06e8;
+loc_4e0609:
+    rax = sub_4E05E0(*(rdi+0x8), rsi, rbx);
+    bpl = 1;
+    if (rax == 0) goto loc_4e066b;
+loc_4e061f:
+    goto loc_4e071c;
+loc_4e0624:
+    eax = *(rdi+0x28);
+    al = *(rdi+0x28) + 0xf3;
+    if (*(rdi+0x28) + 0xf3 > 1) goto loc_4e06fe;
+loc_4e0632:
+    rax = sub_4E05E0(*(rdi+0x8), rsi, rbx);
+    ecx = 0x10;
+    bpl = 1;
+    if (rax == 0) goto loc_4e068a;
+loc_4e064d:
+    goto loc_4e071c;
+loc_4e0652:
+    if (rbx == 0) goto loc_4e06f8;
+    // loop_head @ 0x4e065a
+loc_4e065a:
+    rax = *(rdi+0x10);
+    bpl = (*(rdi+0x10) == *(rsi+0x8));
+    goto loc_4e071c;
+    // loop_head @ 0x4e066b
+loc_4e066b:
+    bpl = 1;
+    r8b = 1;
+    rax = sub_4E05E0(*(rdi+0x10), rsi);
+    ecx = 0x18;
+    if (rax != 0) goto loc_4e071c;
+    // loop_head @ 0x4e068a
+loc_4e068a:
+    rdi = rdi + rcx;
+    rdi = *(rdi);
+    rax = *(rdi);
+    if (*(rdi) != 9) goto loc_4e06c0;
+loc_4e0699:
+    eax = *(rdi+0x28);
+    al = *(rdi+0x28) + 0xf3;
+    if (*(rdi+0x28) + 0xf3 >= 2) goto loc_4e06fc;
+loc_4e06a3:
+    bpl = 1;
+    r8b = 1;
+    rax = sub_4E05E0(*(rdi+0x8), rsi);
+    ecx = 0x10;
+    if (rax == 0) goto loc_4e068a;
+loc_4e06be:
+    goto loc_4e071c;
+loc_4e06c0:
+    if (rax != 0xb) goto loc_4e06dd;
+loc_4e06c5:
+    bpl = 1;
+    r8b = 1;
+    rax = sub_4E05E0(*(rdi+0x8), rsi);
+    if (rax == 0) goto loc_4e066b;
+loc_4e06db:
+    goto loc_4e071c;
+loc_4e06dd:
+    if (rax == 0) goto loc_4e065a;
+loc_4e06e6:
+    bl = 1;
+loc_4e06e8:
+    rcx = &g_data_b183dc;
+    rax = *(rcx+rax*4);
+    rax = *(rcx+rax*4) + &g_data_b183dc;
+    goto *(void*)(*(rcx+rax*4) + &g_data_b183dc); // indirect jump / switch table
+    // loop_head @ 0x4e06f8
+loc_4e06f8:
+    local_0 = 0;
+    goto loc_4e071c;
+loc_4e06fc:
+    bl = 1;
+loc_4e06fe:
+    rdi = *(rdi+0x10);
+    rax = sub_4E05E0(*(rdi+0x8), rsi, rbx);
+    bpl = 1;
+    if (rax == 0) goto loc_4e08ab;
+    // loop_head @ 0x4e071c
+loc_4e071c:
+    eax = rbp;
+    return rbp;
+    rax = sub_4E05E0(*(rdi+0x8), rsi, rbx);
+    bpl = 1;
+    if (rax != 0) goto loc_4e071c;
+loc_4e073f:
+    rax = sub_4E05E0(*(rdi+0x10), rsi, rbx);
+    if (rax != 0) goto loc_4e071c;
+loc_4e0752:
+    rdi = *(rdi+0x18);
+    goto loc_4e08ab;
+    rax = *(rdi+0x8);
+    rcx = 0x8000000000000000;
+    rcx = *(rdi+0x8);
+    eax = 2;
+    if (*(rdi+0x8) < 0) rax = rcx;
+    if (rax == 0) goto loc_4e06f8;
+loc_4e0781:
+    if (rax != 1) goto loc_4e0919;
+loc_4e078b:
+    rax = sub_4E05E0(*(rdi+0x28), rsi, rbx);
+    bpl = 1;
+    if (rax != 0) goto loc_4e071c;
+loc_4e07a5:
+    r14 = *(rdi+0x18);
+    rax = *(rdi+0x20);
+    r14 = *(rdi+0x18) + 0xffffffb0;
+    rax = *(rdi+0x20) << 4;
+    rdi = &[rax+rax*4];
+    // loop_head @ 0x4e07b9
+loc_4e07b9:
+    if (rdi == 0) goto loc_4e06f8;
+loc_4e07c2:
+    r14 = r14 + 0x50;
+    rdi = rdi + 0xffffffb0;
+    rax = sub_4E05E0(r14 + 0x50, rsi, rbx);
+    if (rax == 0) goto loc_4e07b9;
+loc_4e07dc:
+    goto loc_4e071c;
+    r14 = *(rdi+0x10);
+    rax = *(rdi+0x18);
+    rax = *(rdi+0x18) << 5;
+    rdi = &[rax+rax*4];
+    goto loc_4e0828;
+    // loop_head @ 0x4e0800
+loc_4e0800:
+    r14 = r14 + 0xa0;
+    rdi = rdi + 0xffffff60;
+    rax = sub_4E05E0(&[r14-0x50], rsi, rbx);
+    bpl = 1;
+    if (rax != 0) goto loc_4e071c;
+loc_4e0828:
+    if (rdi == 0) goto loc_4e06f8;
+loc_4e0831:
+    if (*(r14) == 0xffffffff) goto loc_4e0800;
+loc_4e0837:
+    rax = sub_4E05E0(r14, rsi, rbx);
+    if (rax == 0) goto loc_4e0800;
+loc_4e0849:
+    bpl = 1;
+    goto loc_4e071c;
+    rax = sub_4E05E0(*(rdi+0x20), rsi, rbx);
+    bpl = 1;
+    if (rax != 0) goto loc_4e071c;
+loc_4e086b:
+    r14 = *(rdi+0x10);
+    rax = *(rdi+0x18);
+    r14 = *(rdi+0x10) + 0xffffffb0;
+    rax = *(rdi+0x18) << 4;
+    rdi = &[rax+rax*4];
+    // loop_head @ 0x4e087f
+loc_4e087f:
+    if (rdi == 0) goto loc_4e06f8;
+loc_4e0888:
+    r14 = r14 + 0x50;
+    rdi = rdi + 0xffffffb0;
+    rax = sub_4E05E0(r14 + 0x50, rsi, rbx);
+    if (rax == 0) goto loc_4e087f;
+loc_4e08a2:
+    goto loc_4e071c;
+    rdi = *(rdi+0x8);
+loc_4e08ab:
+    rcx = rdi;
+    rdx = rsi;
+    r8d = rbx;
+    goto loc_4e05e0;
+    rax = sub_4E05E0(*(rdi+0x38), rsi, rbx);
+    bpl = 1;
+    if (rax != 0) goto loc_4e071c;
+loc_4e08dd:
+}
+
+// RVA 0x6a2750 (146 insns, 25 blocks)
+pub unsafe fn sub_6A2750() -> i64 {
+    stack_60 = movaps(stack_60, xmm7);
+    stack_50 = movaps(stack_50, xmm8);
+    stack_40 = movaps(stack_40, xmm9);
+    stack_30 = movaps(stack_30, xmm12);
+    ecx = g_data_c8a81c;
+    rax = gs:[0x58];
+    edx = 0x324;
+    rax = *(rax+rcx*8);
+    eax = *(rdx+rax);
+    if (g_data_c9fdd8 > *(rdx+rax)) goto loc_6a27c5;
+    // loop_head @ 0x6a2790
+loc_6a2790:
+    rax = &g_data_c9fde8;
+    // loop_head @ 0x6a2797
+loc_6a2797:
+    xmm7 = movaps(xmm7, stack_60);
+    xmm8 = movaps(xmm8, stack_50);
+    xmm9 = movaps(xmm9, stack_40);
+    xmm12 = movaps(xmm12, stack_30);
+    return rax;
+    // loop_head @ 0x6a27b4
+loc_6a27b4:
+    rax = sub_9C6E90(&g_data_c9fdd8);
+    rax = rbx;
+    goto loc_6a2797;
+loc_6a27c5:
+    rax = sub_9C6F00(&g_data_c9fdd8);
+    if (g_data_c9fdd7 != 0xffffffff) goto loc_6a2790;
+loc_6a27da:
+    stack_20 = 0x21718271;
+    stack_24 = 0xbbf80728;
+    stack_28 = 0x930dbb33;
+    rbx = &g_data_c9fde8;
+    if (g_data_c86407 < 6) goto loc_6a291b;
+loc_6a2806:
+    eax = "{{{{";
+    eax = g_data_b626f0;
+    xmm8 = movdqa(xmm8, [rip+0x4c2c2c]);
+    eax = g_data_b62880;
+    xmm1 = xorps(xmm1, xmm1);
+    eax = g_data_b632b0;
+    if (g_data_c86407 >= 6) goto loc_6a2885; // external branch
+loc_6a2855:
+    return rax;
+    local_0 = _rotl(local_0, 0xf5);
+    if (g_data_c86407 <= 6) goto loc_6a288b;
+loc_6a2863:
+    dl = rdx ^ rcx;
+    xmm2 = xorps(xmm2, xmm7);
+    if (dl >= 0) goto loc_6a289c; // external branch
+loc_6a286c:
+    return rax;
+    if (dl <= 0) goto loc_6a28a2; // external branch
+loc_6a287a:
+    bl = rbx ^ rcx;
+    xmm3 = paddb(xmm3, [rip+0x4c249c]);
+loc_6a288b:
+    xmm3 = paddb(xmm3, xmm2);
+    xmm3 = paddb(xmm3, xmm4);
+    xmm3 = paddb(xmm3, xmm9);
+    xmm3 = xorps(xmm3, xmm5);
+    eax = g_data_b62740;
+    eax = g_data_b626d0;
+    if (bl >= 0) goto loc_6a28f8; // external branch
+loc_6a28c8:
+    return rax;
+    local_0 = _rotl(local_0, 0xf5);
+    if (bl <= 0) goto loc_6a28fe;
+loc_6a28d6:
+    dl = rdx ^ rcx;
+    xmm2 = xorps(xmm2, xmm7);
+    if (dl >= 0) goto loc_6a290f; // external branch
+loc_6a28df:
+    return rax;
+    if (dl <= 0) goto loc_6a2915; // external branch
+loc_6a28ed:
+    bl = rbx ^ rcx;
+    xmm3 = paddb(xmm3, [rip+0x4c2429]);
+loc_6a28fe:
+    xmm3 = paddb(xmm3, xmm2);
+    xmm3 = paddb(xmm3, xmm4);
+    xmm3 = paddb(xmm3, xmm9);
+    xmm3 = xorps(xmm3, xmm5);
+    goto loc_6a27b4;
+loc_6a291b:
+    edx = 0;
+    // loop_head @ 0x6a2920
+loc_6a2920:
+    r9d = rdx;
+    r9d = rdx >> 2;
+    r9b = (rdx >> 2) & 7;
+    eax = rdx;
+    ecx = rdx * 0x7b;
+    cl = (rdx * 0x7b) + 0xd;
+    cl &= 0xf;
+    r8d = rdx * 0x1f;
+    r8b = (rdx * 0x1f) ^ 0x1a;
+    r8b += -0x13;
+    r8b += cl;
+    r8b += r9b;
+    r8b = (r8 + ((rdx >> 2) & 7)) ^ *(rsp+rdx+0x20);
+    [rbx+rdx] = r8b;
+    rdx++;
+    if (rdx + 1 < 8) goto loc_6a2920;
+loc_6a295c:
+    goto loc_6a27b4;
+}
+
+// RVA 0x33c890 (461 insns, 110 blocks)
+pub unsafe fn sub_33C890() -> i64 {
+    rsi = rcx;
+    r14 = *(rcx);
+    rax = *(rcx);
+    rax = *(rcx) - 0xd;
+    ebx = 0x13;
+    if (rax >= 0) rbx = rax;
+    rax = &[rbx-0x4];
+    if (&[rbx-0x4] > 0xa) goto loc_33cae2;
+loc_33c8cd:
+    rcx = &g_data_b1340c;
+    rax = *(rcx+rax*4);
+    rax = *(rcx+rax*4) + &g_data_b1340c;
+    goto *(void*)(*(rcx+rax*4) + &g_data_b1340c); // indirect jump / switch table
+    r15 = *(rsi+0x58);
+    cl = 1;
+    eax = 0;
+    cmpxchg([r15+0x8], cl);
+    if (0 != 0) goto loc_33cf6c;
+    // loop_head @ 0x33c8f1
+loc_33c8f1:
+    rax = *(r15+0x20);
+    rdi = 0xffffff70;
+    local_n8 = r15;
+    rdi = 0xffffff70 + *(r15+0x18);
+    rax = rax << 4;
+    r15 = &[rax+rax*8];
+    // loop_head @ 0x33c910
+loc_33c910:
+    if (r15 == 0) goto loc_33cb17;
+loc_33c919:
+    rdi = rdi + 0x90;
+    rax = sub_33C890(rdi + 0x90);
+    r15 = r15 + 0xffffff70;
+    if (rax == 0) goto loc_33c910;
+loc_33c934:
+    goto loc_33cb84;
+    r15 = *(rsi+0x58);
+    cl = 1;
+    eax = 0;
+    cmpxchg([r15+0x8], cl);
+    if (0 != 0) goto loc_33cf5e;
+    // loop_head @ 0x33c94d
+loc_33c94d:
+    rax = *(r15+0x20);
+    rdi = 0xffffff70;
+    local_n8 = r15;
+    rdi = 0xffffff70 + *(r15+0x18);
+    rax = rax << 4;
+    rcx = &[rax+rax*8];
+    // loop_head @ 0x33c970
+loc_33c970:
+    r15 = rcx;
+    if (rcx == 0) goto loc_33cac3;
+loc_33c97c:
+    rdi = rdi + 0x90;
+    rax = sub_33C890(rdi + 0x90);
+    rcx = &[r15-0x90];
+    if (rax == 0) goto loc_33c970;
+loc_33c997:
+    goto loc_33cac3;
+    r15 = *(rsi+0x58);
+    cl = 1;
+    eax = 0;
+    cmpxchg([r15+0x8], cl);
+    if (0 != 0) goto loc_33cf7a;
+    // loop_head @ 0x33c9b0
+loc_33c9b0:
+    rax = *(r15+0x20);
+    rdi = 0xffffff70;
+    local_n8 = r15;
+    rdi = 0xffffff70 + *(r15+0x18);
+    rax = rax << 4;
+    rcx = &[rax+rax*8];
+    // loop_head @ 0x33c9d0
+loc_33c9d0:
+    r15 = rcx;
+    if (rcx == 0) goto loc_33cac3;
+loc_33c9dc:
+    rdi = rdi + 0x90;
+    rax = sub_33C890(rdi + 0x90);
+    rcx = &[r15-0x90];
+    if (rax == 0) goto loc_33c9d0;
+loc_33c9f7:
+    goto loc_33cac3;
+    rax = *(rsi+0x8);
+    r15 = *(rax+0x100);
+    cl = 1;
+    eax = 0;
+    cmpxchg([r15+0x8], cl);
+    if (0 != 0) goto loc_33cf88;
+    // loop_head @ 0x33ca17
+loc_33ca17:
+    rax = *(r15+0x20);
+    rdi = 0xffffff70;
+    local_n8 = r15;
+    rdi = 0xffffff70 + *(r15+0x18);
+    rax = rax << 4;
+    rcx = &[rax+rax*8];
+    // loop_head @ 0x33ca40
+loc_33ca40:
+    r15 = rcx;
+    if (rcx == 0) goto loc_33cac3;
+loc_33ca48:
+    rdi = rdi + 0x90;
+    rax = sub_33C890(rdi + 0x90);
+    rcx = &[r15-0x90];
+    if (rax == 0) goto loc_33ca40;
+loc_33ca63:
+    goto loc_33cac3;
+    r15 = *(rsi+0x68);
+    cl = 1;
+    eax = 0;
+    cmpxchg([r15+0x8], cl);
+    if (0 != 0) goto loc_33cf96;
+    // loop_head @ 0x33ca79
+loc_33ca79:
+    rax = *(r15+0x20);
+    rdi = 0xffffff70;
+    local_n8 = r15;
+    rdi = 0xffffff70 + *(r15+0x18);
+    rax = rax << 4;
+    rcx = &[rax+rax*8];
+    // loop_head @ 0x33caa0
+loc_33caa0:
+    r15 = rcx;
+    if (rcx == 0) goto loc_33cac3;
+loc_33caa8:
+    rdi = rdi + 0x90;
+    rax = sub_33C890(rdi + 0x90);
+    rcx = &[r15-0x90];
+    if (rax == 0) goto loc_33caa0;
+loc_33cac3:
+    edx = 0;
+    dil = 1;
+    al = 1;
+    rcx = local_n8;
+    cmpxchg([rcx+0x8], dl);
+    if (0 != 0) goto loc_33cf47;
+loc_33cad9:
+    if (r15 != 0) goto loc_33cb9a;
+    // loop_head @ 0x33cae2
+loc_33cae2:
+    edi = 0;
+    if (rbx > 0x13) goto loc_33cb9a;
+loc_33caee:
+    eax = 0x8c996;
+    if (rbx >= 0x13) goto loc_33cba9;
+loc_33cafd:
+    rbx--;
+    rax = &g_data_b13438;
+    rcx = *(rax+rbx*4);
+    rcx = *(rax+rbx*4) + &g_data_b13438;
+    goto *(void*)(*(rax+rbx*4) + &g_data_b13438); // indirect jump / switch table
+    // loop_head @ 0x33cb10
+loc_33cb10:
+    edi = 0;
+    goto loc_33cb9a;
+loc_33cb17:
+    edx = 0;
+    dil = 1;
+    al = 1;
+    rcx = local_n8;
+    cmpxchg([rcx+0x8], dl);
+    if (0 != 0) goto loc_33cfb2;
+loc_33cb2d:
+    r15 = *(rsi+0x60);
+    eax = 0;
+    cmpxchg([r15+0x8], dil);
+    if (0 != 0) goto loc_33cfcd;
+    // loop_head @ 0x33cb3f
+loc_33cb3f:
+    rax = *(r15+0x20);
+    rdi = 0xffffff70;
+    local_n8 = r15;
+    rdi = 0xffffff70 + *(r15+0x18);
+    rax = rax << 4;
+    r15 = &[rax+rax*8];
+    // loop_head @ 0x33cb60
+loc_33cb60:
+    if (r15 == 0) goto loc_33cc06;
+}
+
+// RVA 0xa9ba30 (71 insns, 10 blocks)
+pub unsafe fn sub_A9BA30() -> i64 {
+    rsi = rcx;
+    r14 = r9;
+    r14 = r9 << 6;
+    r9 = r9 >> 0x3a;
+    al = (r9 != 0);
+    rcx = 0x7fffffffffffffc0;
+    cl = (r9 << 6 > 0x7fffffffffffffc0);
+    ebx = 1;
+    cl = rcx | rax;
+    if (cl == 0) goto loc_a9ba74;
+loc_a9ba67:
+    eax = 8;
+    r14d = 0;
+    goto loc_a9bb03;
+loc_a9ba74:
+    if (rdx == 0) goto loc_a9baca;
+loc_a9ba79:
+    r12 = rdx;
+    r15 = r8;
+    rax = sub_662d10(0, r14 + 0x40);
+    if (rax == 0) goto loc_a9baf6;
+loc_a9ba8f:
+    rdi = rax;
+    r8 = r12;
+    r8 = r12 << 6;
+    rdi = rax & 0xffffffc0;
+    [rdi+0x38] = rax;
+    rdi = (rax & 0xffffffc0) + 0x40;
+    rax = sub_a698e0((rax & 0xffffffc0) + 0x40, r15);
+    rbx = *(r15-0x8);
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, *(r15-0x8));
+    goto loc_a9bae9;
+loc_a9baca:
+    rax = sub_662d10(0, r14 + 0x40);
+    if (rax == 0) goto loc_a9baf6;
+loc_a9bada:
+    rdi = rax;
+    rdi = rax & 0xffffffc0;
+    [rdi+0x38] = rax;
+    rdi = (rax & 0xffffffc0) + 0x40;
+loc_a9bae9:
+    [rsi+0x8] = rdi;
+    eax = 0x10;
+    ebx = 0;
+    goto loc_a9bb03;
+loc_a9baf6:
+    [rsi+0x8] = 0x40;
+    eax = 0x10;
+loc_a9bb03:
+    [rsi+rax] = r14;
+    [rsi] = rbx;
+    return rax;
+}
+
+// RVA 0x93c370 (328 insns, 51 blocks)
+pub unsafe fn sub_93C370() -> i64 {
+    stack_18 = rbx;
+    stack_10 = rdx;
+    r12 = r9;
+    r15 = r8;
+    rbx = rdx;
+    rsi = rcx;
+    r14d = local_7f;
+    // loop_head @ 0x93c3b0
+loc_93c3b0:
+    rax = sub_94b080(rsi + 0x148, rbp + 0x67);
+    if (rax == 0) goto loc_93c3cf;
+loc_93c3c5:
+    ecx = *(rax);
+    if (*(rax) != 0) goto loc_93c48e;
+loc_93c3cf:
+    edx = *(rbx+0x8);
+    edi = 0;
+    if (g_data_ca0028 == g_data_ca0028) rdi = rbx;
+    if (rdi == 0) goto loc_93c43f;
+loc_93c3e3:
+    r8d = *(rdi+0x20);
+    eax = &[r8-0x8];
+    if (&[r8-0x8] > 7) goto loc_93c43f;
+loc_93c3f0:
+    r9 = &g_data_0;
+    ecx = *(r9+rax*4+0x93c7d4);
+    rcx = *(r9+rax*4+0x93c7d4) + &g_data_0;
+    goto *(void*)(*(r9+rax*4+0x93c7d4) + &g_data_0); // indirect jump / switch table
+    ecx = 0;
+    cl = (r8 == 0xe);
+    eax = r14;
+    if (r14 == rcx) goto loc_93c50f;
+loc_93c41b:
+    stack_20 = r14;
+    rax = sub_93C370(rsi, *(rdi+0x28), r15, r12);
+    rbx = *(rdi+0x30);
+    local_67 = rbx;
+    goto loc_93c3b0;
+loc_93c43f:
+    eax = 0;
+    if (g_data_ca04a4 == g_data_ca04a4) rax = rbx;
+    if (rax == 0) goto loc_93c46c;
+loc_93c450:
+    if (r15 != 0) goto loc_93c46c;
+loc_93c455:
+    if (*(rax+0x20) != r15) goto loc_93c46c;
+loc_93c45b:
+    r14b = r14 ^ 1;
+    rbx = *(rax+0x28);
+    local_67 = rbx;
+    goto loc_93c3b0;
+loc_93c46c:
+    eax = 0;
+    if (g_data_ca0080 == g_data_ca0080) rax = rbx;
+    if (rax == 0) goto loc_93c62c;
+loc_93c481:
+    rbx = *(rax+0x20);
+    local_67 = rbx;
+    goto loc_93c3b0;
+loc_93c48e:
+    if (rcx == 1) goto loc_93c4a2;
+loc_93c493:
+    if (rcx != 2) goto loc_93c49e;
+loc_93c498:
+    if (*(rax+0x8) == 0) goto loc_93c4a2;
+loc_93c49e:
+    al = 1;
+    goto loc_93c4a4;
+loc_93c4a2:
+    al = 0;
+loc_93c4a4:
+    if (rax != r14) goto loc_93c7ac;
+loc_93c4ad:
+    if (r15 == 0) goto loc_93c4c4;
+loc_93c4b2:
+    r9b = 1;
+    rax = sub_93db40(rsi, rbx, *(r15));
+loc_93c4c4:
+    rax = *(rsi);
+    rcx = *(rax+0x38);
+    rcx = *(rax+0x38) - *(rax+0x30);
+    rcx >>= 0x2;
+    local_5f = rcx;
+    rax = sub_94a980(r12, rbp + 0x5f);
+    rbx = *(rsi);
+    local_5f = 0x17;
+    rax = sub_826910(rbx + 0x30, rbp + 0x5f);
+    rax = sub_826910(rbx + 0x48, rbx + 0x1b8);
+    goto loc_93c7ac;
+loc_93c50f:
+    xmm0 = xorps(xmm0, xmm0);
+    local_n41 = movdqu(local_n41, xmm0);
+    local_n31 = 0;
+    al = (r14 == 0);
+    stack_20 = rax;
+    rax = sub_93C370(rsi, *(rdi+0x28), 0, &local_n41);
+    stack_20 = r14;
+    rax = sub_93C370(rsi, *(rdi+0x30), r15, r12);
+    rax = *(rsi);
+    r14 = *(rax+0x38);
+    r14 = *(rax+0x38) - *(rax+0x30);
+    r14 >>= 0x2;
+    rbx = local_n41;
+    r15 = local_n39;
+    if (local_n41 == local_n39) goto loc_93c58a;
+loc_93c56f:
+    // loop_head @ 0x93c570
+loc_93c570:
+    rax = sub_946b10(rsi, rdi, *(rbx), r14);
+    rbx = rbx + 8;
+    if (rbx + 8 != r15) goto loc_93c570;
+loc_93c58a:
+    rax = local_n41;
+    if (local_n41 == 0) goto loc_93c7ac;
+loc_93c597:
+    rdx = local_n31;
+    rdx = local_n31 - rax;
+    rdx = (local_n31 - rax) & 0xfffffff8;
+    if ((local_n31 - rax) & 0xfffffff8 < 0x1000) goto loc_93c5c6;
+loc_93c5ab:
+    rcx = *(rax-0x8);
+    rax = rax - *(rax-0x8);
+    rax = (rax - *(rax-0x8)) + 0xfffffff8;
+    if ((rax - *(rax-0x8)) + 0xfffffff8 > 0x1f) goto loc_93c7cd;
+loc_93c5c0:
+    rdx = rdx + 0x27;
+    goto loc_93c5c9;
+loc_93c5c6:
+    rcx = rax;
+loc_93c5c9:
+    rax = sub_9c6e40();
+    xmm0 = xorps(xmm0, xmm0);
+    local_n41 = movdqu(local_n41, xmm0);
+    local_n31 = 0;
+    goto loc_93c7ac;
+    if (r15 == 0) goto loc_93c605;
+loc_93c5e8:
+    r9b = (r14 != 0);
+    stack_20 = 0;
+    rax = sub_929ca0(*(rsi), 3, *(r15));
+loc_93c605:
+    r8b = (r14 == 0);
+    rax = sub_93bd50(rsi, rdi);
+    local_5f = rax;
+    rax = sub_893800(r12, rbp + 0x5f);
+    goto loc_93c7ac;
+loc_93c62c:
+    local_7 = rsi;
+    eax = *(rsi+0x6f4);
+    local_n51 = eax;
+    local_f = rax;
+    rdx = rbx;
+    rcx = rsi;
+    if (r15 == 0) goto loc_93c65d;
+loc_93c647:
+    edi = *(r15);
+    local_5f = dil;
+    r9b = 1;
+    rax = sub_93db40(rdi);
+    goto loc_93c665;
+loc_93c65d:
+    rax = sub_9403f0();
+    local_5f = rax;
+loc_93c665:
+    rcx = *(rsi);
+    rbx = *(rcx+0x38);
+    rbx = *(rcx+0x38) - *(rcx+0x30);
+    rbx >>= 0x2;
+    rcx = *(r12+0x10);
+    r15 = *(r12+0x8);
+    if (*(r12+0x8) == *(r12+0x10)) goto loc_93c691;
+loc_93c683:
+    [r15] = rbx;
+    [r12+0x8] += 0x8;
+    goto loc_93c76e;
+loc_93c691:
+    rdx = *(r12);
+    rax = r15;
+    rax = r15 - *(r12);
+    local_n49 = rax;
+}
+
+// RVA 0x24f780 (268 insns, 35 blocks)
+pub unsafe fn sub_24F780() -> i64 {
+    rdi = r9;
+    rsi = rcx;
+    rcx = local_98;
+    r14 = local_90;
+    local_n48 = rdx;
+    local_n40 = r8;
+    eax = 1;
+    if (r14 != 0) rax = r14;
+    if (r14 == 0) rcx = r14;
+    local_n58 = rdx;
+    local_n50 = r8;
+    local_n30 = rax;
+    local_n28 = rcx;
+    if (*(r9) != 9) goto loc_24f91c;
+loc_24f7e9:
+    eax = *(rdi+0x28);
+    al = *(rdi+0x28) + 0xf3;
+    if (*(rdi+0x28) + 0xf3 > 1) goto loc_24f91c;
+loc_24f7f7:
+    if (*(rsi) != 0) goto loc_24f91c;
+loc_24f801:
+    r15d = *(rsi+0x58);
+    eax = *(rsi+0x59);
+    ecx = 4;
+    if (*(rsi+0x58) == 0) rcx = rax;
+    rbx = *(rsi+0x28);
+    rax = *(rsi+0x38);
+    if (*(rsi+0x38) == 0) goto loc_24f84a;
+loc_24f823:
+    rax = rax(rbp, *(rsi+0x20));
+    rax = &[rbx+rbx*2];
+    rbx = local_10;
+    ecx = 0;
+    if (r15 != 0) rcx = rax;
+    rbx += -0x1;
+    rbx = rbx + rcx;
+    goto loc_24f84e;
+loc_24f84a:
+    rbx = rbx * rcx;
+loc_24f84e:
+    edx = 0;
+    eax = 0x78;
+    rax = 0x78 - rbx;
+    if (rax >= 0) rdx = rax;
+    rax = &local_n58;
+    local_0 = &local_n58;
+    local_8 = rdi;
+    rax = &local_n30;
+    local_10 = &local_n30;
+    rax = sub_250680(rsi, rbp);
+    dl = rdx | rax;
+    if ((rdx | rax & 1) != 0) goto loc_24f91c;
+loc_24f886:
+    rax = sub_496c0(rbp, rdi);
+    rax = local_0;
+    xmm0 = movups(xmm0, local_8);
+    local_n20 = movaps(local_n20, xmm0);
+    rcx = local_18;
+    local_n10 = rcx;
+    if (rax == 0xffffffff) goto loc_24f91c;
+loc_24f8ab:
+    local_0 = rax;
+    xmm0 = movaps(xmm0, local_n20);
+    local_8 = movups(local_8, xmm0);
+    rax = local_n10;
+    local_18 = rax;
+    rax = &local_n48;
+    local_n20 = &local_n48;
+    rax = &g_data_515530;
+    local_n18 = &g_data_515530;
+    rax = sub_515590(*(rsi+0x20), &g_data_adce60, &g_data_aff218, &local_n20);
+    if (rax == 0) goto loc_24f9b5;
+    // loop_head @ 0x24f8f6
+loc_24f8f6:
+    if (local_0 == 0) goto loc_24f915;
+loc_24f8fd:
+    rsi = local_8;
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, local_8);
+loc_24f915:
+    al = 1;
+    goto loc_24f9a1;
+loc_24f91c:
+    rax = &local_n48;
+    local_0 = &local_n48;
+    rbx = &g_data_515530;
+    local_8 = &g_data_515530;
+    rax = sub_515590(*(rsi+0x20), &g_data_adce60, &g_data_adbf78, rbp);
+    ecx = rax;
+    al = 1;
+    if (rax != 0) goto loc_24f9a1;
+loc_24f951:
+    r15b = (r14 == 0);
+    rax = sub_240d10(rsi, rdi, rdi);
+    r15b = r15 | rax;
+    if (r15b != 0) goto loc_24f9a1;
+loc_24f96b:
+    local_n20 = r14;
+    rax = local_98;
+    local_n18 = rax;
+    rax = &local_n20;
+    local_0 = &local_n20;
+    local_8 = rbx;
+    rax = sub_515590(*(rsi+0x20), &g_data_adce60, &g_data_adbfb0, rbp);
+    // loop_head @ 0x24f9a1
+loc_24f9a1:
+    return rax;
+loc_24f9b5:
+    [rsi+0x28]++;
+    rdi = local_8;
+    rax = local_10;
+    rax = local_10 << 4;
+    rax = (local_10 << 4) + local_8;
+    local_n38 = rax;
+    ebx = 0;
+    // loop_head @ 0x24f9d0
+loc_24f9d0:
+    if (rdi == local_n38) goto loc_24faa9;
+loc_24f9da:
+    r15 = *(rdi);
+    r12d = *(rdi+0x8);
+    if (*(rsi+0x18) != 4) goto loc_24f9fd;
+loc_24f9e8:
+    [rsi+0x18] = 1;
+    rax = sub_2477c0(rsi);
+    if (rax != 0) goto loc_24f8f6;
+loc_24f9fd:
+    r13 = *(rsi+0x20);
+    rdx = *(r13+0x10);
+    if (*(r13) == *(r13+0x10)) goto loc_24fa82;
+    // loop_head @ 0x24fa0b
+loc_24fa0b:
+    rax = *(r13+0x8);
+    [rax+rdx] = 0xa;
+    rdx++;
+    [r13+0x10] = rdx + 1;
+    rax = sub_2478e0(rsi);
+    if (rbx == 0) goto loc_24fa5f;
+loc_24fa28:
+    rax = rbp + 0x18;
+    local_n20 = rbp + 0x18;
+    rax = &g_data_23eda0;
+    local_n18 = &g_data_23eda0;
+    rax = sub_515590(*(rsi+0x20), &g_data_adce60, &g_data_adbf78, &local_n20);
+    if (rax != 0) goto loc_24f8f6;
+loc_24fa5f:
+    rax = sub_250820(rsi, r15, r12);
+    rdi = rdi + 0x10;
+    rbx++;
+    if (rax == 0) goto loc_24f9d0;
+loc_24fa7d:
+    goto loc_24f8f6;
+loc_24fa82:
+    stack_20 = 1;
+    rax = sub_a83ed0(r13, 1, 1);
+    rdx = *(r13+0x10);
+    goto loc_24fa0b;
+loc_24faa9:
+    [rsi+0x28]--;
+    if (r14 == 0) goto loc_24fb3c;
+loc_24fab6:
+    local_n30 = r14;
+    rax = local_98;
+    local_n28 = rax;
+    if (*(rsi+0x18) != 4) goto loc_24fae0;
+loc_24facb:
+    [rsi+0x18] = 1;
+    rax = sub_2477c0(rsi);
+    if (rax != 0) goto loc_24f8f6;
+loc_24fae0:
+    rdi = *(rsi+0x20);
+    rdx = *(rdi+0x10);
+    if (*(rdi) == *(rdi+0x10)) goto loc_24fb62;
+    // loop_head @ 0x24faed
+loc_24faed:
+    rax = *(rdi+0x8);
+    [rax+rdx] = 0xa;
+    rdx++;
+    [rdi+0x10] = rdx + 1;
+    rax = sub_2478e0(rsi);
+}
+
+// RVA 0x9c8a30 (299 insns, 43 blocks)
+pub unsafe fn sub_9C8A30() -> i64 {
+    stack_10 = rbx;
+    stack_18 = rsi;
+    stack_20 = rdi;
+    rax = g_data_c86440;
+    rax = g_data_c86440 ^ rsp;
+    local_30 = g_data_c86440 ^ rsp;
+    r13 = rcx;
+    stack_28 = r9;
+    rcx = &g_data_b2381c;
+    stack_24 = r8;
+    r10d = 0;
+    rsi = &g_data_b2381c;
+    r12d = r8;
+    r15d = rdx;
+    edi = 0;
+    r14 = 0xffffffff;
+    // loop_head @ 0x9c8a90
+loc_9c8a90:
+    ebx = 0;
+    if (rdi == 0) goto loc_9c8ac6;
+    // loop_head @ 0x9c8a97
+loc_9c8a97:
+    eax = *(rsi);
+    if (*(rsi) != *(rcx+rbx*2)) goto loc_9c8abe;
+loc_9c8aa0:
+    rax = sub_8abc80(" entry(%04x,%zu) is duplicated at %zu\\n", rax, rbx, rdi);
+    r10d = r14;
+    rcx = &g_data_b2381c;
+loc_9c8abe:
+    rbx++;
+    if (rbx + 1 < rdi) goto loc_9c8a97;
+loc_9c8ac6:
+    rdi++;
+    rsi = &[rcx+rdi*2];
+    if (*(rcx+rdi*2) != 0) goto loc_9c8a90;
+loc_9c8ad4:
+    if (r10 == 0) goto loc_9c8aef;
+loc_9c8ad9:
+    rax = sub_8abc80("ssl_preset_suiteb_sig_algs has duplicated entries\\n");
+    eax = 0xffffff92;
+    goto loc_9c8fa3;
+loc_9c8aef:
+    ecx = 0;
+    rdx = &g_data_b23808;
+    edi = 0;
+    rsi = &g_data_b23808;
+    // loop_head @ 0x9c8b00
+loc_9c8b00:
+    ebx = 0;
+    if (rdi == 0) goto loc_9c8b36;
+    // loop_head @ 0x9c8b07
+loc_9c8b07:
+    eax = *(rsi);
+    if (*(rsi) != *(rdx+rbx*2)) goto loc_9c8b2e;
+loc_9c8b10:
+    rax = sub_8abc80(" entry(%04x,%zu) is duplicated at %zu\\n", rax, rbx, rdi);
+    ecx = r14;
+    rdx = &g_data_b23808;
+loc_9c8b2e:
+    rbx++;
+    if (rbx + 1 < rdi) goto loc_9c8b07;
+loc_9c8b36:
+    rdi++;
+    rsi = &[rdx+rdi*2];
+    if (*(rdx+rdi*2) != 0) goto loc_9c8b00;
+loc_9c8b44:
+    if (rcx == 0) goto loc_9c8b5e;
+loc_9c8b48:
+    rax = sub_8abc80("ssl_preset_default_sig_algs has duplicated entries\\n");
+    eax = 0xffffff92;
+    goto loc_9c8fa3;
+loc_9c8b5e:
+    ecx = 0;
+    r14 = &g_data_c865ac;
+    edi = 0;
+    if (g_data_c865ac == 0) goto loc_9c8bd4;
+loc_9c8b72:
+    rsi = r14;
+    // loop_head @ 0x9c8b75
+loc_9c8b75:
+    ebx = 0;
+    if (rdi == 0) goto loc_9c8bab;
+loc_9c8b7c:
+    // loop_head @ 0x9c8b80
+loc_9c8b80:
+    eax = *(rsi);
+    if (*(rsi) != *(r14+rbx*2)) goto loc_9c8ba3;
+loc_9c8b8a:
+    rax = sub_8abc80(" entry(%04x,%zu) is duplicated at %zu\\n", rax, rbx, rdi);
+    ecx = 0xffffffff;
+loc_9c8ba3:
+    rbx++;
+    if (rbx + 1 < rdi) goto loc_9c8b80;
+loc_9c8bab:
+    rdi++;
+    rsi = &[r14+rdi*2];
+    if (*(r14+rdi*2) != 0) goto loc_9c8b75;
+loc_9c8bba:
+    if (rcx == 0) goto loc_9c8bd4;
+loc_9c8bbe:
+    rax = sub_8abc80("ssl_tls12_preset_suiteb_sig_algs has duplicated entries\\n");
+    eax = 0xffffff92;
+    goto loc_9c8fa3;
+loc_9c8bd4:
+    rsi = &g_data_c86598;
+    rax = sub_9cdfe0(&g_data_c86598);
+    if (rax == 0) goto loc_9c8bfd;
+loc_9c8be7:
+    rax = sub_8abc80("ssl_tls12_preset_default_sig_algs has duplicated entries\\n");
+    eax = 0xffffff92;
+    goto loc_9c8fa3;
+loc_9c8bfd:
+    [r13+0x8] = r15;
+    [r13+0x9] = r12;
+    if (r15 != 0) goto loc_9c8c1c;
+loc_9c8c0a:
+    eax = *(r13+0x11);
+    al = *(r13+0x11) & 0xfd;
+    [r13+0xa] = 2;
+    al = rax | 1;
+    [r13+0x11] = rax | 1;
+loc_9c8c1c:
+    [r13+0xd] = 0x8d480101;
+    eax = rax + 0x5446;
+    [r13+0x90] = rax + 0x5446;
+    ebx = 1;
+    [r13+0xf] = 1;
+    rax = &g_data_9ce070;
+    [r13+0x98] = &g_data_9ce070;
+    eax = 0;
+    [r13+0x14] = 0xc7410001;
+    al += bpl;
+    eax = bpl + *(rax);
+    [rcx-0x39] += al;
+    [rax] += al;
+    [rax] += al;
+    [r13+0x15c] = 0x10;
+    [r13+0x160] = rax;
+    rax = 0xffffffff;
+    [r13+0x162] = 0xffffffff;
+    [r13+0x166] = 0xffffffff;
+    if (r15 != 1) goto loc_9c8ed1;
+loc_9c8c9a:
+    stack_30 = rax;
+    stack_38 = 0xa2da0fc9;
+    stack_3c = 0x34c26821;
+    stack_40 = 0x8b62c6c4;
+    stack_44 = 0xd11cdc80;
+    stack_48 = 0x84e0229;
+    stack_4c = 0x74cc678a;
+    stack_50 = 0xa6be0b02;
+    stack_54 = 0x229b133b;
+    stack_58 = 0x79084a51;
+    stack_5c = 0xdd04348e;
+    stack_60 = 0xb31995ef;
+    stack_64 = 0x1b433acd;
+    stack_68 = 0x6d0a2b30;
+    stack_6c = 0x37145ff2;
+    stack_70 = 0x6d35e14f;
+    stack_74 = 0x45c2516d;
+    stack_78 = 0x76b585e4;
+    stack_7c = 0xc67e5e62;
+    local_n80 = 0xe9424cf4;
+    local_n7c = 0x6bed37a6;
+    local_n78 = 0xb65cff0b;
+    local_n74 = 0xedb706f4;
+    local_n70 = 0xfb6b38ee;
+    local_n6c = 0xa59f895a;
+    local_n68 = 0x11249fae;
+    local_n64 = 0xe61f4b7c;
+    local_n60 = 0x51662849;
+    local_n5c = 0x3d5be4ec;
+    local_n58 = 0xb87c00c2;
+    local_n54 = 0x5bf63a1;
+    local_n50 = 0x3648da98;
+    local_n4c = 0x9ad3551c;
+    local_n48 = 0xa83f1669;
+    local_n44 = 0x5fcf24fd;
+    local_n40 = 0x235d6583;
+    local_n3c = 0x96ada3dc;
+}
+
+// RVA 0x87d90 (54 insns, 3 blocks)
+pub unsafe fn sub_87D90() -> i64 {
+    stack_10 = rdx;
+    stack_40 = movdqa(stack_40, xmm15);
+    stack_50 = movdqa(stack_50, xmm14);
+    stack_60 = movdqa(stack_60, xmm13);
+    stack_70 = movdqa(stack_70, xmm12);
+    stack_80 = movdqa(stack_80, xmm11);
+    stack_90 = movdqa(stack_90, xmm10);
+    stack_a0 = movdqa(stack_a0, xmm9);
+    stack_b0 = movdqa(stack_b0, xmm8);
+    stack_c0 = movdqa(stack_c0, xmm7);
+    stack_d0 = movdqa(stack_d0, xmm6);
+    eax = local_1ac;
+    al = ~al;
+    cl = (local_248 != 0);
+    if ((~local_1ac & rcx) == 0) goto loc_87e35;
+loc_87e1d:
+    rax = KERNEL32.dll_GetProcessHeap();
+    rax = KERNEL32.dll_HeapFree(rax, 0, local_268);
+loc_87e35:
+    local_287 = 0;
+    local_286 = 0;
+    xmm6 = movdqa(xmm6, stack_d0);
+    xmm7 = movdqa(xmm7, stack_c0);
+    xmm8 = movdqa(xmm8, stack_b0);
+    xmm9 = movdqa(xmm9, stack_a0);
+    xmm10 = movdqa(xmm10, stack_90);
+    xmm11 = movdqa(xmm11, stack_80);
+    xmm12 = movdqa(xmm12, stack_70);
+    xmm13 = movdqa(xmm13, stack_60);
+    xmm14 = movdqa(xmm14, stack_50);
+    xmm15 = movdqa(xmm15, stack_40);
+    return rax;
+}
+
+// RVA 0x3a4cc0 (217 insns, 43 blocks)
+pub unsafe fn sub_3A4CC0() -> i64 {
+    rbx = rdx;
+    rsi = rcx;
+    rax = *(rcx+0x8);
+    r8 = *(rcx+0x10);
+    rcx = *(rdx);
+    if (*(rdx) == 0) goto loc_3a4d41;
+loc_3a4ced:
+    local_n9 = 0;
+    rdx = &local_n9;
+    local_n28 = &local_n9;
+    local_n20 = rax;
+    local_n18 = r8;
+    rax = &[rcx-0x1];
+    rdx = &g_data_b145b0;
+    rax = *(rdx+rax*4);
+    rax = *(rdx+rax*4) + &g_data_b145b0;
+    goto *(void*)(*(rdx+rax*4) + &g_data_b145b0); // indirect jump / switch table
+    rax = sub_3A4CC0(&local_n28, *(rbx+0x8));
+    ecx = 0x10;
+    if (rax == 0) goto loc_3a4dc1;
+    // loop_head @ 0x3a4d2f
+loc_3a4d2f:
+    rax = sub_3A4CC0(&local_n28, *(rbx+rcx));
+    goto loc_3a4dc1;
+loc_3a4d41:
+    rcx = *(rbx+0x10);
+    if (*(rbx+0x10) != *(rax+0x8)) goto loc_3a4dbd;
+loc_3a4d4b:
+    rax = *(r8);
+    [r8] = 0xffffffff;
+    local_n48 = rax;
+    if (rax == 0xffffffff) goto loc_3a4feb;
+loc_3a4d63:
+    rax = rbx + 8;
+    local_n40 = rbx + 8;
+    r8 = r8 + 8;
+    local_n38 = r8 + 8;
+    local_n30 = rbx;
+    rax = sub_4190(rbx);
+    rax = local_n48;
+    rcx = rbx;
+    [rcx] = rax;
+    rdx = r8 + 8;
+    rax = *(rdx+0x40);
+    rcx = rbx + 8;
+    [rcx+0x40] = rax;
+    xmm0 = movups(xmm0, [rdx]);
+    xmm1 = movups(xmm1, [rdx+0x10]);
+    xmm2 = movups(xmm2, [rdx+0x20]);
+    xmm3 = movups(xmm3, [rdx+0x30]);
+    [rcx+0x30] = movups([rcx+0x30], xmm3);
+    [rcx+0x20] = movups([rcx+0x20], xmm2);
+    [rcx+0x10] = movups([rcx+0x10], xmm1);
+    [rcx] = movups([rcx], xmm0);
+    al = 1;
+    goto loc_3a4dc5;
+loc_3a4dbd:
+    local_n9 = 0;
+    // loop_head @ 0x3a4dc1
+loc_3a4dc1:
+    eax = local_n9;
+loc_3a4dc5:
+    rcx = *(rsi);
+    [rcx] = rax;
+    al = rax ^ 1;
+    return rax ^ 1;
+    rdi = *(rbx+0x10);
+    rax = *(rbx+0x18);
+    rax = *(rbx+0x18) << 5;
+    r14 = &[rax+rax*4];
+    rbx = &local_n28;
+    goto loc_3a4e0e;
+    // loop_head @ 0x3a4df0
+loc_3a4df0:
+    rdi = rdi + 0xa0;
+    r14 = r14 + 0xffffff60;
+    rax = sub_3A4CC0(rbx, &[rdi-0x50]);
+    if (rax == 0) goto loc_3a4dc1;
+loc_3a4e0e:
+    if (r14 == 0) goto loc_3a4dc1;
+loc_3a4e13:
+    if (*(rdi) == 0xffffffff) goto loc_3a4df0;
+loc_3a4e18:
+    rax = sub_3A4CC0(rbx, rdi);
+    if (rax != 0) goto loc_3a4df0;
+loc_3a4e27:
+    goto loc_3a4dc1;
+    rax = *(rbx+0x8);
+    rcx = 0x8000000000000000;
+    rcx = *(rbx+0x8);
+    eax = 2;
+    if (*(rbx+0x8) < 0) rax = rcx;
+    if (rax == 0) goto loc_3a4dc1;
+loc_3a4e4f:
+    if (rax != 1) goto loc_3a4f99;
+loc_3a4e59:
+    rax = sub_3A4CC0(&local_n28, *(rbx+0x28));
+    if (rax == 0) goto loc_3a4dc1;
+loc_3a4e6e:
+    rdi = *(rbx+0x18);
+    rax = *(rbx+0x20);
+    rdi = *(rbx+0x18) + 0xffffffb0;
+    rax = *(rbx+0x20) << 4;
+    r14 = &[rax+rax*4];
+    rbx = &local_n28;
+    // loop_head @ 0x3a4e86
+loc_3a4e86:
+    if (r14 == 0) goto loc_3a4dc1;
+loc_3a4e8f:
+    rdi = rdi + 0x50;
+    r14 = r14 + 0xffffffb0;
+    rax = sub_3A4CC0(rbx, rdi + 0x50);
+    if (rax != 0) goto loc_3a4e86;
+loc_3a4ea6:
+    goto loc_3a4dc1;
+    rax = sub_3A4CC0(&local_n28, *(rbx+0x38));
+    if (rax == 0) goto loc_3a4dc1;
+loc_3a4ec0:
+    rdi = *(rbx+0x28);
+    rax = *(rbx+0x30);
+    rdi = *(rbx+0x28) + 0xffffffb0;
+    rax = *(rbx+0x30) << 4;
+    r14 = &[rax+rax*4];
+    rbx = &local_n28;
+    // loop_head @ 0x3a4ee0
+loc_3a4ee0:
+    if (r14 == 0) goto loc_3a4dc1;
+loc_3a4ee9:
+    rdi = rdi + 0x50;
+    r14 = r14 + 0xffffffb0;
+    rax = sub_3A4CC0(rbx, rdi + 0x50);
+    if (rax != 0) goto loc_3a4ee0;
+loc_3a4f00:
+    goto loc_3a4dc1;
+    rax = sub_3A4CC0(&local_n28, *(rbx+0x20));
+    if (rax == 0) goto loc_3a4dc1;
+loc_3a4f1a:
+    rdi = *(rbx+0x10);
+    rax = *(rbx+0x18);
+    rdi = *(rbx+0x10) + 0xffffffb0;
+    rax = *(rbx+0x18) << 4;
+    r14 = &[rax+rax*4];
+    rbx = &local_n28;
+    // loop_head @ 0x3a4f40
+loc_3a4f40:
+    if (r14 == 0) goto loc_3a4dc1;
+loc_3a4f49:
+    rdi = rdi + 0x50;
+    r14 = r14 + 0xffffffb0;
+    rax = sub_3A4CC0(rbx, rdi + 0x50);
+    if (rax != 0) goto loc_3a4f40;
+loc_3a4f60:
+    goto loc_3a4dc1;
+    rax = sub_3A4CC0(&local_n28, *(rbx+0x8));
+    if (rax == 0) goto loc_3a4dc1;
+loc_3a4f7a:
+    rax = sub_3A4CC0(&local_n28, *(rbx+0x10));
+    ecx = 0x18;
+    if (rax != 0) goto loc_3a4d2f;
+loc_3a4f94:
+    goto loc_3a4dc1;
+loc_3a4f99:
+    rax = sub_3A4CC0(&local_n28, *(rbx+0x38));
+    if (rax == 0) goto loc_3a4dc1;
+loc_3a4fae:
+    rdi = *(rbx+0x28);
+    rax = *(rbx+0x30);
+    rdi = *(rbx+0x28) + 0xffffffb0;
+    rax = *(rbx+0x30) << 4;
+    r14 = &[rax+rax*4];
+    rbx = &local_n28;
+    // loop_head @ 0x3a4fc6
+loc_3a4fc6:
+    if (r14 == 0) goto loc_3a4dc1;
+loc_3a4fcf:
+    rdi = rdi + 0x50;
+    r14 = r14 + 0xffffffb0;
+    rax = sub_3A4CC0(rbx, rdi + 0x50);
+    if (rax != 0) goto loc_3a4fc6;
+loc_3a4fe6:
+}
+
+// RVA 0x9c66f0 (207 insns, 44 blocks)
+pub unsafe fn sub_9C66F0() -> i64 {
+    rax = g_data_c86440;
+    rax = g_data_c86440 ^ rbp;
+    local_0 = g_data_c86440 ^ rbp;
+    rdi = r9;
+    rsi = r8;
+    r15d = rdx;
+    r13 = rcx;
+    if (r9 <= 0) goto loc_9c6739;
+loc_9c6725:
+    rax = sub_a4c610(r8, rdi);
+    edi = rax + 1;
+    if (rax < rdi) goto loc_9c6739;
+loc_9c6737:
+    edi = rax;
+loc_9c6739:
+    edx = 1;
+    r12d = local_90;
+    eax = 9;
+    if (local_98 != 0) edx = eax;
+    ebx = 0;
+    stack_28 = 0;
+    stack_20 = 0;
+    rax = KERNEL32.dll_MultiByteToWideChar(r12, rsi, rdi);
+    r14 = rax;
+    if (rax == 0) goto loc_9c6826;
+loc_9c6779:
+    rcx = r14;
+    r8d = rbx;
+    rcx = r14 + r14;
+    rdx = r14 + r14 + 0x10;
+    if (r14 + r14 + 0x10 > r14 + r14) r8 = rdx;
+    if (r8 == 0) goto loc_9c6826;
+loc_9c6796:
+    rcx = 0xffffffffffffff0;
+    if (r8 > 0x400) goto loc_9c67d3;
+loc_9c67a9:
+    rax = r8 + 0xf;
+    if (r8 + 0xf > r8) goto loc_9c67b5;
+loc_9c67b2:
+    rax = rcx;
+loc_9c67b5:
+    rax = rax & 0xfffffff0;
+    rax = sub_9c7ce0();
+    rbx = rsp + 0x50;
+    if (rsp + 0x50 == 0) goto loc_9c6826;
+loc_9c67cb:
+    [rbx] = 0xcccc;
+    goto loc_9c67e9;
+loc_9c67d3:
+    rax = sub_a43420(r8);
+    rbx = rax;
+    if (rax == 0) goto loc_9c67ed;
+loc_9c67e3:
+    [rax] = 0xdddd;
+loc_9c67e9:
+    rbx = rbx + 0x10;
+loc_9c67ed:
+    if (rbx == 0) goto loc_9c6826;
+loc_9c67f2:
+    stack_28 = r14;
+    stack_20 = rbx;
+    rax = KERNEL32.dll_MultiByteToWideChar(r12, 1, rsi, rdi);
+    if (rax != 0) goto loc_9c6845;
+    // loop_head @ 0x9c6814
+loc_9c6814:
+    rcx = &[rbx-0x10];
+    if (*(rbx-0x10) != 0xdddd) goto loc_9c6826;
+loc_9c6821:
+    rax = sub_a40080();
+loc_9c6826:
+    eax = 0;
+    // loop_head @ 0x9c6828
+loc_9c6828:
+    rcx = local_0;
+    rcx = local_0 ^ rbp;
+    rax = sub_9c6e20();
+    return rax;
+loc_9c6845:
+    edi = 0;
+    stack_40 = 0;
+    stack_38 = 0;
+    stack_30 = 0;
+    stack_28 = 0;
+    stack_20 = 0;
+    rax = KERNEL32.dll_LCMapStringEx(r13, r15, rbx, r14);
+    rsi = rax;
+    if (rax == 0) goto loc_9c6814;
+loc_9c6878:
+    if (rax >= 0) goto loc_9c68cb;
+loc_9c687f:
+    eax = local_88;
+    if (local_88 == 0) goto loc_9c69d6;
+loc_9c688d:
+    if (rsi > rax) goto loc_9c69d6;
+loc_9c6895:
+    stack_40 = rdi;
+    stack_38 = rdi;
+    stack_30 = rdi;
+    stack_28 = rax;
+    rax = local_80;
+    stack_20 = rax;
+    rax = KERNEL32.dll_LCMapStringEx(r13, r15, rbx, r14);
+    goto loc_9c69d6;
+loc_9c68cb:
+    rax = rsi;
+    rdx = rdi;
+    rax = rsi + rsi;
+    rcx = rsi + rsi + 0x10;
+    if (rsi + rsi + 0x10 > rsi + rsi) rdx = rcx;
+    if (rdx == 0) goto loc_9c69d6;
+loc_9c68e8:
+    if (rdx > 0x400) goto loc_9c6926;
+loc_9c68f1:
+    rax = rdx + 0xf;
+    if (rdx + 0xf > rdx) goto loc_9c6904;
+loc_9c68fa:
+    rax = 0xffffffffffffff0;
+loc_9c6904:
+    rax = rax & 0xfffffff0;
+    rax = sub_9c7ce0();
+    rdi = rsp + 0x50;
+    if (rsp + 0x50 == 0) goto loc_9c69d6;
+loc_9c691e:
+    [rdi] = 0xcccc;
+    goto loc_9c693c;
+loc_9c6926:
+    rax = sub_a43420(rdx);
+    rdi = rax;
+    if (rax == 0) goto loc_9c6940;
+loc_9c6936:
+    [rax] = 0xdddd;
+loc_9c693c:
+    rdi = rdi + 0x10;
+loc_9c6940:
+    if (rdi == 0) goto loc_9c69d6;
+loc_9c6949:
+    eax = 0;
+    stack_40 = 0;
+    stack_38 = 0;
+    stack_30 = 0;
+    stack_28 = rsi;
+    stack_20 = rdi;
+    rax = KERNEL32.dll_LCMapStringEx(r13, r15, rbx, r14);
+    if (rax == 0) goto loc_9c69c4;
+loc_9c6979:
+    eax = local_88;
+    edx = 0;
+    r9d = rsi;
+    r8 = rdi;
+    if (local_88 != 0) goto loc_9c699d;
+loc_9c698b:
+    eax = 0;
+    stack_38 = 0;
+    stack_30 = 0;
+    stack_28 = 0;
+    goto loc_9c69b4;
+loc_9c699d:
+    ecx = 0;
+    stack_38 = 0;
+    stack_30 = 0;
+    stack_28 = rax;
+    rax = local_80;
+loc_9c69b4:
+    stack_20 = rax;
+    rax = KERNEL32.dll_WideCharToMultiByte(r12);
+    esi = rax;
+loc_9c69c4:
+    rcx = &[rdi-0x10];
+    if (*(rdi-0x10) != 0xdddd) goto loc_9c69d6;
+loc_9c69d1:
+    rax = sub_a40080();
+loc_9c69d6:
+    rcx = &[rbx-0x10];
+    if (*(rbx-0x10) != 0xdddd) goto loc_9c69e8;
+loc_9c69e3:
+    rax = sub_a40080();
+loc_9c69e8:
+    eax = rsi;
+    goto loc_9c6828;
+}
+
+// RVA 0x9cac10 (185 insns, 32 blocks)
+pub unsafe fn sub_9CAC10() -> i64 {
+    stack_18 = rbx;
+    stack_20 = rbp;
+    rax = *(rcx+0x70);
+    rbx = rcx;
+    edi = 0;
+    ecx = *(rax+0x2);
+    if (*(rax+0x2) != 3) goto loc_9cac38;
+loc_9cac31:
+    rax = *(rbx);
+    ecx = *(rax+0xa);
+loc_9cac38:
+    rax = "=> parse certificate";
+    stack_40 = rsi;
+    stack_20 = &g_data_b246b0;
+    stack_48 = r14;
+    rax = sub_9eb010(rbx, 2, &g_data_b23d30, 0x1f1a);
+    rax = *(rbx+0x70);
+    rcx = *(rax+0x10);
+    edx = *(rcx+0x12);
+    eax = &[rdx-0x1];
+    if (&[rdx-0x1] > 9) goto loc_9cacb2;
+loc_9cac7f:
+    r8 = &g_data_0;
+    ecx = *(r8+rax*4+0x9caed4);
+    rcx = *(r8+rax*4+0x9caed4) + &g_data_0;
+    goto *(void*)(*(r8+rax*4+0x9caed4) + &g_data_0); // indirect jump / switch table
+    rax = *(rbx);
+    if (*(rax+0x8) != 1) goto loc_9cacf7;
+loc_9cac9e:
+    if (rdx == 7) goto loc_9cacb2;
+loc_9caca3:
+    if (rbp != 0) goto loc_9cacf7;
+loc_9caca7:
+    rax = *(rbx+0x68);
+    [rax+0x78] = 0x80;
+loc_9cacb2:
+    rax = "<= skip parse certificate";
+    r9d = 0x1f1e;
+    // loop_head @ 0x9cacbf
+loc_9cacbf:
+    stack_20 = rax;
+    rax = sub_9eb010(rbx, 2, &g_data_b23d30);
+    // loop_head @ 0x9cacd8
+loc_9cacd8:
+    [rbx+0x8]++;
+    // loop_head @ 0x9cacdb
+loc_9cacdb:
+    eax = rdi;
+    // loop_head @ 0x9cacdd
+loc_9cacdd:
+    r14 = stack_48;
+    rsi = stack_40;
+    rbx = stack_50;
+    return rax;
+loc_9cacf7:
+    rax = sub_9d3600(rbx, 1);
+    edi = rax;
+    if (rax == 0) goto loc_9cad36;
+loc_9cad0a:
+    stack_28 = rax;
+    rax = "mbedtls_ssl_read_record";
+    stack_20 = &g_data_b246e8;
+    rax = sub_9eb120(rbx, 1, &g_data_b23d30, 0x1f2e);
+    goto loc_9cacdb;
+loc_9cad36:
+    rax = *(rbx);
+    if (*(rax+0x8) == 0) goto loc_9cadd9;
+loc_9cad43:
+    edx = *(rax+0x9);
+    ecx = 7;
+    eax = 0xf;
+    if (*(rax+0x9) != 1) eax = ecx;
+    if (*(rbx+0x130) != rax) goto loc_9cadd9;
+loc_9cad60:
+    if (*(rbx+0xf8) != 0x16) goto loc_9cadd9;
+loc_9cad69:
+    rcx = *(rbx+0xe8);
+    if (*(rcx) != 0xb) goto loc_9cadd9;
+loc_9cad75:
+    eax = 0xc;
+    r8d = 4;
+    if (rdx != 1) eax = r8d;
+    if (*(rax+rcx) != 0) goto loc_9cadd9;
+loc_9cad8e:
+    if (*(rax+rcx+0x2) != 0) goto loc_9cadd9;
+loc_9cad95:
+    rax = "peer has no certificate";
+    stack_20 = &g_data_b24698;
+    rax = sub_9eb010(rbx, 1, &g_data_b23d30, 0x1eaa);
+    rax = *(rbx+0x68);
+    [rax+0x78] = 0x40;
+    if (rbp == 1) goto loc_9cacd8;
+loc_9cadcf:
+    eax = 0xffff8b80;
+    goto loc_9cacdd;
+loc_9cadd9:
+    eax = 0x68;
+    rcx = rbx;
+    rdi = *(rax+rbx);
+    r14 = &[rax+rbx];
+    rcx = *(rdi+0x70);
+    if (*(rdi+0x70) == 0) goto loc_9cae09;
+loc_9cadf2:
+    rax = sub_a2e520();
+    rax = sub_b70698(*(rdi+0x70));
+    [rdi+0x70] = 0;
+loc_9cae09:
+    rax = sub_b70690(1, 0x2e8);
+    rsi = rax;
+    if (rax != 0) goto loc_9cae67;
+loc_9cae21:
+    rax = "alloc(%zu bytes) failed";
+    stack_28 = 0x2e8;
+    stack_20 = &g_data_b24040;
+    rax = sub_9eb010(rbx, 1, &g_data_b23d30, 0x1f45);
+    r8b = 0x50;
+    dl = 2;
+    rax = sub_9d3d40(rbx);
+    eax = 0xffff8100;
+    goto loc_9cacdd;
+loc_9cae67:
+    rax = sub_a2edc0(rsi);
+    rax = sub_9ce730(rbx, rsi);
+    edi = rax;
+    if (rax != 0) goto loc_9caebd;
+loc_9cae80:
+    r9 = *(rbx+0x70);
+    stack_20 = 0;
+    rax = sub_9cccb0(rbx, rbp, rsi, *(r9+0x10));
+    edi = rax;
+    if (rax != 0) goto loc_9caebd;
+loc_9caea4:
+    rax = *(r14);
+    r9d = 0x1f8c;
+    [rax+0x70] = rsi;
+    rax = "<= parse certificate";
+    goto loc_9cacbf;
+loc_9caebd:
+    rax = sub_a2e520(rsi);
+    rax = sub_b70698(rsi);
+    goto loc_9cacdb;
+    swap(eax, local_0);
+    local_n6aff6354 += dl;
+    local_n4dff6354 += dl;
+    [rdx-0x6aff6354] += sil;
+    [rdx-0x6aff6354] += sil;
+    local_0 += dl;
+}
+
+// ... 370 additional functions indexed in symbol directory.
+
+/* === x86/x64 Annotated Disassembly Excerpt ===
+; ByteLab x86/x64 PE Disassembly
+; File    : module.dll (x64 (AMD64), ImageBase 0x180000000)
+; Sections: .text@0x1000, .rdata@0xad3000, .data@0xc86000, .pdata@0xca3000, .fptable@0xcf0000, .rsrc@0xcf1000, .reloc@0xcf2000
+; Imports : 276 IAT thunks • Exports: 0 • .pdata: 26142
+
+; ------------------------------------------------------------
+; DllMain_entry  (RVA 0x9c7c90, size ~61B)
+009C7C90  48895C2408          mov     [rsp+0x8], rbx
+009C7C95  4889742410          mov     [rsp+0x10], rsi
+009C7C9A  57                  push    rdi
+009C7C9B  4883EC20            sub     rsp, 0x20
+009C7C9F  498BF8              mov     rdi, r8
+009C7CA2  8BDA                mov     ebx, edx
+009C7CA4  488BF1              mov     rsi, rcx
+009C7CA7  83FA01              cmp     edx, 0x1
+009C7CAA  7505                jnz     0x9c7cb1
+009C7CAC  E88F030000          call    0x9c8040 ; -> sub_9C8040
+009C7CB1  4C8BC7              mov     r8, rdi
+009C7CB4  8BD3                mov     edx, ebx
+009C7CB6  488BCE              mov     rcx, rsi
+009C7CB9  488B5C2430          mov     rbx, [rsp+0x30]
+009C7CBE  488B742438          mov     rsi, [rsp+0x38]
+009C7CC3  4883C420            add     rsp, 0x20
+009C7CC7  5F                  pop     rdi
+009C7CC8  E993FEFFFF          jmp     0x9c7b60 ; -> sub_9C7B60
+
+; ------------------------------------------------------------
+; sub_1000  (RVA 0x1000, size ~1258B)
+00001000  55                  push    rbp
+00001001  4157                push    r15
+00001003  4156                push    r14
+00001005  4155                push    r13
+00001007  4154                push    r12
+00001009  56                  push    rsi
+0000100A  57                  push    rdi
+0000100B  53                  push    rbx
+0000100C  4881ECD8050000      sub     rsp, 0x5d8
+00001013  488DAC2480000000    lea     rbp, [rsp+0x80]
+0000101B  48C78540050000FE    mov     [rbp+0x540], 0xfffffffe
+00001026  44888538050000      mov     byte ptr [rbp+0x538], r8b
+0000102D  31C0                xor     eax, eax
+0000102F  48898D30050000      mov     [rbp+0x530], rcx
+00001036  4885C9              test    rcx, rcx
+00001039  0F84AE020000        jz      0x12ed
+0000103F  4989D0              mov     r8, rdx
+00001042  4885D2              test    rdx, rdx
+00001045  0F84A2020000        jz      0x12ed
+0000104B  C7852C0500000000    mov     [rbp+0x52c], 0x0
+00001055  31F6                xor     esi, esi
+00001057  89F1                mov     ecx, esi
+00001059  0F1F8000000000      nop     [rax]
+00001060  89CE                mov     esi, ecx
+00001062  C785170500000000    mov     [rbp+0x517], 0x0
+0000106C  C785140500000000    mov     [rbp+0x514], 0x0
+00001076  888D1B050000        mov     byte ptr [rbp+0x51b], cl
+0000107C  C6851C05000000      mov     byte ptr [rbp+0x51c], 0x0
+00001083  8B852C050000        mov     eax, [rbp+0x52c]
+00001089  88442428            mov     byte ptr [rsp+0x28], al
+0000108D  488D8514050000      lea     rax, [rbp+0x514]
+00001094  4889442420          mov     [rsp+0x20], rax
+00001099  488D8D58030000      lea     rcx, [rbp+0x358]
+000010A0  488B9530050000      mov     rdx, [rbp+0x530]
+000010A7  4C89C7              mov     rdi, r8
+000010AA  440FB68D38050000    movzx   r9d, [rbp+0x538]
+000010B2  E8B9D75200          call    0x52e870
+000010B7  90                  nop
+000010B8  4C8BA558030000      mov     r12, [rbp+0x358]
+000010BF  488B8560030000      mov     rax, [rbp+0x360]
+000010C6  48898520050000      mov     [rbp+0x520], rax
+000010CD  488B8568030000      mov     rax, [rbp+0x368]
+000010D4  48898508050000      mov     [rbp+0x508], rax
+000010DB  4C8BAD70030000      mov     r13, [rbp+0x370]
+000010E2  4C8BB578030000      mov     r14, [rbp+0x378]
+000010E9  4C8BBD80030000      mov     r15, [rbp+0x380]
+000010F0  488B9D88030000      mov     rbx, [rbp+0x388]
+000010F7  4983FCFF            cmp     r12, -0x1
+000010FB  0F8400020000        jz      0x1301
+00001101  41B838010000        mov     r8d, 0x138
+00001107  488D4DB0            lea     rcx, [rbp-0x50]
+0000110B  488D9590030000      lea     rdx, [rbp+0x390]
+00001112  E8C987A600          call    0xa698e0
+00001117  48B8010000000000    mov     rax, 0x8000000000000001
+00001121  498D0C04            lea     rcx, [r12+rax]
+00001125  4C89E0              mov     rax, r12
+00001128  48C1F83F            sar     rax, 0x3f
+0000112C  4821C8              and     rax, rcx
+0000112F  B101                mov     cl, 0x1
+00001131  4883F802            cmp     rax, 0x2
+00001135  4989F8              mov     r8, rdi
+00001138  0F8422FFFFFF        jz      0x1060
+0000113E  4885C0              test    rax, rax
+00001141  7412                jz      0x1155
+00001143  488B8520050000      mov     rax, [rbp+0x520]
+0000114A  89852C050000        mov     [rbp+0x52c], eax
+00001150  E902FFFFFF          jmp     0x1057
+00001155  488DB520020000      lea     rsi, [rbp+0x220]
+0000115C  488D55B0            lea     rdx, [rbp-0x50]
+00001160  41B838010000        mov     r8d, 0x138
+00001166  4889F1              mov     rcx, rsi
+00001169  E87287A600          call    0xa698e0
+0000116E  488D8DE8000000      lea     rcx, [rbp+0xe8]
+00001175  41B838010000        mov     r8d, 0x138
+0000117B  4889F2              mov     rdx, rsi
+0000117E  E85D87A600          call    0xa698e0
+00001183  4C89A558030000      mov     [rbp+0x358], r12
+0000118A  488BB520050000      mov     rsi, [rbp+0x520]
+00001191  4889B560030000      mov     [rbp+0x360], rsi
+00001198  488BBD08050000      mov     rdi, [rbp+0x508]
+0000119F  4889BD68030000      mov     [rbp+0x368], rdi
+000011A6  4C89AD70030000      mov     [rbp+0x370], r13
+000011AD  4C89B578030000      mov     [rbp+0x378], r14
+000011B4  4C89BD80030000      mov     [rbp+0x380], r15
+000011BB  48899D88030000      mov     [rbp+0x388], rbx
+000011C2  488D8D90030000      lea     rcx, [rbp+0x390]
+000011C9  41B838010000        mov     r8d, 0x138
+000011CF  488D95E8000000      lea     rdx, [rbp+0xe8]
+000011D6  E80587A600          call    0xa698e0
+000011DB  4983FDFF            cmp     r13, -0x1
+
+; ------------------------------------------------------------
+; sub_F710  (RVA 0xf710, size ~307B)
+0000F710  55                  push    rbp
+0000F711  4156                push    r14
+0000F713  56                  push    rsi
+0000F714  57                  push    rdi
+0000F715  53                  push    rbx
+0000F716  B850100000          mov     eax, 0x1050
+0000F71B  E8C0859B00          call    0x9c7ce0
+0000F720  4829C4              sub     rsp, rax
+0000F723  488DAC2480000000    lea     rbp, [rsp+0x80]
+0000F72B  48C785C80F0000FE    mov     [rbp+0xfc8], 0xfffffffe
+0000F736  4989D0              mov     r8, rdx
+0000F739  49D1E8              shr     r8, 1
+0000F73C  4889D0              mov     rax, rdx
+0000F73F  4C29C0              sub     rax, r8
+0000F742  4881FA07B20100      cmp     rdx, 0x1b207
+0000F749  41B907B20100        mov     r9d, 0x1b207
+0000F74F  4C0F42CA            cmovb   r9, rdx
+0000F753  4939C1              cmp     r9, rax
+0000F756  4C0F46C8            cmovbe  r9, rax
+0000F75A  4983F931            cmp     r9, 0x31
+0000F75E  41B830000000        mov     r8d, 0x30
+0000F764  4D0F43C1            cmovae  r8, r9
+0000F768  4983F939            cmp     r9, 0x39
+0000F76C  7311                jae     0xf77f
+0000F76E  488D75A8            lea     rsi, [rbp-0x58]
+0000F772  41B938000000        mov     r9d, 0x38
+0000F778  31FF                xor     edi, edi
+0000F77A  E983000000          jmp     0xf802
+0000F77F  4E8D0CC500000000    lea     r9, [r8*8+0]
+0000F787  4B8D3CC9            lea     rdi, [r9+r9*8]
+0000F78B  49B9C7711CC7711C    mov     r9, 0x1c71c71c71c71c7
+0000F795  4C39C8              cmp     rax, r9
+0000F798  7614                jbe     0xf7ae
+0000F79A  31C9                xor     ecx, ecx
+0000F79C  C685C70F000000      mov     byte ptr [rbp+0xfc7], 0x0
+0000F7A3  4889FA              mov     rdx, rdi
+0000F7A6  E8F5B1A500          call    0xa6a9a0
+0000F7AB  90                  nop
+0000F7AC  0F0B                ud2
+0000F7AE  4885FF              test    rdi, rdi
+0000F7B1  742B                jz      0xf7de
+0000F7B3  4889CE              mov     rsi, rcx
+0000F7B6  31C9                xor     ecx, ecx
+0000F7B8  4889D3              mov     rbx, rdx
+0000F7BB  4889FA              mov     rdx, rdi
+0000F7BE  4D89C6              mov     r14, r8
+0000F7C1  E84A356500          call    0x662d10
+0000F7C6  4D89F1              mov     r9, r14
+0000F7C9  4889F1              mov     rcx, rsi
+0000F7CC  4889DA              mov     rdx, rbx
+0000F7CF  4889C6              mov     rsi, rax
+0000F7D2  4885C0              test    rax, rax
+0000F7D5  750F                jnz     0xf7e6
+0000F7D7  B908000000          mov     ecx, 0x8
+0000F7DC  EBBE                jmp     0xf79c
+0000F7DE  BE08000000          mov     esi, 0x8
+0000F7E3  4531C9              xor     r9d, r9d
+0000F7E6  4C898DA80F0000      mov     [rbp+0xfa8], r9
+0000F7ED  4889B5B00F0000      mov     [rbp+0xfb0], rsi
+0000F7F4  48C785B80F000000    mov     [rbp+0xfb8], 0x0
+0000F7FF  40B701              mov     dil, 0x1
+0000F802  4088BDC70F0000      mov     byte ptr [rbp+0xfc7], dil
+0000F809  4883FA41            cmp     rdx, 0x41
+0000F80D  0F92442420          setb    byte ptr [rsp+0x20]
+0000F812  4989F0              mov     r8, rsi
+0000F815  E876000000          call    0xf890
+0000F81A  90                  nop
+0000F81B  4084FF              test    dil, dil
+0000F81E  7415                jz      0xf835
+0000F820  FF156A3BAC00        call    [rip+0xac3b6a] ; -> KERNEL32.dll!GetProcessHeap • [KERNEL32.dll!GetProcessHeap]
+0000F826  4889C1              mov     rcx, rax
+0000F829  31D2                xor     edx, edx
+0000F82B  4989F0              mov     r8, rsi
+0000F82E  FF15143BAC00        call    [rip+0xac3b14] ; -> KERNEL32.dll!HeapFree • [KERNEL32.dll!HeapFree]
+0000F834  90                  nop
+0000F835  4881C450100000      add     rsp, 0x1050
+0000F83C  5B                  pop     rbx
+0000F83D  5F                  pop     rdi
+0000F83E  5E                  pop     rsi
+0000F83F  415E                pop     r14
+0000F841  5D                  pop     rbp
+0000F842  C3                  ret
+
+; ------------------------------------------------------------
+; sub_1C130  (RVA 0x1c130, size ~214B)
+0001C130  4889542410          mov     [rsp+0x10], rdx
+0001C135  55                  push    rbp
+0001C136  4157                push    r15
+0001C138  4156                push    r14
+0001C13A  4155                push    r13
+0001C13C  4154                push    r12
+0001C13E  56                  push    rsi
+0001C13F  57                  push    rdi
+0001C140  53                  push    rbx
+0001C141  4881ECD8000000      sub     rsp, 0xd8
+0001C148  488DAA80000000      lea     rbp, [rdx+0x80]
+0001C14F  440F297C2430        movaps  [rsp+0x30], xmm15
+0001C155  440F29742440        movaps  [rsp+0x40], xmm14
+0001C15B  440F296C2450        movaps  [rsp+0x50], xmm13
+0001C161  440F29642460        movaps  [rsp+0x60], xmm12
+0001C167  440F295C2470        movaps  [rsp+0x70], xmm11
+0001C16D  440F299424800000    movaps  [rsp+0x80], xmm10
+0001C176  440F298C24900000    movaps  [rsp+0x90], xmm9
+0001C17F  440F298424A00000    movaps  [rsp+0xa0], xmm8
+0001C188  0F29BC24B0000000    movaps  [rsp+0xb0], xmm7
+0001C190  0F29B424C0000000    movaps  [rsp+0xc0], xmm6
+0001C198  488B4D00            mov     rcx, [rbp]
+0001C19C  488B55F8            mov     rdx, [rbp-0x8]
+0001C1A0  4C8B45E0            mov     r8, [rbp-0x20]
+0001C1A4  E837D7A400          call    0xa698e0
+0001C1A9  0F28B424C0000000    movaps  xmm6, [rsp+0xc0]
+0001C1B1  0F28BC24B0000000    movaps  xmm7, [rsp+0xb0]
+0001C1B9  440F288424A00000    movaps  xmm8, [rsp+0xa0]
+0001C1C2  440F288C24900000    movaps  xmm9, [rsp+0x90]
+0001C1CB  440F289424800000    movaps  xmm10, [rsp+0x80]
+0001C1D4  440F285C2470        movaps  xmm11, [rsp+0x70]
+0001C1DA  440F28642460        movaps  xmm12, [rsp+0x60]
+0001C1E0  440F286C2450        movaps  xmm13, [rsp+0x50]
+0001C1E6  440F28742440        movaps  xmm14, [rsp+0x40]
+0001C1EC  440F287C2430        movaps  xmm15, [rsp+0x30]
+0001C1F2  4881C4D8000000      add     rsp, 0xd8
+0001C1F9  5B                  pop     rbx
+0001C1FA  5F                  pop     rdi
+0001C1FB  5E                  pop     rsi
+0001C1FC  415C                pop     r12
+0001C1FE  415D                pop     r13
+0001C200  415E                pop     r14
+0001C202  415F                pop     r15
+0001C204  5D                  pop     rbp
+0001C205  C3                  ret
+
+; ------------------------------------------------------------
+; sub_27840  (RVA 0x27840, size ~178B)
+00027840  4157                push    r15
+00027842  4156                push    r14
+00027844  4154                push    r12
+00027846  56                  push    rsi
+00027847  57                  push    rdi
+00027848  53                  push    rbx
+00027849  4883EC28            sub     rsp, 0x28
+0002784D  4C89C7              mov     rdi, r8
+00027850  4889D6              mov     rsi, rdx
+00027853  4983F908            cmp     r9, 0x8
+00027857  725C                jb      0x278b5
+00027859  49C1E903            shr     r9, 0x3
+0002785D  4C89C8              mov     rax, r9
+00027860  48C1E005            shl     rax, 0x5
+00027864  488D1C40            lea     rbx, [rax+rax*2]
+00027868  488D1419            lea     rdx, [rcx+rbx]
+0002786C  4D69F1A8000000      imul    r14, r9, 0xa8
+00027873  4E8D0431            lea     r8, [rcx+r14]
+00027877  4D89CF              mov     r15, r9
+0002787A  E8C1FFFFFF          call    0x27840 ; -> sub_27840
+0002787F  4989C4              mov     r12, rax
+00027882  488D141E            lea     rdx, [rsi+rbx]
+00027886  4E8D0436            lea     r8, [rsi+r14]
+0002788A  4889F1              mov     rcx, rsi
+0002788D  4D89F9              mov     r9, r15
+00027890  E8ABFFFFFF          call    0x27840 ; -> sub_27840
+00027895  4889C6              mov     rsi, rax
+00027898  4801FB              add     rbx, rdi
+0002789B  4901FE              add     r14, rdi
+0002789E  4889F9              mov     rcx, rdi
+000278A1  4889DA              mov     rdx, rbx
+000278A4  4D89F0              mov     r8, r14
+000278A7  4D89F9              mov     r9, r15
+000278AA  E891FFFFFF          call    0x27840 ; -> sub_27840
+000278AF  4C89E1              mov     rcx, r12
+000278B2  4889C7              mov     rdi, rax
+000278B5  488B01              mov     rax, [rcx]
+000278B8  488B16              mov     rdx, [rsi]
+000278BB  4839D0              cmp     rax, rdx
+000278BE  410F92C0            setb    r8b
+000278C2  4C8B0F              mov     r9, [rdi]
+000278C5  4C39C8              cmp     rax, r9
+000278C8  0F92C0              setb    al
+000278CB  4430C0              xor     al, r8b
+000278CE  4C39CA              cmp     rdx, r9
+000278D1  0F92C2              setb    dl
+000278D4  4430C2              xor     dl, r8b
+000278D7  480F45F7            cmovnz  rsi, rdi
+000278DB  84C0                test    al, al
+000278DD  480F45F1            cmovnz  rsi, rcx
+000278E1  4889F0              mov     rax, rsi
+000278E4  4883C428            add     rsp, 0x28
+000278E8  5B                  pop     rbx
+000278E9  5F                  pop     rdi
+000278EA  5E                  pop     rsi
+000278EB  415C                pop     r12
+000278ED  415E                pop     r14
+000278EF  415F                pop     r15
+000278F1  C3                  ret
+
+; ------------------------------------------------------------
+; sub_31160  (RVA 0x31160, size ~157B)
+00031160  4157                push    r15
+00031162  4156                push    r14
+00031164  4154                push    r12
+00031166  56                  push    rsi
+00031167  57                  push    rdi
+00031168  53                  push    rbx
+00031169  4883EC28            sub     rsp, 0x28
+0003116D  4889CE              mov     rsi, rcx
+00031170  488B5908            mov     rbx, [rcx+0x8]
+00031174  4C8B7118            mov     r14, [rcx+0x18]
+00031178  4929DE              sub     r14, rbx
+0003117B  7446                jz      0x311c3
+0003117D  49C1EE05            shr     r14, 0x5
+00031181  4883C308            add     rbx, 0x8
+00031185  4C8B3D0422AA00      mov     r15, [rip+0xaa2204] ; [KERNEL32.dll!GetProcessHeap]
+0003118C  4C8B25B521AA00      mov     r12, [rip+0xaa21b5] ; [KERNEL32.dll!HeapFree]
+00031193  EB14                jmp     0x311a9
+00031195  66662E0F1F840000    nop     [rax+rax]
+000311A0  4883C320            add     rbx, 0x20
+000311A4  49FFCE              dec     r14
+000311A7  741A                jz      0x311c3
+000311A9  48837BF800          cmp     [rbx-0x8], 0x0
+000311AE  74F0                jz      0x311a0
+000311B0  488B3B              mov     rdi, [rbx]
+000311B3  41FFD7              call    r15
+000311B6  4889C1              mov     rcx, rax
+000311B9  31D2                xor     edx, edx
+000311BB  4989F8              mov     r8, rdi
+000311BE  41FFD4              call    r12
+000311C1  EBDD                jmp     0x311a0
+000311C3  48837E1000          cmp     [rsi+0x10], 0x0
+000311C8  7425                jz      0x311ef
+000311CA  488B36              mov     rsi, [rsi]
+000311CD  FF15BD21AA00        call    [rip+0xaa21bd] ; -> KERNEL32.dll!GetProcessHeap • [KERNEL32.dll!GetProcessHeap]
+000311D3  4889C1              mov     rcx, rax
+000311D6  31D2                xor     edx, edx
+000311D8  4989F0              mov     r8, rsi
+000311DB  4883C428            add     rsp, 0x28
+000311DF  5B                  pop     rbx
+000311E0  5F                  pop     rdi
+000311E1  5E                  pop     rsi
+000311E2  415C                pop     r12
+000311E4  415E                pop     r14
+000311E6  415F                pop     r15
+000311E8  48FF255921AA00      jmp     [rip+0xaa2159] ; -> KERNEL32.dll!HeapFree • [KERNEL32.dll!HeapFree]
+000311EF  4883C428            add     rsp, 0x28
+000311F3  5B                  pop     rbx
+000311F4  5F                  pop     rdi
+000311F5  5E                  pop     rsi
+000311F6  415C                pop     r12
+000311F8  415E                pop     r14
+000311FA  415F                pop     r15
+000311FC  C3                  ret
+
+; ------------------------------------------------------------
+; sub_39FC0  (RVA 0x39fc0, size ~344B)
+00039FC0  56                  push    rsi
+00039FC1  57                  push    rdi
+00039FC2  4883EC48            sub     rsp, 0x48
+00039FC6  488B01              mov     rax, [rcx]
+00039FC9  4C8B4008            mov     r8, [rax+0x8]
+00039FCD  488B4010            mov     rax, [rax+0x10]
+00039FD1  4C8B4A08            mov     r9, [rdx+0x8]
+00039FD5  48C1E004            shl     rax, 0x4
+00039FD9  0F1F8000000000      nop     [rax]
+00039FE0  4885C0              test    rax, rax
+00039FE3  7413                jz      0x39ff8
+00039FE5  4883C0F0            add     rax, -0x10
+00039FE9  4D394808            cmp     [r8+0x8], r9
+00039FED  4D8D4010            lea     r8, [r8+0x10]
+00039FF1  75ED                jnz     0x39fe0
+00039FF3  E9D2000000          jmp     0x3a0ca
+00039FF8  488B4108            mov     rax, [rcx+0x8]
+00039FFC  4C8B02              mov     r8, [rdx]
+00039FFF  F049FF00            inc     [r8]
+0003A003  0F8E06010000        jle     0x3a10f
+0003A009  488D4C2428          lea     rcx, [rsp+0x28]
+0003A00E  4889C2              mov     rdx, rax
+0003A011  E87A230000          call    0x3c390
+0003A016  488B4C2428          mov     rcx, [rsp+0x28]
+0003A01B  4885C9              test    rcx, rcx
+0003A01E  0F849D000000        jz      0x3a0c1
+0003A024  488B442438          mov     rax, [rsp+0x38]
+0003A029  4C8B442440          mov     r8, [rsp+0x40]
+0003A02E  488B10              mov     rdx, [rax]
+0003A031  4C8B4808            mov     r9, [rax+0x8]
+0003A035  4D89CA              mov     r10, r9
+0003A038  4D21C2              and     r10, r8
+0003A03B  F3420F6F0412        movdqu  xmm0, [rdx+r10]
+0003A041  660FD7F0            pmovmskb si, xmm0
+0003A045  85F6                test    esi, esi
+0003A047  0F8486000000        jz      0x3a0d3
+0003A04D  4C8B5C2430          mov     r11, [rsp+0x30]
+0003A052  F30FBCF6            tzcnt   esi, esi
+0003A056  4C01D6              add     rsi, r10
+0003A059  4C21CE              and     rsi, r9
+0003A05C  440FB61432          movzx   r10d, [rdx+rsi]
+0003A061  4584D2              test    r10b, r10b
+0003A064  0F898D000000        jns     0x3a0f7
+0003A06A  49C1E839            shr     r8, 0x39
+0003A06E  488D7EF0            lea     rdi, [rsi-0x10]
+0003A072  4C21CF              and     rdi, r9
+0003A075  44880432            mov     byte ptr [rdx+rsi], r8b
+0003A079  4488443A10          mov     byte ptr [rdx+rdi+0x10], r8b
+0003A07E  48F7DE              neg     rsi
+0003A081  4C8D0C76            lea     r9, [rsi+rsi*2]
+0003A085  4E8D04CA            lea     r8, [rdx+r9*8]
+0003A089  4180E201            and     r10b, 0x1
+0003A08D  4A894CCAE8          mov     [rdx+r9*8-0x18], rcx
+0003A092  4E895CCAF0          mov     [rdx+r9*8-0x10], r11
+0003A097  4AC744CAF8000000    mov     [rdx+r9*8-0x8], 0x0
+0003A0A0  F30F6F4010          movdqu  xmm0, [rax+0x10]
+0003A0A5  410FB6CA            movzx   ecx, r10d
+0003A0A9  660F6EC9            movd    xmm1, ecx
+0003A0AD  660FC60D6AF9A900    shufpd  xmm1, [rip+0xa9f96a], 0x2
+0003A0B6  660FFB              db      0x0F 0xfb
+0003A0B9  C1F30F              sal     ebx, 0xf
+0003A0BC  7F40                jg      0x3a0fe
+0003A0BE  10EB                adc     bl, bpl
+0003A0C0  054C8B4424          add     eax, 0x24448b4c
+0003A0C5  3049FF              xor     byte ptr [rcx-0x1], cl
+0003A0C8  40F8                clc
+0003A0CA  B001                mov     al, 0x1
+0003A0CC  4883C448            add     rsp, 0x48
+0003A0D0  5F                  pop     rdi
+0003A0D1  5E                  pop     rsi
+0003A0D2  C3                  ret
+0003A0D3  41BB10000000        mov     r11d, 0x10
+0003A0D9  4D01DA              add     r10, r11
+0003A0DC  4D21CA              and     r10, r9
+0003A0DF  F3420F6F0412        movdqu  xmm0, [rdx+r10]
+0003A0E5  660FD7F0            pmovmskb si, xmm0
+0003A0E9  4983C310            add     r11, 0x10
+0003A0ED  85F6                test    esi, esi
+0003A0EF  0F8558FFFFFF        jnz     0x3a04d
+0003A0F5  EBE2                jmp     0x3a0d9
+0003A0F7  660F6F02            movdqa  xmm0, [rdx]
+0003A0FB  66440FD7D0          pmovmskb r10w, xmm0
+0003A100  F3410FBCF2          tzcnt   esi, r10d
+0003A105  440FB61432          movzx   r10d, [rdx+rsi]
+0003A10A  E95BFFFFFF          jmp     0x3a06a
+0003A10F  B907000000          mov     ecx, 0x7
+0003A114  CD29                int     0x29
+0003A116  0F0B                ud2
+
+; ------------------------------------------------------------
+; sub_40210  (RVA 0x40210, size ~402B)
+00040210  4889542410          mov     [rsp+0x10], rdx
+00040215  55                  push    rbp
+00040216  4157                push    r15
+00040218  4156                push    r14
+0004021A  4155                push    r13
+0004021C  4154                push    r12
+0004021E  56                  push    rsi
+0004021F  57                  push    rdi
+00040220  53                  push    rbx
+00040221  4883EC68            sub     rsp, 0x68
+00040225  488DAA80000000      lea     rbp, [rdx+0x80]
+0004022C  66440F7F4C2420      movdqa  [rsp+0x20], xmm9
+00040233  440F29442430        movaps  [rsp+0x30], xmm8
+00040239  660F7F7C2440        movdqa  [rsp+0x40], xmm7
+0004023F  660F7F742450        movdqa  [rsp+0x50], xmm6
+00040245  488BB5E0010000      mov     rsi, [rbp+0x1e0]
+0004024C  488B9DE8010000      mov     rbx, [rbp+0x1e8]
+00040253  4885DB              test    rbx, rbx
+00040256  757A                jnz     0x402d2
+00040258  4883BDD801000000    cmp     [rbp+0x1d8], 0x0
+00040260  7414                jz      0x40276
+00040262  FF152831A900        call    [rip+0xa93128] ; -> KERNEL32.dll!GetProcessHeap • [KERNEL32.dll!GetProcessHeap]
+00040268  4889C1              mov     rcx, rax
+0004026B  31D2                xor     edx, edx
+0004026D  4989F0              mov     r8, rsi
+00040270  FF15D230A900        call    [rip+0xa930d2] ; -> KERNEL32.dll!HeapFree • [KERNEL32.dll!HeapFree]
+00040276  4883BDD000000000    cmp     [rbp+0xd0], 0x0
+0004027E  7418                jz      0x40298
+00040280  FF150A31A900        call    [rip+0xa9310a] ; -> KERNEL32.dll!GetProcessHeap • [KERNEL32.dll!GetProcessHeap]
+00040286  4889C1              mov     rcx, rax
+00040289  31D2                xor     edx, edx
+0004028B  4C8B8520020000      mov     r8, [rbp+0x220]
+00040292  FF15B030A900        call    [rip+0xa930b0] ; -> KERNEL32.dll!HeapFree • [KERNEL32.dll!HeapFree]
+00040298  488D4DC8            lea     rcx, [rbp-0x38]
+0004029C  E8DF51FFFF          call    0x35480
+000402A1  C6856202000000      mov     byte ptr [rbp+0x262], 0x0
+000402A8  660F6F742450        movdqa  xmm6, [rsp+0x50]
+000402AE  660F6F7C2440        movdqa  xmm7, [rsp+0x40]
+000402B4  440F28442430        movaps  xmm8, [rsp+0x30]
+000402BA  66440F6F4C2420      movdqa  xmm9, [rsp+0x20]
+000402C1  4883C468            add     rsp, 0x68
+000402C5  5B                  pop     rbx
+000402C6  5F                  pop     rdi
+000402C7  5E                  pop     rsi
+000402C8  415C                pop     r12
+000402CA  415D                pop     r13
+000402CC  415E                pop     r14
+000402CE  415F                pop     r15
+000402D0  5D                  pop     rbp
+000402D1  C3                  ret
+000402D2  4531F6              xor     r14d, r14d
+000402D5  EB15                jmp     0x402ec
+000402D7  660F1F8400000000    nop     [rax+rax]
+000402E0  49FFC6              inc     r14
+000402E3  4939DE              cmp     r14, rbx
+000402E6  0F846CFFFFFF        jz      0x40258
+000402EC  4B8D04F6            lea     rax, [r14+r14*8]
+000402F0  4C8D3CC6            lea     r15, [rsi+rax*8]
+000402F4  48833CC600          cmp     [rsi+rax*8], 0x0
+000402F9  7418                jz      0x40313
+000402FB  498B7F08            mov     rdi, [r15+0x8]
+000402FF  FF158B30A900        call    [rip+0xa9308b] ; -> KERNEL32.dll!GetProcessHeap • [KERNEL32.dll!GetProcessHeap]
+00040305  4889C1              mov     rcx, rax
+00040308  31D2                xor     edx, edx
+0004030A  4989F8              mov     r8, rdi
+0004030D  FF153530A900        call    [rip+0xa93035] ; -> KERNEL32.dll!HeapFree • [KERNEL32.dll!HeapFree]
+00040313  498B7F20            mov     rdi, [r15+0x20]
+00040317  4D8B6728            mov     r12, [r15+0x28]
+0004031B  4D85E4              test    r12, r12
+0004031E  7440                jz      0x40360
+00040320  4C8D6F08            lea     r13, [rdi+0x8]
+00040324  EB13                jmp     0x40339
+00040326  662E0F1F84000000    nop     [rax+rax]
+00040330  4983C518            add     r13, 0x18
+00040334  49FFCC              dec     r12
+00040337  7427                jz      0x40360
+00040339  41807DF800          cmp     byte ptr [r13-0x8], 0x0
+0004033E  498B4500            mov     rax, [r13]
+00040342  F048FF08            dec     [rax]
+00040346  75E8                jnz     0x40330
+00040348  498B4D00            mov     rcx, [r13]
+0004034C  E8DF2BFCFF          call    0x2f30
+00040351  EBDD                jmp     0x40330
+00040353  666666662E0F1F84    nop     [rax+rax]
+00040360  49837F1800          cmp     [r15+0x18], 0x0
+00040365  7414                jz      0x4037b
+00040367  FF152330A900        call    [rip+0xa93023] ; -> KERNEL32.dll!GetProcessHeap • [KERNEL32.dll!GetProcessHeap]
+0004036D  4889C1              mov     rcx, rax
+00040370  31D2                xor     edx, edx
+00040372  4989F8              mov     r8, rdi
+
+
+*/

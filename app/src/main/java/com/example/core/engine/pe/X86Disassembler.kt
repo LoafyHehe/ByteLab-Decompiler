@@ -262,12 +262,19 @@ object X86Disassembler {
             }
             in 0xB8..0xBF -> {
                 val r = regName((op - 0xB8) or rexB)
-                return if (rexW && is64Bit) {
-                    val imm = readI64(bytes, pos, end)
-                    finish((pos + 8) - start, "mov", "$r, 0x${imm.toULong().toString(16)}")
-                } else {
-                    val imm = readU32(bytes, pos, end)
-                    finish((pos + 4) - start, "mov", "$r, 0x${imm.toString(16)}")
+                return when {
+                    rexW && is64Bit -> {
+                        val imm = readI64(bytes, pos, end)
+                        finish((pos + 8) - start, "mov", "$r, 0x${imm.toULong().toString(16)}")
+                    }
+                    has66 -> {
+                        val imm = readU16(bytes, pos, end)
+                        finish((pos + 2) - start, "mov", "$r, 0x${imm.toString(16)}")
+                    }
+                    else -> {
+                        val imm = readU32(bytes, pos, end)
+                        finish((pos + 4) - start, "mov", "$r, 0x${imm.toString(16)}")
+                    }
                 }
             }
             0x3C -> {
@@ -275,16 +282,20 @@ object X86Disassembler {
                 return finish((pos + 1) - start, "cmp", "al, 0x${imm.toString(16)}")
             }
             0x3D -> {
-                val imm = readU32(bytes, pos, end)
-                return finish((pos + 4) - start, "cmp", "${if (rexW) "rax" else "eax"}, 0x${imm.toString(16)}")
+                val immLen = if (has66 && !rexW) 2 else 4
+                val imm = if (immLen == 2) readU16(bytes, pos, end).toLong() else readU32(bytes, pos, end)
+                val acc = if (rexW) "rax" else if (has66) "ax" else "eax"
+                return finish((pos + immLen) - start, "cmp", "$acc, 0x${imm.toString(16)}")
             }
             0xA8 -> {
                 val imm = readU8(bytes, pos, end)
                 return finish((pos + 1) - start, "test", "al, 0x${imm.toString(16)}")
             }
             0xA9 -> {
-                val imm = readU32(bytes, pos, end)
-                return finish((pos + 4) - start, "test", "${if (rexW) "rax" else "eax"}, 0x${imm.toString(16)}")
+                val immLen = if (has66 && !rexW) 2 else 4
+                val imm = if (immLen == 2) readU16(bytes, pos, end).toLong() else readU32(bytes, pos, end)
+                val acc = if (rexW) "rax" else if (has66) "ax" else "eax"
+                return finish((pos + immLen) - start, "test", "$acc, 0x${imm.toString(16)}")
             }
         }
 
@@ -476,8 +487,11 @@ object X86Disassembler {
                     }
                     return finish((mod.nextPos + 1) - start, mnem, "$rmXmm, 0x${imm.toString(16)}")
                 }
-                0x10, 0x11, 0x28, 0x29, 0x6F, 0x7F, 0x57, 0xEF, 0xFC, 0xFD, 0xFE, 0xF8, 0xF9, 0xFA,
-                0x74, 0x75, 0x76, 0x64, 0x65, 0x66, 0xDB, 0xDF, 0xEB, 0xD4, 0xD5, 0xF4, 0x14, 0x15, 0x16, 0x17, 0x2E, 0x2F, 0x54, 0x55, 0x56, 0x58, 0x59, 0x5C, 0x5E, 0x60, 0x61, 0x62, 0x67, 0x68, 0x69, 0x6A, 0x6C, 0x6D, 0xD6 -> {
+                0x10, 0x11, 0x28, 0x29, 0x6F, 0x7F, 0x57, 0xEF, 0xFC, 0xFD, 0xFE, 0xF8, 0xF9, 0xFA, 0xFB,
+                0x74, 0x75, 0x76, 0x64, 0x65, 0x66, 0xDB, 0xDF, 0xEB, 0xD4, 0xD5, 0xF4, 0xF1, 0xF2, 0xF3,
+                0xD1, 0xD2, 0xD3, 0xE1, 0xE2, 0xD8, 0xD9, 0xDA, 0xDC, 0xDD, 0xDE, 0xE0, 0xE3, 0xE8, 0xE9,
+                0xEA, 0xEC, 0xED, 0xEE, 0x14, 0x15, 0x16, 0x17, 0x2E, 0x2F, 0x54, 0x55, 0x56, 0x58, 0x59,
+                0x5C, 0x5E, 0x60, 0x61, 0x62, 0x63, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0xD6 -> {
                     val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
                     val xmmReg = XMM_REGS[(mod.reg or rexR) and 15]
                     val rmXmm = if (mod.isRegister) XMM_REGS[mod.rmRegIndex and 15] else mod.memText
@@ -494,6 +508,7 @@ object X86Disassembler {
                         0xF8 -> "psubb"
                         0xF9 -> "psubw"
                         0xFA -> "psubd"
+                        0xFB -> "psubq"
                         0x74 -> "pcmpeqb"
                         0x75 -> "pcmpeqw"
                         0x76 -> "pcmpeqd"
@@ -506,6 +521,31 @@ object X86Disassembler {
                         0xD4 -> "paddq"
                         0xD5 -> "pmullw"
                         0xF4 -> "pmuludq"
+                        0xF1 -> "psllw"
+                        0xF2 -> "pslld"
+                        0xF3 -> "psllq"
+                        0xD1 -> "psrlw"
+                        0xD2 -> "psrld"
+                        0xD3 -> "psrlq"
+                        0xE1 -> "psraw"
+                        0xE2 -> "psrad"
+                        0xD8 -> "psubusb"
+                        0xD9 -> "psubusw"
+                        0xDA -> "pminub"
+                        0xDC -> "paddusb"
+                        0xDD -> "paddusw"
+                        0xDE -> "pmaxub"
+                        0xE0 -> "pavgb"
+                        0xE3 -> "pavgw"
+                        0xE8 -> "psubsb"
+                        0xE9 -> "psubsw"
+                        0xEA -> "pminsw"
+                        0xEC -> "paddsb"
+                        0xED -> "paddsw"
+                        0xEE -> "pmaxsw"
+                        0x63 -> "packsswb"
+                        0x67 -> "packuswb"
+                        0x6B -> "packssdw"
                         0x2E -> "ucomiss"
                         0x2F -> "comiss"
                         0x54 -> "andps"
@@ -538,8 +578,12 @@ object X86Disassembler {
                 0x69, 0x6B -> {
                     val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
                     val reg = regName(mod.reg or rexR)
-                    val immLen = if (op == 0x69) 4 else 1
-                    val imm = if (immLen == 4) formatSignedHex(readI32(bytes, mod.nextPos, end)) else formatSignedHex(readI8(bytes, mod.nextPos, end))
+                    val immLen = if (op == 0x69) { if (has66 && !rexW) 2 else 4 } else 1
+                    val imm = when (immLen) {
+                        4 -> formatSignedHex(readI32(bytes, mod.nextPos, end))
+                        2 -> formatSignedHex(readU16(bytes, mod.nextPos, end).toShort().toInt())
+                        else -> formatSignedHex(readI8(bytes, mod.nextPos, end))
+                    }
                     return finish((mod.nextPos + immLen) - start, "imul", "$reg, ${mod.memText}, $imm", memDispRva = mod.ripTargetRva)
                 }
                 0xF6, 0xF7 -> {
@@ -548,8 +592,12 @@ object X86Disassembler {
                     val rm = if (isByte) mod.memTextByte else mod.memText
                     val sub = mod.reg and 7
                     if (sub == 0 || sub == 1) {
-                        val immLen = if (isByte) 1 else 4
-                        val imm = if (immLen == 1) readU8(bytes, mod.nextPos, end).toLong() else readU32(bytes, mod.nextPos, end)
+                        val immLen = if (isByte) 1 else if (has66 && !rexW) 2 else 4
+                        val imm = when (immLen) {
+                            1 -> readU8(bytes, mod.nextPos, end).toLong()
+                            2 -> readU16(bytes, mod.nextPos, end).toLong()
+                            else -> readU32(bytes, mod.nextPos, end)
+                        }
                         return finish((mod.nextPos + immLen) - start, "test", "$rm, 0x${imm.toString(16)}", memDispRva = mod.ripTargetRva)
                     }
                     val unaryMnem = when (sub) {
@@ -603,9 +651,14 @@ object X86Disassembler {
                     val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
                     val alu = ALU_NAMES[mod.reg and 7]
                     val isByte = op == 0x80
-                    val immLen = if (op == 0x81) 4 else 1
+                    val immLen = when {
+                        op != 0x81 -> 1
+                        has66 && !rexW -> 2
+                        else -> 4
+                    }
                     val imm = when (immLen) {
                         4 -> formatSignedHex(readI32(bytes, mod.nextPos, end))
+                        2 -> formatSignedHex(readU16(bytes, mod.nextPos, end).toShort().toInt())
                         else -> formatSignedHex(readI8(bytes, mod.nextPos, end))
                     }
                     val rm = if (isByte) mod.memTextByte else mod.memText
@@ -614,8 +667,16 @@ object X86Disassembler {
                 // MOV r/m, imm
                 0xC6, 0xC7 -> {
                     val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
-                    val immLen = if (op == 0xC6) 1 else 4
-                    val imm = if (immLen == 1) readU8(bytes, mod.nextPos, end).toLong() else readU32(bytes, mod.nextPos, end)
+                    val immLen = when {
+                        op == 0xC6 -> 1
+                        has66 && !rexW -> 2
+                        else -> 4
+                    }
+                    val imm = when (immLen) {
+                        1 -> readU8(bytes, mod.nextPos, end).toLong()
+                        2 -> readU16(bytes, mod.nextPos, end).toLong()
+                        else -> readU32(bytes, mod.nextPos, end)
+                    }
                     val rm = if (op == 0xC6) mod.memTextByte else mod.memText
                     return finish((mod.nextPos + immLen) - start, "mov", "$rm, 0x${imm.toString(16)}", memDispRva = mod.ripTargetRva)
                 }
@@ -662,15 +723,17 @@ object X86Disassembler {
             }
         }
 
-        // ALU AL/EAX, imm
+        // ALU AL/AX/EAX, imm
         if ((op and 0xC7) in listOf(0x04, 0x05)) {
             val alu = ALU_NAMES[(op shr 3) and 7]
             return if ((op and 1) == 0) {
                 val imm = readU8(bytes, pos, end)
                 finish((pos + 1) - start, alu, "al, 0x${imm.toString(16)}")
             } else {
-                val imm = readU32(bytes, pos, end)
-                finish((pos + 4) - start, alu, "${if (rexW) "rax" else "eax"}, 0x${imm.toString(16)}")
+                val immLen = if (has66 && !rexW) 2 else 4
+                val imm = if (immLen == 2) readU16(bytes, pos, end).toLong() else readU32(bytes, pos, end)
+                val acc = if (rexW) "rax" else if (has66) "ax" else "eax"
+                finish((pos + immLen) - start, alu, "$acc, 0x${imm.toString(16)}")
             }
         }
 

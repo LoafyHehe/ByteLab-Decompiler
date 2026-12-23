@@ -797,18 +797,19 @@ object CppDeobfuscator {
             )
         }
 
+        val cleanedInsns = trimEmbeddedJumpTableData(fn, insns)
         val detected = LinkedHashSet<DetectedTechnique>()
         val resolvedHashes = LinkedHashMap<Long, String>()
 
         // Detect PEB walks, FNV/ROR13 constants, indirect branches, and recover stack/XMM strings
-        detectSignalsAndHashes(insns, detected, resolvedHashes)
-        val recoveredStrings = recoverStackAndXmmStrings(insns)
+        detectSignalsAndHashes(cleanedInsns, detected, resolvedHashes)
+        val recoveredStrings = recoverStackAndXmmStrings(cleanedInsns)
         if (recoveredStrings.isNotEmpty()) {
             detected += DetectedTechnique.STRING_ENCRYPT
         }
 
         // Build CFG
-        val blocks = buildBasicBlocks(fn.rva, insns)
+        val blocks = buildBasicBlocks(fn.rva, cleanedInsns)
         val blockByRva = blocks.associateBy { it.startRva }.toMutableMap()
 
         // Pass 1: Constant & expression propagation + MBA simplification + Opaque Predicate pruning
@@ -1736,8 +1737,48 @@ object CppDeobfuscator {
 
     private val VOLATILE_CALL_REGS = listOf("rax", "rcx", "rdx", "r8", "r9", "r10", "r11")
     private val FLAG_SETTING_ALU_OPS = setOf(
-        "add", "sub", "inc", "dec", "and", "or", "xor", "neg", "adc", "sbb", "shl", "shr", "sal", "sar"
+        "add", "sub", "inc", "dec", "and", "or", "xor", "neg", "adc", "sbb",
+        "shl", "shr", "sal", "sar", "cmpxchg", "xadd", "bsf", "bsr", "tzcnt",
+        "lzcnt", "popcnt", "bt", "bts", "btr", "btc"
     )
+    private val SELF_MUTATING_OPS = setOf(
+        "add", "sub", "inc", "dec", "and", "or", "xor", "neg", "not", "adc", "sbb",
+        "shl", "shr", "sal", "sar", "rol", "ror", "imul", "xadd", "cmpxchg"
+    )
+    private val JUMP_TABLE_DISP_REGEX = Regex("""\*4\+0x([0-9a-fA-F]+)\]""")
+
+    /**
+     * Truncates embedded inline `.text` jump-table data bytes that sit inside a `.pdata`
+     * function span (e.g., `mov ecx, [r8+rax*4+0x9caed4]`).
+     */
+    private fun trimEmbeddedJumpTableData(
+        fn: CppControlFlowLifter.DiscoveredFunction,
+        insns: List<X86Disassembler.DecodedInstruction>
+    ): List<X86Disassembler.DecodedInstruction> {
+        val fnEnd = fn.rva + fn.sizeBytes.toLong()
+        var earliestTableRva: Long? = null
+        for (ins in insns) {
+            val m = JUMP_TABLE_DISP_REGEX.find(ins.operands) ?: continue
+            val disp = m.groupValues[1].toLongOrNull(16) ?: continue
+            if (disp > fn.rva && disp < fnEnd) {
+                earliestTableRva = if (earliestTableRva == null) disp else minOf(earliestTableRva, disp)
+            }
+        }
+        val cut = earliestTableRva ?: return insns
+        return insns.takeWhile { it.rva < cut }.ifEmpty { insns }
+    }
+
+    private fun exprMentionsVar(e: Expr, name: String): Boolean = when (e) {
+        is Expr.Var -> e.name == name
+        is Expr.Unary -> exprMentionsVar(e.inner, name)
+        is Expr.Bin -> exprMentionsVar(e.left, name) || exprMentionsVar(e.right, name)
+        else -> false
+    }
+
+    private fun invalidateDependentEnvEntries(env: MutableMap<String, Expr>, mutatedVar: String) {
+        if (mutatedVar.isEmpty()) return
+        env.entries.removeAll { (k, v) -> k != mutatedVar && exprMentionsVar(v, mutatedVar) }
+    }
 
     private fun resolveIndirectCallTarget(
         operands: String,
@@ -1773,11 +1814,26 @@ object CppDeobfuscator {
         val src = parts.getOrNull(1).orEmpty()
         val resolvedData = resolveMemDisp(ins.memDispRva, pe, symLookup)
 
-        // Capture symbolic state before/after updating
+        // Capture symbolic state before updating (and keep a snapshot for clean post-mutation rendering)
         val normDst = normalizeVar(dst)
         val beforeExpr = if (parts.isNotEmpty()) env[normDst] else null
+        val isZeroingXor = ins.mnemonic == "xor" && parts.size == 2 && parts[0] == parts[1]
+        val isSelfMutating = ins.mnemonic in SELF_MUTATING_OPS && !isZeroingXor
+        val envBeforeMutation = if (isSelfMutating) HashMap(env) else env
+        val cmpLeftSrcBefore = if (ins.mnemonic == "cmpxchg") {
+            env["rax"]?.takeIf { it is Expr.Const }?.render() ?: "eax"
+        } else null
         updateSymbolicEnv(ins, env, mbaStats, pe)
         val afterExpr = if (parts.isNotEmpty()) env[normDst] else null
+        if (isSelfMutating && normDst.isNotEmpty() && isSimpleReg(dst)) {
+            // In rendered pseudocode, the variable name `cleanDst` now holds the NEW value.
+            // Do not keep a pre-mutation symbolic expression like `r15 + 1` bound to `r15`,
+            // or later comparisons emit `r15++; if (r15 + 1 == r14)`.
+            env.remove(normDst)
+            invalidateDependentEnvEntries(env, normDst)
+        } else if (ins.mnemonic in listOf("mov", "movzx", "movsx", "movsxd", "lea") && isSimpleReg(dst)) {
+            invalidateDependentEnvEntries(env, normDst)
+        }
 
         // Annotate PEB walks explicitly
         if (ins.operands.lowercase(Locale.US).contains("gs:[0x60]") ||
@@ -1789,7 +1845,9 @@ object CppDeobfuscator {
         // Annotate API hash constants if seen in operand
         val imm = parseImm(src)
         val hashHint = imm?.let { resolvedHashes[it and 0xFFFFFFFFL] }?.let { " /* hash->$it */" }.orEmpty()
-        val cleanDst = formatOperandName(dst)
+        val dstIsRip = dst.contains("rip")
+        val srcIsRip = src.contains("rip")
+        val cleanDst = if (dstIsRip && resolvedData != null) resolvedData else formatOperandName(dst)
 
         // Elide MSVC SEH try-state cookie stores (`mov dword ptr [rbp+0x540], 0xfffffffe`)
         if ((ins.mnemonic == "mov") && isStackMemOperand(dst) &&
@@ -1802,9 +1860,11 @@ object CppDeobfuscator {
             ins.mnemonic in listOf("push", "pop", "nop", "int3", "leave", "cdqe", "cwde", "cdq", "cqo") -> LiftResult()
             ins.mnemonic == "lea" -> {
                 if (normDst == "rsp" || normDst == "rbp" || normDst == "esp" || normDst == "ebp") return LiftResult()
-                val rhs = resolvedData?.let { if (it.startsWith("\"")) it else "&$it" }
-                    ?: afterExpr?.render()
-                    ?: "&${formatOperandName(src)}"
+                val rhs = if (srcIsRip && resolvedData != null) {
+                    if (resolvedData.startsWith("\"")) resolvedData else "&$resolvedData"
+                } else {
+                    afterExpr?.render() ?: formatLeaFallback(src)
+                }
                 if (isWin64ArgReg(dst) && isPureCallArgSetup(blockInsns, insIndex, normDst)) {
                     argState[dst] = rhs
                     LiftResult()
@@ -1814,7 +1874,11 @@ object CppDeobfuscator {
             }
             ins.mnemonic in listOf("mov", "movzx", "movsx", "movsxd") -> {
                 if (normDst == "rsp" || normDst == "rbp" || normDst == "esp" || normDst == "ebp") return LiftResult()
-                val rhs = resolvedData ?: afterExpr?.render() ?: formatOperandName(src)
+                val rhs = if (srcIsRip && resolvedData != null) {
+                    resolvedData
+                } else {
+                    afterExpr?.render() ?: formatOperandName(src)
+                }
                 if (isWin64ArgReg(dst) && isPureCallArgSetup(blockInsns, insIndex, normDst)) {
                     argState[dst] = rhs + hashHint
                     LiftResult()
@@ -1832,7 +1896,7 @@ object CppDeobfuscator {
             ins.mnemonic.startsWith("cmov") -> {
                 val cc = ins.mnemonic.removePrefix("cmov")
                 val cond = formatConditionPair(lastCmpLeft, lastCmpRight, cc)
-                val rhs = resolvedData ?: afterExpr?.render() ?: formatOperandName(src)
+                val rhs = if (srcIsRip && resolvedData != null) resolvedData else afterExpr?.render() ?: formatOperandName(src)
                 LiftResult("if ($cond) $cleanDst = $rhs;")
             }
             ins.mnemonic.startsWith("set") -> {
@@ -1847,14 +1911,24 @@ object CppDeobfuscator {
                         LiftResult(cmpLeft = "0", cmpRight = "0")
                     } else LiftResult("$cleanDst = 0;", cmpLeft = "0", cmpRight = "0")
                 } else {
-                    val rhs = afterExpr?.takeIf { it != beforeExpr }?.render()
-                    val text = if (rhs != null) "$cleanDst = $rhs;$hashHint" else "$cleanDst ^= ${formatOperandName(src)};$hashHint"
+                    val rhs = afterExpr?.takeIf { it != beforeExpr && it !is Expr.Var }?.render()
+                    val text = if (rhs != null && afterExpr !is Expr.Bin) "$cleanDst = $rhs;$hashHint" else "$cleanDst ^= ${formatOperandName(src)};$hashHint"
                     LiftResult(text, cmpLeft = cleanDst, cmpRight = "0")
                 }
             }
+            ins.mnemonic in listOf("mul", "div", "idiv") && parts.size == 1 -> {
+                LiftResult("rax = ${ins.mnemonic}_full(rax, $cleanDst); // hi->rdx")
+            }
+            ins.mnemonic == "imul" && parts.size == 1 -> {
+                LiftResult("rax = imul_full(rax, $cleanDst); // hi->rdx")
+            }
+            ins.mnemonic == "imul" && parts.size == 3 -> {
+                val op1 = formatOperandName(parts[1])
+                val op2 = formatOperandName(parts[2])
+                LiftResult("$cleanDst = $op1 * $op2;")
+            }
             ins.mnemonic in listOf("add", "sub", "and", "or", "shl", "shr", "sal", "sar", "adc", "sbb", "imul") -> {
                 if (normDst == "rsp" || normDst == "esp") return LiftResult()
-                val simplified = afterExpr?.render()
                 val sym = when (ins.mnemonic) {
                     "add", "adc" -> "+="
                     "sub", "sbb" -> "-="
@@ -1864,10 +1938,15 @@ object CppDeobfuscator {
                     "shr", "sar" -> ">>="
                     else -> "*="
                 }
-                val text = if (simplified != null && afterExpr is Expr.Bin && afterExpr.nodeCount() <= 5) {
-                    "$cleanDst = $simplified;$hashHint"
+                val rhs = if (srcIsRip && resolvedData != null) resolvedData else formatOperandName(src)
+                val foldedConst = (afterExpr as? Expr.Const)?.let { formatConstLiteral(it.value) }
+                val text = if (foldedConst != null) {
+                    env[normDst] = afterExpr
+                    "$cleanDst = $foldedConst;$hashHint"
+                } else if (afterExpr != null && afterExpr is Expr.Bin && afterExpr.nodeCount() <= 5 && !exprMentionsVar(afterExpr, normDst)) {
+                    "$cleanDst = ${afterExpr.render()};$hashHint"
                 } else {
-                    "$cleanDst $sym ${formatOperandName(src)};$hashHint"
+                    "$cleanDst $sym $rhs;$hashHint"
                 }
                 if (ins.mnemonic == "imul") LiftResult(text)
                 else LiftResult(text, cmpLeft = cleanDst, cmpRight = "0")
@@ -1876,28 +1955,39 @@ object CppDeobfuscator {
                 val helper = if (ins.mnemonic == "rol") "_rotl" else "_rotr"
                 val immTag = if (ins.mnemonic == "ror" && (src == "0xd" || src == "13")) " /* API hash ROR13 */" else ""
                 val constVal = (afterExpr as? Expr.Const)?.let { formatConstLiteral(it.value) }
-                val text = if (constVal != null) "$cleanDst = $constVal;$immTag" else "$cleanDst = $helper($cleanDst, ${formatOperandName(src)});$immTag"
+                val text = if (constVal != null) {
+                    env[normDst] = afterExpr
+                    "$cleanDst = $constVal;$immTag"
+                } else {
+                    "$cleanDst = $helper($cleanDst, ${formatOperandName(src)});$immTag"
+                }
                 LiftResult(text)
             }
             ins.mnemonic == "inc" -> LiftResult("$cleanDst++;", cmpLeft = cleanDst, cmpRight = "0")
             ins.mnemonic == "dec" -> LiftResult("$cleanDst--;", cmpLeft = cleanDst, cmpRight = "0")
             ins.mnemonic == "xchg" -> LiftResult("swap($cleanDst, ${formatOperandName(src)});")
-            ins.mnemonic == "cmpxchg" -> LiftResult("cmpxchg($cleanDst, ${formatOperandName(src)});")
-            ins.mnemonic == "xadd" -> LiftResult("xadd($cleanDst, ${formatOperandName(src)});")
+            ins.mnemonic == "cmpxchg" -> {
+                val acc = cmpLeftSrcBefore ?: "eax"
+                LiftResult("cmpxchg($cleanDst, ${formatOperandName(src)});", cmpLeft = cleanDst, cmpRight = acc)
+            }
+            ins.mnemonic == "xadd" -> LiftResult("xadd($cleanDst, ${formatOperandName(src)});", cmpLeft = cleanDst, cmpRight = "0")
             ins.mnemonic == "not" -> LiftResult("$cleanDst = ~$cleanDst;")
             ins.mnemonic == "neg" -> LiftResult("$cleanDst = -$cleanDst;", cmpLeft = cleanDst, cmpRight = "0")
-            ins.mnemonic in listOf("pxor", "xorps", "paddb", "psubb", "movdqa", "movdqu", "movaps", "movups", "pmovmskb", "pcmpeqb") -> {
+            ins.mnemonic in listOf("pxor", "xorps", "paddb", "psubb", "psubq", "movdqa", "movdqu", "movaps", "movups", "pmovmskb", "pcmpeqb", "movd", "movq", "shufpd", "shufps") -> {
                 LiftResult("$cleanDst = ${ins.mnemonic}($cleanDst, ${formatOperandName(src)});")
             }
             ins.mnemonic == "cmp" -> {
-                val l = resolvedData ?: parseOperandExpr(dst, env, pe).render()
-                val r = resolvedData?.takeIf { src.contains("rip") } ?: parseOperandExpr(src, env, pe).render()
+                val l = if (dstIsRip && resolvedData != null) resolvedData else parseOperandExpr(dst, envBeforeMutation, pe).render()
+                val r = if (srcIsRip && resolvedData != null) resolvedData else parseOperandExpr(src, envBeforeMutation, pe).render()
                 LiftResult(cmpLeft = l, cmpRight = r)
             }
             ins.mnemonic == "test" -> {
-                val l = parseOperandExpr(dst, env, pe).render()
+                val l = if (dstIsRip && resolvedData != null) resolvedData else parseOperandExpr(dst, envBeforeMutation, pe).render()
                 if (dst == src) LiftResult(cmpLeft = l, cmpRight = "0")
-                else LiftResult(cmpLeft = "($l & ${parseOperandExpr(src, env, pe).render()})", cmpRight = "0")
+                else {
+                    val r = if (srcIsRip && resolvedData != null) resolvedData else parseOperandExpr(src, envBeforeMutation, pe).render()
+                    LiftResult(cmpLeft = "($l & $r)", cmpRight = "0")
+                }
             }
             else -> LiftResult()
         }
@@ -2100,6 +2190,13 @@ object CppDeobfuscator {
         return Expr.Var(norm)
     }
 
+    private fun formatLeaFallback(op: String): String {
+        val stackName = formatStackSlotName(op)
+        if (stackName != null) return "&$stackName"
+        val inner = op.trim().removePrefix("[").removeSuffix("]").trim()
+        return if (inner.isNotEmpty() && inner != op.trim()) "($inner)" else "&${formatOperandName(op)}"
+    }
+
     private fun parseLeaExpr(
         op: String,
         env: Map<String, Expr>,
@@ -2108,12 +2205,24 @@ object CppDeobfuscator {
         if (memDispRva != null && op.contains("rip")) {
             return Expr.Var("&g_data_${memDispRva.toString(16)}")
         }
+        formatStackSlotName(op)?.let { return Expr.Var("&${it}") }
         val t = op.trim().removePrefix("[").removeSuffix("]").trim()
         val plusIdx = t.indexOf('+')
-        if (plusIdx > 0) {
+        val minusIdx = t.indexOf('-')
+        if (plusIdx > 0 && (minusIdx < 0 || plusIdx < minusIdx)) {
             val base = parseOperandExpr(t.substring(0, plusIdx), env, DUMMY_PE_EMPTY)
-            val off = parseImm(t.substring(plusIdx + 1))
+            val rhsStr = t.substring(plusIdx + 1)
+            val off = parseImm(rhsStr)
             if (off != null) return Expr.Bin(BinOp.ADD, base, Expr.Const(off))
+            return Expr.Var("${base.render()} + $rhsStr")
+        }
+        if (minusIdx > 0) {
+            val base = parseOperandExpr(t.substring(0, minusIdx), env, DUMMY_PE_EMPTY)
+            val off = parseImm(t.substring(minusIdx + 1))
+            if (off != null) return Expr.Bin(BinOp.SUB, base, Expr.Const(off))
+        }
+        if (t.isNotEmpty() && op.trim().startsWith("[") && op.trim().endsWith("]")) {
+            return Expr.Var(t)
         }
         return Expr.Var("&${formatOperandName(op)}")
     }

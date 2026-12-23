@@ -475,4 +475,70 @@ class CppDeobfuscatorTest {
         assertEquals(listOf("pmovmskb", "tzcnt", "movd", "dec"), decoded.map { it.mnemonic })
         assertFalse("Should not emit db fallback", decoded.any { it.mnemonic == "db" })
     }
+
+    @Test
+    fun x64DisassemblerDecodesPsubqAndWordImmediateMovWithoutDesync() {
+        // 66 0F FB C1             psubq xmm0, xmm1
+        // 66 41 C7 45 0D 01 01    mov   [r13+0xd], 0x101 (word imm16, NOT 4-byte!)
+        // 48 8D 45 10             lea   rax, [rbp+0x10]
+        val bytes = byteArrayOf(
+            0x66, 0x0F, 0xFB.toByte(), 0xC1.toByte(),
+            0x66, 0x41, 0xC7.toByte(), 0x45, 0x0D, 0x01, 0x01,
+            0x48, 0x8D.toByte(), 0x45, 0x10
+        )
+        val decoded = X86Disassembler.disassembleRange(bytes, 0, 0x9C8C1CL, bytes.size, is64Bit = true)
+        assertEquals(listOf("psubq", "mov", "lea"), decoded.map { it.mnemonic })
+        assertEquals("0x101", decoded[1].operands.substringAfter(",").trim())
+        assertFalse("Should not emit db fallback", decoded.any { it.mnemonic == "db" })
+    }
+
+    @Test
+    fun deobfuscatorFixesRipCmpIncLoopCmpxchgImulLeaAndJumpTableTrim() {
+        val pe = dummyPeInfo()
+        val fn = CppControlFlowLifter.DiscoveredFunction(
+            name = "sub_5000",
+            rawSymbol = "sub_5000",
+            rva = 0x5000L,
+            sizeBytes = 0x100
+        )
+        val insns = listOf(
+            // mov eax, [rdx+0x8]; cmp eax, [rip+0x100]; cmovz rcx, rdx must NOT compare g_data to itself
+            DecodedInstruction(0x5000L, 3, "8b4208", "mov", "eax, [rdx+0x8]", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x5003L, 6, "3b0500010000", "cmp", "eax, [rip+0x100]", FlowKind.SEQUENTIAL, memDispRva = 0xCA0080L),
+            DecodedInstruction(0x5009L, 4, "480f44ca", "cmovz", "rcx, rdx", FlowKind.SEQUENTIAL),
+            // inc r15; cmp r15, r14; jz must render `if (r15 == r14)`, NOT `if (r15 + 1 == r14)`
+            DecodedInstruction(0x500DL, 3, "49ffc7", "inc", "r15", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x5010L, 3, "4d39f7", "cmp", "r15, r14", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x5013L, 2, "7410", "jz", "0x5025", FlowKind.CONDITIONAL_JUMP, targetRva = 0x5025L, branchCond = "z"),
+            // xor eax, eax; cmpxchg [r15+0x8], cl; jnz must compare [r15+0x8] != 0, NOT 0 != 0
+            DecodedInstruction(0x5015L, 2, "31c0", "xor", "eax, eax", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x5017L, 4, "410fb04f08", "cmpxchg", "byte ptr [r15+0x8], cl", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x501BL, 2, "7508", "jnz", "0x5025", FlowKind.CONDITIONAL_JUMP, targetRva = 0x5025L, branchCond = "nz"),
+            // Single-operand imul [rcx] must NOT emit `[rcx] *= ;`
+            DecodedInstruction(0x501DL, 3, "48f729", "imul", "[rcx]", FlowKind.SEQUENTIAL),
+            // lea rax, [rcx-0x8] and lea rsi, [r11+rax*2] must NOT emit `&[...]`
+            DecodedInstruction(0x5020L, 4, "488d41f8", "lea", "rax, [rcx-0x8]", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x5024L, 4, "498d3443", "lea", "rsi, [r11+rax*2]", FlowKind.SEQUENTIAL),
+            // Embedded jump table pointer @ 0x5040 inside [0x5000..0x5100)
+            DecodedInstruction(0x5025L, 5, "8b0c80", "mov", "ecx, [r8+rax*4+0x5040]", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x502AL, 1, "c3", "ret", "", FlowKind.RETURN),
+            // Trailing jump-table bytes that should be trimmed
+            DecodedInstruction(0x5040L, 2, "9100", "xchg", "eax, ecx", FlowKind.SEQUENTIAL)
+        )
+
+        val result = CppDeobfuscator.deobfuscateFunction(fn, insns, pe, emptyMap(), CppControlFlowLifter.TargetLanguage.CPP)
+        val rendered = result.renderedLines.joinToString("\n")
+        assertFalse("Must not self-compare RIP global:\n$rendered", rendered.contains("g_data_ca0080 == g_data_ca0080"))
+        assertTrue("cmovz should compare loaded field against global:\n$rendered", rendered.contains("*(rdx+0x8) == g_data_ca0080"))
+        assertTrue("inc r15; cmp r15, r14 must not double-add +1:\n$rendered", rendered.contains("if (r15 == r14)"))
+        assertFalse("Must not emit off-by-one r15 + 1:\n$rendered", rendered.contains("r15 + 1"))
+        assertFalse("cmpxchg must not emit opaque 0 != 0:\n$rendered", rendered.contains("if (0 != 0)"))
+        assertTrue("cmpxchg jnz should check memory against 0:\n$rendered", rendered.contains("[r15+0x8] != 0"))
+        assertEquals("cmpxchg must not trigger false BCF prune", 0, result.bcfPrunedCount)
+        assertFalse("Single-operand imul must not emit empty RHS:\n$rendered", rendered.contains("*= ;"))
+        assertTrue("Single-operand imul should emit imul_full:\n$rendered", rendered.contains("imul_full(rax, *(rcx))") || rendered.contains("imul_full(rax, [rcx])"))
+        assertFalse("lea should not emit &[rcx-0x8]:\n$rendered", rendered.contains("&[rcx-0x8]"))
+        assertFalse("lea should not emit &[r11+rax*2]:\n$rendered", rendered.contains("&[r11+rax*2]"))
+        assertFalse("Embedded jump-table bytes after 0x5040 should be trimmed:\n$rendered", rendered.contains("swap("))
+    }
 }
