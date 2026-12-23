@@ -435,4 +435,100 @@ class StreamingProjectExporterTest {
         val nonDexNode = node("res/layout/main.xml", kind = NodeKind.RESOURCE_XML)
         assertNull(lookup.findForNode(nonDexNode))
     }
+
+    @Test
+    fun fastJavaDecompilerFixesCxExportBugs() {
+        // Reproduces CX File Explorer's OneDriveFileHelper$a.d + MainActivity colliding imports + boolean branch
+        val dInstrs = listOf(
+            // if-nez p0 (reg 1), +8 (codeUnits: 2+2+1+2+1 = 8)
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21t(
+                com.android.tools.smali.dexlib2.Opcode.IF_NEZ, 1, 8
+            ),
+            // Inside early-return branch: reuse reg 1 with an unrelated logger call result
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c(
+                com.android.tools.smali.dexlib2.Opcode.INVOKE_STATIC, 0, 0, 0, 0, 0, 0,
+                com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+                    "Lax/c7/b;", "h", emptyList(), "Lax/c7/b;"
+                )
+            ), // 3 units (total 5)
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11x(
+                com.android.tools.smali.dexlib2.Opcode.MOVE_RESULT_OBJECT, 1
+            ), // 1 unit (total 6)
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c(
+                com.android.tools.smali.dexlib2.Opcode.INVOKE_VIRTUAL, 1, 1, 0, 0, 0, 0,
+                com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+                    "Lax/c7/b;", "log", emptyList(), "V"
+                )
+            ), // 3 units (total 9) -> wait, adjust offset to 10!
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction10x(
+                com.android.tools.smali.dexlib2.Opcode.RETURN_VOID
+            ), // 1 unit (total 10)
+            // After branch target (offset 10): p0 (reg 1) MUST still be 'user', NOT poisoned var1!
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction22c(
+                com.android.tools.smali.dexlib2.Opcode.IGET_BOOLEAN, 0, 1,
+                com.android.tools.smali.dexlib2.immutable.reference.ImmutableFieldReference(
+                    "Lcom/example/User;", "active", "Z"
+                )
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21t(
+                com.android.tools.smali.dexlib2.Opcode.IF_EQZ, 0, 3
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction10x(
+                com.android.tools.smali.dexlib2.Opcode.RETURN_VOID
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction10x(
+                com.android.tools.smali.dexlib2.Opcode.RETURN_VOID
+            )
+        )
+        // Compute exact target offset for first IF_NEZ (sum of codeUnits of instructions 1..4)
+        val firstJumpOffset = dInstrs.subList(0, 5).sumOf { it.codeUnits }
+        val fixedInstrs = dInstrs.toMutableList().also {
+            it[0] = com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21t(
+                com.android.tools.smali.dexlib2.Opcode.IF_NEZ, 1, firstJumpOffset
+            )
+        }
+
+        val methodD = com.android.tools.smali.dexlib2.immutable.ImmutableMethod(
+            "Lcom/example/Service;",
+            "onUser",
+            listOf(com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter("Lcom/example/User;", emptySet(), "user")),
+            "V",
+            0x1,
+            emptySet(),
+            emptySet(),
+            com.android.tools.smali.dexlib2.immutable.ImmutableMethodImplementation(2, fixedInstrs, emptyList(), emptyList())
+        )
+
+        val classDef = com.android.tools.smali.dexlib2.immutable.ImmutableClassDef(
+            "Lcom/example/Service;",
+            0x1,
+            "Ljava/lang/Object;",
+            emptyList(),
+            "Service.java",
+            emptySet(),
+            listOf(
+                com.android.tools.smali.dexlib2.immutable.ImmutableField("Lcom/example/Service;", "first", "Lax/c7/b;", 0x2, null, emptySet(), emptySet()),
+                com.android.tools.smali.dexlib2.immutable.ImmutableField("Lcom/example/Service;", "second", "Lax/q0/b;", 0x2, null, emptySet(), emptySet())
+            ),
+            listOf(methodD)
+        )
+
+        val java = com.example.core.engine.backends.FastJavaDecompiler.decompileClass(classDef, "com.example.Service")
+
+        // 1. No colliding imports for 'b'
+        assertFalse("Should not emit colliding import ax.c7.b:\n$java", java.contains("import ax.c7.b;"))
+        assertFalse("Should not emit colliding import ax.q0.b:\n$java", java.contains("import ax.q0.b;"))
+        assertTrue("Should qualify colliding field type ax.c7.b:\n$java", java.contains("private ax.c7.b first;"))
+        assertTrue("Should qualify colliding field type ax.q0.b:\n$java", java.contains("private ax.q0.b second;"))
+
+        // 2. Typed object & boolean conditions without '== null || ... == 0'
+        assertTrue("Expected structured null check 'if (user == null) {':\n$java", java.contains("if (user == null) {"))
+        assertTrue("Expected typed boolean check 'if (user.active) {':\n$java", java.contains("if (user.active) {"))
+        assertFalse("Should not emit '// jump to target':\n$java", java.contains("// jump to target"))
+        assertFalse("Should not emit '== null ||':\n$java", java.contains("== null ||"))
+        assertFalse("Should not emit '!= null &&':\n$java", java.contains("!= null &&"))
+
+        // 3. Branch-safe register restoration: user MUST NOT be clobbered by var1
+        assertFalse("Early-return branch clobbered 'user' into var1.active:\n$java", java.contains("var1.active"))
+    }
 }

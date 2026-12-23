@@ -2,9 +2,7 @@ package com.example.core.engine.backends
 
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.Annotation
-import com.android.tools.smali.dexlib2.iface.AnnotationElement
 import com.android.tools.smali.dexlib2.iface.ClassDef
-import com.android.tools.smali.dexlib2.iface.Field
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
@@ -30,19 +28,47 @@ import java.util.TreeSet
 /**
  * High-speed, zero-JADX direct DEX-to-Java source reconstructor.
  * - Parses dexlib2 ClassDef in < 0.5ms with zero AST memory bloat.
- * - Recovers package, imports, class/interface/enum headers, annotations, fields,
- *   constructors, and method bodies translated from Dalvik bytecode directly into clean Java.
- * - Eliminates 4GB memory crashes and latency completely.
+ * - Recovers package, collision-free imports, class/interface/enum headers, annotations,
+ *   fields, constructors, typed branch conditions, structured if/else blocks, and
+ *   branch-safe register tracking directly from Dalvik bytecode.
  */
 object FastJavaDecompiler {
+
+    private data class RegSnapshot(
+        val names: HashMap<Int, String>,
+        val types: HashMap<Int, String>
+    )
+
+    private sealed class BlockFrame(val endOffset: Int) {
+        class IfBlock(endOffset: Int) : BlockFrame(endOffset)
+        class ElseBlock(endOffset: Int) : BlockFrame(endOffset)
+    }
 
     fun decompileClass(classDef: ClassDef, binaryName: String): String {
         val pkg = binaryName.substringBeforeLast('.', "")
         val simpleName = binaryName.substringAfterLast('.')
-        val imports = TreeSet<String>()
+        val rawImports = TreeSet<String>()
 
-        // 1. Collect imports across class signatures, fields, and methods
-        collectImports(classDef, pkg, imports)
+        // 1. Collect candidate imports across class signatures, fields, and methods
+        collectImports(classDef, rawImports)
+
+        // Exclude java.lang, self, and same-package classes from explicit imports
+        val filteredImports = rawImports.filterNot {
+            it.startsWith("java.lang.") || it == binaryName || it.substringBeforeLast('.', "") == pkg
+        }
+
+        // Detect colliding simple names (common in R8-obfuscated code like ax.c7.b vs ax.q0.b)
+        val simpleCounts = HashMap<String, Int>(filteredImports.size * 2)
+        for (imp in filteredImports) {
+            val s = imp.substringAfterLast('.')
+            simpleCounts[s] = (simpleCounts[s] ?: 0) + 1
+        }
+        val collidingSimpleNames = simpleCounts.filterValues { it > 1 }.keys
+        val appImports = filteredImports.filterNot { it.substringAfterLast('.') in collidingSimpleNames }
+
+        val typeFormatter: (String) -> String = { desc ->
+            cleanType(desc, collidingSimpleNames, pkg)
+        }
 
         val sb = StringBuilder(2048)
         sb.appendLine("// ByteLab Fast Java Decompiler (Zero-JADX High-Speed Engine)")
@@ -54,15 +80,13 @@ object FastJavaDecompiler {
             sb.appendLine()
         }
 
-        // Render sorted imports
-        val appImports = imports.filterNot { it.startsWith("java.lang.") || it == binaryName || it.substringBeforeLast('.', "") == pkg }
         if (appImports.isNotEmpty()) {
             appImports.forEach { imp -> sb.appendLine("import $imp;") }
             sb.appendLine()
         }
 
         // 2. Class Annotations
-        renderAnnotations(classDef.annotations, sb, indent = "")
+        renderAnnotations(classDef.annotations, sb, indent = "", typeFormatter = typeFormatter)
 
         // 3. Class Header
         val flags = classDef.accessFlags
@@ -70,7 +94,7 @@ object FastJavaDecompiler {
         val isEnum = (flags and 0x4000) != 0
         val isAnnotation = (flags and 0x2000) != 0
 
-        val accessStr = formatAccess(flags, isClass = true)
+        val accessStr = formatAccess(flags)
         val kindStr = when {
             isAnnotation -> "@interface"
             isInterface -> "interface"
@@ -80,13 +104,13 @@ object FastJavaDecompiler {
 
         val superType = classDef.superclass
         val extendsStr = if (superType != null && superType != "Ljava/lang/Object;" && !isEnum && !isInterface && !isAnnotation) {
-            " extends ${cleanType(superType)}"
+            " extends ${typeFormatter(superType)}"
         } else ""
 
         val ifaces = classDef.interfaces.filterNot { isEnum && it == "Ljava/lang/Comparable;" }
         val implementsStr = if (ifaces.isNotEmpty() && !isAnnotation) {
             val keyword = if (isInterface) "extends" else "implements"
-            " $keyword " + ifaces.joinToString(", ") { cleanType(it) }
+            " $keyword " + ifaces.joinToString(", ") { typeFormatter(it) }
         } else ""
 
         sb.appendLine("$accessStr$kindStr $simpleName$extendsStr$implementsStr {")
@@ -96,10 +120,10 @@ object FastJavaDecompiler {
         if (fields.isNotEmpty()) {
             sb.appendLine()
             for (f in fields.take(250)) {
-                renderAnnotations(f.annotations, sb, indent = "    ")
-                val fAccess = formatAccess(f.accessFlags, isClass = false)
-                val fType = cleanType(f.type)
-                val initialVal = formatInitialValue(f.initialValue)
+                renderAnnotations(f.annotations, sb, indent = "    ", typeFormatter = typeFormatter)
+                val fAccess = formatAccess(f.accessFlags)
+                val fType = typeFormatter(f.type)
+                val initialVal = formatInitialValue(f.initialValue, typeFormatter)
                 val initStr = if (initialVal != null) " = $initialVal" else ""
                 sb.appendLine("    $fAccess$fType ${f.name}$initStr;")
             }
@@ -110,7 +134,7 @@ object FastJavaDecompiler {
         if (methods.isNotEmpty()) {
             for (m in methods.take(300)) {
                 sb.appendLine()
-                renderMethod(m, simpleName, isInterface || isAnnotation, sb)
+                renderMethod(m, simpleName, isInterface || isAnnotation, typeFormatter, sb)
             }
         }
 
@@ -122,6 +146,7 @@ object FastJavaDecompiler {
         method: Method,
         enclosingClassSimpleName: String,
         isInterface: Boolean,
+        typeFormatter: (String) -> String,
         sb: StringBuilder
     ) {
         val flags = method.accessFlags
@@ -132,7 +157,7 @@ object FastJavaDecompiler {
 
         if (isStaticInit) {
             sb.appendLine("    static {")
-            val body = decompileMethodBody(method)
+            val body = decompileMethodBody(method, typeFormatter)
             if (body.isEmpty()) {
                 sb.appendLine("        // static initializer")
             } else {
@@ -142,20 +167,20 @@ object FastJavaDecompiler {
             return
         }
 
-        renderAnnotations(method.annotations, sb, indent = "    ")
+        renderAnnotations(method.annotations, sb, indent = "    ", typeFormatter = typeFormatter)
 
-        val accessStr = formatAccess(flags, isClass = false)
-        val returnTypeStr = if (isConstructor) "" else "${cleanType(method.returnType)} "
+        val accessStr = formatAccess(flags)
+        val returnTypeStr = if (isConstructor) "" else "${typeFormatter(method.returnType)} "
         val methodName = if (isConstructor) enclosingClassSimpleName else method.name
 
         val params = method.parameters.mapIndexed { idx, p ->
-            val pType = cleanType(p.type)
+            val pType = typeFormatter(p.type)
             val pName = p.name ?: "p$idx"
             "$pType $pName"
         }.joinToString(", ")
 
         val throwsList = extractThrows(method.annotations)
-        val throwsStr = if (throwsList.isNotEmpty()) " throws " + throwsList.joinToString(", ") { cleanType(it) } else ""
+        val throwsStr = if (throwsList.isNotEmpty()) " throws " + throwsList.joinToString(", ") { typeFormatter(it) } else ""
 
         if (isAbstract || isNative) {
             val suffix = if (isNative) " /* native */;" else ";"
@@ -164,7 +189,7 @@ object FastJavaDecompiler {
         }
 
         sb.appendLine("    $accessStr$returnTypeStr$methodName($params)$throwsStr {")
-        val bodyLines = decompileMethodBody(method)
+        val bodyLines = decompileMethodBody(method, typeFormatter)
         if (bodyLines.isEmpty()) {
             if (isConstructor) {
                 sb.appendLine("        super();")
@@ -179,25 +204,92 @@ object FastJavaDecompiler {
         sb.appendLine("    }")
     }
 
-    private fun decompileMethodBody(method: Method, maxLines: Int = 120): List<String> {
+    private fun decompileMethodBody(
+        method: Method,
+        typeFormatter: (String) -> String,
+        maxLines: Int = 220
+    ): List<String> {
         val impl = method.implementation ?: return emptyList()
+        val instrs = impl.instructions.toList()
+        if (instrs.isEmpty()) return emptyList()
+
+        // Compute code-unit offset for every instruction
+        val offsets = IntArray(instrs.size)
+        var cursorOffset = 0
+        for (i in instrs.indices) {
+            offsets[i] = cursorOffset
+            cursorOffset += instrs[i].codeUnits
+        }
+        val totalCodeUnits = cursorOffset
+        val offsetToIndex = HashMap<Int, Int>(instrs.size * 2)
+        for (i in instrs.indices) {
+            offsetToIndex[offsets[i]] = i
+        }
+
         val regs = HashMap<Int, String>(32)
+        val regTypes = HashMap<Int, String>(32)
         val totalRegs = impl.registerCount
-        val paramRegs = computeParamRegisters(method, totalRegs)
-        paramRegs.forEach { (r, name) -> regs[r] = name }
+        initParamRegisters(method, totalRegs, regs, regTypes)
 
+        // Snapshots taken at branch targets so dead early-return branches never clobber live registers
+        val snapshots = HashMap<Int, RegSnapshot>(16)
+        val openBlocks = ArrayDeque<BlockFrame>()
         val lines = ArrayList<String>(48)
-        var lastResult = "tmp"
-        var opsCount = 0
 
-        for (instr in impl.instructions) {
+        var lastResult = "tmp"
+        var lastResultType = ""
+        var varCounter = 0
+        var justTerminated = false
+
+        fun indent(): String = "    ".repeat(openBlocks.size)
+
+        fun emitLine(text: String) {
+            lines.add(indent() + text)
+        }
+
+        fun nextVar(): String {
+            varCounter++
+            return "var$varCounter"
+        }
+
+        fun saveSnapshot(targetOffset: Int) {
+            if (targetOffset !in snapshots) {
+                snapshots[targetOffset] = RegSnapshot(HashMap(regs), HashMap(regTypes))
+            }
+        }
+
+        for (i in instrs.indices) {
             if (lines.size >= maxLines) {
-                lines.add("// ... (${impl.instructions.count() - opsCount} additional opcodes)")
+                while (openBlocks.isNotEmpty()) {
+                    openBlocks.removeLast()
+                    emitLine("}")
+                }
+                emitLine("// ... (${instrs.size - i} additional opcodes)")
                 break
             }
-            opsCount++
+
+            val curOffset = offsets[i]
+            val instr = instrs[i]
             val op = instr.opcode
             val opName = op.name.uppercase().replace('-', '_')
+
+            // Restore pre-branch register state when entering a branch target after return/throw/goto
+            val snap = snapshots[curOffset]
+            if (snap != null && justTerminated) {
+                regs.clear()
+                regs.putAll(snap.names)
+                regTypes.clear()
+                regTypes.putAll(snap.types)
+            }
+            if (snap != null) {
+                justTerminated = false
+            }
+
+            // Close any structured if/else blocks whose end offset has been reached
+            while (openBlocks.isNotEmpty() && openBlocks.last().endOffset <= curOffset) {
+                openBlocks.removeLast()
+                emitLine("}")
+            }
 
             when {
                 op == Opcode.CONST_STRING || op == Opcode.CONST_STRING_JUMBO -> {
@@ -205,92 +297,193 @@ object FastJavaDecompiler {
                     val str = ((instr as? ReferenceInstruction)?.reference as? StringReference)?.string.orEmpty()
                     val escaped = str.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").take(180)
                     regs[reg] = "\"$escaped\""
+                    regTypes[reg] = "Ljava/lang/String;"
                 }
 
                 op == Opcode.CONST_4 || op == Opcode.CONST_16 || op == Opcode.CONST || op == Opcode.CONST_HIGH16 -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA ?: continue
                     val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
                     regs[reg] = if (lit == 0) "0" else lit.toString()
+                    regTypes[reg] = "I"
                 }
 
                 op == Opcode.CONST_WIDE || op == Opcode.CONST_WIDE_16 || op == Opcode.CONST_WIDE_32 || op == Opcode.CONST_WIDE_HIGH16 -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA ?: continue
                     val lit = (instr as? WideLiteralInstruction)?.wideLiteral ?: 0L
                     regs[reg] = "${lit}L"
+                    regTypes[reg] = "J"
                 }
 
                 op == Opcode.CONST_CLASS -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA ?: continue
                     val typeRef = ((instr as? ReferenceInstruction)?.reference as? TypeReference)?.type.orEmpty()
-                    regs[reg] = "${cleanType(typeRef)}.class"
+                    regs[reg] = "${typeFormatter(typeRef)}.class"
+                    regTypes[reg] = "Ljava/lang/Class;"
                 }
 
                 opName.startsWith("MOVE_RESULT") -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA ?: continue
                     regs[reg] = lastResult
+                    if (lastResultType.isNotEmpty()) regTypes[reg] = lastResultType else regTypes.remove(reg)
+                }
+
+                opName.startsWith("MOVE_EXCEPTION") -> {
+                    val reg = (instr as? OneRegisterInstruction)?.registerA ?: continue
+                    val exVar = nextVar()
+                    regs[reg] = exVar
+                    regTypes[reg] = "Ljava/lang/Throwable;"
                 }
 
                 opName.startsWith("MOVE") && instr is TwoRegisterInstruction -> {
                     regs[instr.registerA] = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val t = regTypes[instr.registerB]
+                    if (t != null) regTypes[instr.registerA] = t else regTypes.remove(instr.registerA)
                 }
 
                 op == Opcode.NEW_INSTANCE -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA ?: continue
                     val cls = ((instr as? ReferenceInstruction)?.reference as? TypeReference)?.type.orEmpty()
-                    regs[reg] = "new ${cleanType(cls)}()"
+                    regs[reg] = "new ${typeFormatter(cls)}()"
+                    regTypes[reg] = cls
                 }
 
                 opName.startsWith("NEW_ARRAY") && instr is TwoRegisterInstruction -> {
                     val typeRef = ((instr as? ReferenceInstruction)?.reference as? TypeReference)?.type.orEmpty()
                     val size = regs[instr.registerB] ?: "r${instr.registerB}"
-                    val elemType = cleanType(typeRef).removeSuffix("[]")
+                    val elemType = typeFormatter(typeRef).removeSuffix("[]")
                     regs[instr.registerA] = "new $elemType[$size]"
+                    regTypes[instr.registerA] = typeRef
+                }
+
+                op == Opcode.ARRAY_LENGTH && instr is TwoRegisterInstruction -> {
+                    val arr = regs[instr.registerB] ?: "r${instr.registerB}"
+                    regs[instr.registerA] = "$arr.length"
+                    regTypes[instr.registerA] = "I"
                 }
 
                 opName.startsWith("SGET") -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA ?: continue
                     val field = (instr as? ReferenceInstruction)?.reference as? FieldReference ?: continue
-                    val owner = cleanType(field.definingClass)
+                    val owner = typeFormatter(field.definingClass)
                     regs[reg] = "$owner.${field.name}"
+                    regTypes[reg] = field.type
                 }
 
                 opName.startsWith("IGET") && instr is TwoRegisterInstruction -> {
                     val field = (instr as? ReferenceInstruction)?.reference as? FieldReference ?: continue
                     val obj = regs[instr.registerB] ?: "r${instr.registerB}"
                     regs[instr.registerA] = "$obj.${field.name}"
+                    regTypes[instr.registerA] = field.type
                 }
 
                 opName.startsWith("SPUT") -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA ?: continue
                     val field = (instr as? ReferenceInstruction)?.reference as? FieldReference ?: continue
-                    val owner = cleanType(field.definingClass)
-                    val value = regs[reg] ?: "r$reg"
-                    lines.add("$owner.${field.name} = $value;")
+                    val owner = typeFormatter(field.definingClass)
+                    val value = formatTypedValue(regs[reg] ?: "r$reg", field.type)
+                    emitLine("$owner.${field.name} = $value;")
                 }
 
                 opName.startsWith("IPUT") && instr is TwoRegisterInstruction -> {
                     val field = (instr as? ReferenceInstruction)?.reference as? FieldReference ?: continue
                     val obj = regs[instr.registerB] ?: "r${instr.registerB}"
-                    val value = regs[instr.registerA] ?: "r${instr.registerA}"
-                    lines.add("$obj.${field.name} = $value;")
+                    val value = formatTypedValue(regs[instr.registerA] ?: "r${instr.registerA}", field.type)
+                    emitLine("$obj.${field.name} = $value;")
                 }
 
                 opName.startsWith("AGET") && instr is ThreeRegisterInstruction -> {
                     val arr = regs[instr.registerB] ?: "r${instr.registerB}"
                     val idx = regs[instr.registerC] ?: "r${instr.registerC}"
                     regs[instr.registerA] = "$arr[$idx]"
+                    val arrType = regTypes[instr.registerB]
+                    if (arrType != null && arrType.startsWith("[")) {
+                        regTypes[instr.registerA] = arrType.substring(1)
+                    } else {
+                        regTypes.remove(instr.registerA)
+                    }
                 }
 
                 opName.startsWith("AGET") && instr is TwoRegisterInstruction -> {
                     val arr = regs[instr.registerB] ?: "r${instr.registerB}"
                     regs[instr.registerA] = "$arr[0]"
+                    regTypes.remove(instr.registerA)
                 }
 
                 opName.startsWith("APUT") && instr is ThreeRegisterInstruction -> {
                     val valStr = regs[instr.registerA] ?: "r${instr.registerA}"
                     val arr = regs[instr.registerB] ?: "r${instr.registerB}"
                     val idx = regs[instr.registerC] ?: "r${instr.registerC}"
-                    lines.add("$arr[$idx] = $valStr;")
+                    emitLine("$arr[$idx] = $valStr;")
+                }
+
+                opName.startsWith("ADD_INT_LIT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
+                    regs[instr.registerA] = "($src + $lit)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                opName.startsWith("RSUB_INT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
+                    regs[instr.registerA] = "($lit - $src)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                opName.startsWith("MUL_INT_LIT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
+                    regs[instr.registerA] = "($src * $lit)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                opName.startsWith("DIV_INT_LIT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 1
+                    regs[instr.registerA] = "($src / $lit)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                opName.startsWith("AND_INT_LIT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
+                    regs[instr.registerA] = "($src & $lit)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                opName.startsWith("OR_INT_LIT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
+                    regs[instr.registerA] = "($src | $lit)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                isBinaryOp(opName) -> {
+                    val symbol = binaryOpSymbol(opName)
+                    val outType = binaryOpResultType(opName)
+                    if (instr is ThreeRegisterInstruction) {
+                        val b = regs[instr.registerB] ?: "r${instr.registerB}"
+                        val c = regs[instr.registerC] ?: "r${instr.registerC}"
+                        regs[instr.registerA] = "($b $symbol $c)"
+                        regTypes[instr.registerA] = outType
+                    } else if (instr is TwoRegisterInstruction) {
+                        val a = regs[instr.registerA] ?: "r${instr.registerA}"
+                        val b = regs[instr.registerB] ?: "r${instr.registerB}"
+                        regs[instr.registerA] = "($a $symbol $b)"
+                        regTypes[instr.registerA] = outType
+                    }
+                }
+
+                opName.startsWith("NEG_") && instr is TwoRegisterInstruction -> {
+                    val b = regs[instr.registerB] ?: "r${instr.registerB}"
+                    regs[instr.registerA] = "(-$b)"
+                    regTypes[instr.registerA] = regTypes[instr.registerB] ?: "I"
+                }
+
+                opName.startsWith("NOT_") && instr is TwoRegisterInstruction -> {
+                    val b = regs[instr.registerB] ?: "r${instr.registerB}"
+                    regs[instr.registerA] = "(~$b)"
+                    regTypes[instr.registerA] = regTypes[instr.registerB] ?: "I"
                 }
 
                 opName.startsWith("INVOKE_") -> {
@@ -299,55 +492,67 @@ object FastJavaDecompiler {
                     val isStatic = opName.contains("STATIC")
                     val isSuper = opName.contains("SUPER")
 
-                    var handledCtor = false
+                    var handledDirectly = false
                     val callExpr: String
                     if (isStatic) {
-                        val owner = cleanType(mRef.definingClass)
-                        val argsText = argRegs.joinToString(", ") { regs[it] ?: "r$it" }
+                        val owner = typeFormatter(mRef.definingClass)
+                        val argsText = formatArgList(argRegs, mRef.parameterTypes, regs)
                         callExpr = "$owner.${mRef.name}($argsText)"
                     } else if (isSuper) {
-                        val argsText = argRegs.drop(1).joinToString(", ") { regs[it] ?: "r$it" }
+                        val argsText = formatArgList(argRegs.drop(1), mRef.parameterTypes, regs)
                         callExpr = if (mRef.name == "<init>") "super($argsText)" else "super.${mRef.name}($argsText)"
                     } else {
                         val recvReg = argRegs.firstOrNull()
                         val recv = recvReg?.let { regs[it] ?: "r$it" } ?: "this"
-                        val argsText = argRegs.drop(1).joinToString(", ") { regs[it] ?: "r$it" }
-                        if (mRef.name == "<init>") {
-                            val ctorType = cleanType(mRef.definingClass)
-                            when {
-                                recv == "this" && method.name == "<init>" -> {
-                                    callExpr = if (mRef.definingClass == method.definingClass) {
-                                        "this($argsText)"
-                                    } else {
-                                        "super($argsText)"
-                                    }
-                                }
-                                recvReg != null -> {
-                                    val varName = "var${lines.size + 1}"
-                                    lines.add("$ctorType $varName = new $ctorType($argsText);")
-                                    regs[recvReg] = varName
-                                    lastResult = varName
-                                    handledCtor = true
-                                    callExpr = varName
-                                }
-                                else -> {
-                                    callExpr = "new $ctorType($argsText)"
+                        val argsText = formatArgList(argRegs.drop(1), mRef.parameterTypes, regs)
+                        when {
+                            mRef.name == "<init>" && recv == "this" && method.name == "<init>" -> {
+                                callExpr = if (mRef.definingClass == method.definingClass) {
+                                    "this($argsText)"
+                                } else {
+                                    "super($argsText)"
                                 }
                             }
-                        } else {
-                            callExpr = "$recv.${mRef.name}($argsText)"
+                            mRef.name == "<init>" && recvReg != null -> {
+                                val ctorType = typeFormatter(mRef.definingClass)
+                                val varName = nextVar()
+                                emitLine("$ctorType $varName = new $ctorType($argsText);")
+                                regs[recvReg] = varName
+                                regTypes[recvReg] = mRef.definingClass
+                                lastResult = varName
+                                lastResultType = mRef.definingClass
+                                handledDirectly = true
+                                callExpr = varName
+                            }
+                            mRef.name == "<init>" -> {
+                                val ctorType = typeFormatter(mRef.definingClass)
+                                callExpr = "new $ctorType($argsText)"
+                            }
+                            isFluentAppend(mRef) -> {
+                                // Emit fluent StringBuilder/StringBuffer append without useless temp aliases
+                                emitLine("$recv.${mRef.name}($argsText);")
+                                lastResult = recv
+                                lastResultType = mRef.returnType
+                                handledDirectly = true
+                                callExpr = recv
+                            }
+                            else -> {
+                                callExpr = "$recv.${mRef.name}($argsText)"
+                            }
                         }
                     }
 
-                    if (!handledCtor) {
+                    if (!handledDirectly) {
                         if (mRef.returnType == "V") {
-                            lines.add("$callExpr;")
+                            emitLine("$callExpr;")
                             lastResult = "void"
+                            lastResultType = ""
                         } else {
-                            val varName = "var${lines.size + 1}"
-                            val retType = cleanType(mRef.returnType)
-                            lines.add("$retType $varName = $callExpr;")
+                            val varName = nextVar()
+                            val retType = typeFormatter(mRef.returnType)
+                            emitLine("$retType $varName = $callExpr;")
                             lastResult = varName
+                            lastResultType = mRef.returnType
                         }
                     }
                 }
@@ -355,73 +560,214 @@ object FastJavaDecompiler {
                 opName.startsWith("CHECK_CAST") && instr is TwoRegisterInstruction -> {
                     val typeRef = ((instr as? ReferenceInstruction)?.reference as? TypeReference)?.type.orEmpty()
                     val src = regs[instr.registerA] ?: "r${instr.registerA}"
-                    regs[instr.registerA] = "(${cleanType(typeRef)}) $src"
+                    regs[instr.registerA] = "(${typeFormatter(typeRef)}) $src"
+                    regTypes[instr.registerA] = typeRef
                 }
 
                 opName.startsWith("INSTANCE_OF") && instr is TwoRegisterInstruction -> {
                     val typeRef = ((instr as? ReferenceInstruction)?.reference as? TypeReference)?.type.orEmpty()
                     val src = regs[instr.registerB] ?: "r${instr.registerB}"
-                    regs[instr.registerA] = "($src instanceof ${cleanType(typeRef)})"
+                    regs[instr.registerA] = "($src instanceof ${typeFormatter(typeRef)})"
+                    regTypes[instr.registerA] = "Z"
                 }
 
                 opName.startsWith("IF_") -> {
-                    val cond = when (instr) {
-                        is TwoRegisterInstruction -> {
-                            val a = regs[instr.registerA] ?: "r${instr.registerA}"
-                            val b = regs[instr.registerB] ?: "r${instr.registerB}"
-                            val cmp = when {
-                                opName.contains("EQ") -> "=="
-                                opName.contains("NE") -> "!="
-                                opName.contains("LT") -> "<"
-                                opName.contains("GE") -> ">="
-                                opName.contains("GT") -> ">"
-                                opName.contains("LE") -> "<="
-                                else -> "=="
-                            }
-                            "$a $cmp $b"
+                    val delta = (instr as? OffsetInstruction)?.codeOffset ?: 0
+                    val targetOffset = curOffset + delta
+                    saveSnapshot(targetOffset)
+
+                    val isForwardStructured = delta > 0 &&
+                        targetOffset <= totalCodeUnits &&
+                        targetOffset in offsetToIndex &&
+                        openBlocks.size < MAX_NESTED_BLOCKS &&
+                        (openBlocks.isEmpty() || targetOffset <= openBlocks.last().endOffset)
+
+                    val cond = buildBranchCondition(opName, instr, regs, regTypes, invert = isForwardStructured)
+                    if (isForwardStructured) {
+                        emitLine("if ($cond) {")
+                        openBlocks.addLast(BlockFrame.IfBlock(targetOffset))
+                    } else {
+                        val rawCond = buildBranchCondition(opName, instr, regs, regTypes, invert = false)
+                        if (delta < 0) {
+                            emitLine("if ($rawCond) { continue; }")
+                        } else {
+                            emitLine("if ($rawCond) { break; }")
                         }
-                        is OneRegisterInstruction -> {
-                            val a = regs[instr.registerA] ?: "r${instr.registerA}"
-                            val cmp = when {
-                                opName.contains("EQZ") -> "== null || $a == 0"
-                                opName.contains("NEZ") -> "!= null && $a != 0"
-                                opName.contains("LTZ") -> "< 0"
-                                opName.contains("GEZ") -> ">= 0"
-                                opName.contains("GTZ") -> "> 0"
-                                opName.contains("LEZ") -> "<= 0"
-                                else -> "!= 0"
-                            }
-                            "$a $cmp"
-                        }
-                        else -> "condition"
                     }
-                    val offset = (instr as? OffsetInstruction)?.codeOffset ?: 0
-                    lines.add("if ($cond) {")
-                    lines.add("    // jump to target [offset $offset]")
-                    lines.add("}")
+                }
+
+                op == Opcode.GOTO || op == Opcode.GOTO_16 || op == Opcode.GOTO_32 -> {
+                    val delta = (instr as? OffsetInstruction)?.codeOffset ?: 0
+                    val targetOffset = curOffset + delta
+                    saveSnapshot(targetOffset)
+
+                    val closingIf = openBlocks.lastOrNull()
+                    if (closingIf is BlockFrame.IfBlock &&
+                        delta > 0 &&
+                        targetOffset > closingIf.endOffset &&
+                        targetOffset <= totalCodeUnits &&
+                        curOffset + instr.codeUnits == closingIf.endOffset
+                    ) {
+                        openBlocks.removeLast()
+                        emitLine("} else {")
+                        openBlocks.addLast(BlockFrame.ElseBlock(targetOffset))
+                        // Restore pre-if register snapshot for the else branch
+                        snapshots[closingIf.endOffset]?.let { elseSnap ->
+                            regs.clear()
+                            regs.putAll(elseSnap.names)
+                            regTypes.clear()
+                            regTypes.putAll(elseSnap.types)
+                        }
+                    } else if (delta < 0) {
+                        emitLine("continue;")
+                        justTerminated = true
+                    } else {
+                        justTerminated = true
+                    }
+                }
+
+                op == Opcode.PACKED_SWITCH || op == Opcode.SPARSE_SWITCH -> {
+                    val reg = (instr as? OneRegisterInstruction)?.registerA
+                    val expr = reg?.let { regs[it] ?: "r$it" } ?: "value"
+                    emitLine("switch ($expr) { /* cases omitted */ }")
                 }
 
                 op == Opcode.RETURN_VOID -> {
-                    lines.add("return;")
+                    emitLine("return;")
+                    justTerminated = true
                 }
 
                 opName.startsWith("RETURN") -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA
-                    val valStr = reg?.let { regs[it] ?: "r$it" } ?: lastResult
-                    lines.add("return $valStr;")
+                    val rawVal = reg?.let { regs[it] ?: "r$it" } ?: lastResult
+                    val valStr = formatTypedValue(rawVal, method.returnType)
+                    emitLine("return $valStr;")
+                    justTerminated = true
                 }
 
                 op == Opcode.THROW -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA
                     val valStr = reg?.let { regs[it] ?: "r$it" } ?: "ex"
-                    lines.add("throw $valStr;")
+                    emitLine("throw $valStr;")
+                    justTerminated = true
                 }
             }
+        }
+
+        while (openBlocks.isNotEmpty()) {
+            openBlocks.removeLast()
+            emitLine("}")
         }
         return lines
     }
 
-    private fun collectImports(classDef: ClassDef, pkg: String, out: MutableSet<String>) {
+    private fun isFluentAppend(mRef: MethodReference): Boolean =
+        mRef.name == "append" &&
+            mRef.returnType == mRef.definingClass &&
+            (mRef.definingClass == "Ljava/lang/StringBuilder;" || mRef.definingClass == "Ljava/lang/StringBuffer;")
+
+    private fun buildBranchCondition(
+        opName: String,
+        instr: Instruction,
+        regs: Map<Int, String>,
+        regTypes: Map<Int, String>,
+        invert: Boolean
+    ): String {
+        return when (instr) {
+            is TwoRegisterInstruction -> {
+                val a = regs[instr.registerA] ?: "r${instr.registerA}"
+                val b = regs[instr.registerB] ?: "r${instr.registerB}"
+                val cmp = when {
+                    opName.contains("EQ") -> if (invert) "!=" else "=="
+                    opName.contains("NE") -> if (invert) "==" else "!="
+                    opName.contains("LT") -> if (invert) ">=" else "<"
+                    opName.contains("GE") -> if (invert) "<" else ">="
+                    opName.contains("GT") -> if (invert) "<=" else ">"
+                    opName.contains("LE") -> if (invert) ">" else "<="
+                    else -> if (invert) "!=" else "=="
+                }
+                "$a $cmp $b"
+            }
+            is OneRegisterInstruction -> {
+                val a = regs[instr.registerA] ?: "r${instr.registerA}"
+                val type = regTypes[instr.registerA].orEmpty()
+                val isBool = type == "Z"
+                val isRef = type.startsWith("L") || type.startsWith("[")
+                val isPrimitiveNum = type in PRIMITIVE_NUM_TYPES
+                when {
+                    opName.contains("EQZ") -> when {
+                        isBool -> if (invert) a else "!$a"
+                        isRef -> if (invert) "$a != null" else "$a == null"
+                        isPrimitiveNum -> if (invert) "$a != 0" else "$a == 0"
+                        else -> if (invert) "$a != 0" else "$a == 0"
+                    }
+                    opName.contains("NEZ") -> when {
+                        isBool -> if (invert) "!$a" else a
+                        isRef -> if (invert) "$a == null" else "$a != null"
+                        isPrimitiveNum -> if (invert) "$a == 0" else "$a != 0"
+                        else -> if (invert) "$a == 0" else "$a != 0"
+                    }
+                    opName.contains("LTZ") -> if (invert) "$a >= 0" else "$a < 0"
+                    opName.contains("GEZ") -> if (invert) "$a < 0" else "$a >= 0"
+                    opName.contains("GTZ") -> if (invert) "$a <= 0" else "$a > 0"
+                    opName.contains("LEZ") -> if (invert) "$a > 0" else "$a <= 0"
+                    else -> if (invert) "$a == 0" else "$a != 0"
+                }
+            }
+            else -> if (invert) "!condition" else "condition"
+        }
+    }
+
+    private fun formatArgList(
+        argRegs: List<Int>,
+        paramTypes: List<CharSequence>,
+        regs: Map<Int, String>
+    ): String {
+        return argRegs.mapIndexed { idx, reg ->
+            val raw = regs[reg] ?: "r$reg"
+            val pType = paramTypes.getOrNull(idx)?.toString().orEmpty()
+            formatTypedValue(raw, pType)
+        }.joinToString(", ")
+    }
+
+    private fun formatTypedValue(raw: String, typeDesc: String): String {
+        return when {
+            typeDesc == "Z" && raw == "0" -> "false"
+            typeDesc == "Z" && raw == "1" -> "true"
+            (typeDesc.startsWith("L") || typeDesc.startsWith("[")) && raw == "0" -> "null"
+            else -> raw
+        }
+    }
+
+    private fun isBinaryOp(opName: String): Boolean =
+        opName.startsWith("ADD_") || opName.startsWith("SUB_") || opName.startsWith("MUL_") ||
+            opName.startsWith("DIV_") || opName.startsWith("REM_") || opName.startsWith("AND_") ||
+            opName.startsWith("OR_") || opName.startsWith("XOR_") || opName.startsWith("SHL_") ||
+            opName.startsWith("SHR_") || opName.startsWith("USHR_")
+
+    private fun binaryOpSymbol(opName: String): String = when {
+        opName.startsWith("ADD_") -> "+"
+        opName.startsWith("SUB_") -> "-"
+        opName.startsWith("MUL_") -> "*"
+        opName.startsWith("DIV_") -> "/"
+        opName.startsWith("REM_") -> "%"
+        opName.startsWith("AND_") -> "&"
+        opName.startsWith("OR_") -> "|"
+        opName.startsWith("XOR_") -> "^"
+        opName.startsWith("SHL_") -> "<<"
+        opName.startsWith("USHR_") -> ">>>"
+        opName.startsWith("SHR_") -> ">>"
+        else -> "+"
+    }
+
+    private fun binaryOpResultType(opName: String): String = when {
+        opName.contains("DOUBLE") -> "D"
+        opName.contains("FLOAT") -> "F"
+        opName.contains("LONG") -> "J"
+        else -> "I"
+    }
+
+    private fun collectImports(classDef: ClassDef, out: MutableSet<String>) {
         fun addDesc(desc: String) {
             var d = desc
             while (d.startsWith("[")) d = d.substring(1)
@@ -442,24 +788,29 @@ object FastJavaDecompiler {
         }
     }
 
-    private fun renderAnnotations(annotations: Set<Annotation>, sb: StringBuilder, indent: String) {
+    private fun renderAnnotations(
+        annotations: Set<Annotation>,
+        sb: StringBuilder,
+        indent: String,
+        typeFormatter: (String) -> String
+    ) {
         for (a in annotations) {
             val type = a.type
             if (type.startsWith("Ldalvik/annotation/")) continue
-            val clean = cleanType(type)
+            val clean = typeFormatter(type)
             if (a.elements.isEmpty()) {
                 sb.appendLine("$indent@$clean")
             } else {
-                val elems = a.elements.joinToString(", ") { "${it.name} = ${formatEncodedValue(it.value)}" }
+                val elems = a.elements.joinToString(", ") { "${it.name} = ${formatEncodedValue(it.value, typeFormatter)}" }
                 sb.appendLine("$indent@$clean($elems)")
             }
         }
     }
 
-    private fun formatEncodedValue(v: EncodedValue): String {
+    private fun formatEncodedValue(v: EncodedValue, typeFormatter: (String) -> String): String {
         return when (v) {
             is StringEncodedValue -> "\"${v.value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
-            is ArrayEncodedValue -> "{" + v.value.joinToString(", ") { formatEncodedValue(it) } + "}"
+            is ArrayEncodedValue -> "{" + v.value.joinToString(", ") { formatEncodedValue(it, typeFormatter) } + "}"
             is com.android.tools.smali.dexlib2.iface.value.IntEncodedValue -> v.value.toString()
             is com.android.tools.smali.dexlib2.iface.value.LongEncodedValue -> "${v.value}L"
             is com.android.tools.smali.dexlib2.iface.value.BooleanEncodedValue -> v.value.toString()
@@ -469,14 +820,14 @@ object FastJavaDecompiler {
             is com.android.tools.smali.dexlib2.iface.value.ByteEncodedValue -> v.value.toString()
             is com.android.tools.smali.dexlib2.iface.value.CharEncodedValue -> "'${v.value}'"
             is com.android.tools.smali.dexlib2.iface.value.NullEncodedValue -> "null"
-            is com.android.tools.smali.dexlib2.iface.value.TypeEncodedValue -> "${cleanType(v.value)}.class"
+            is com.android.tools.smali.dexlib2.iface.value.TypeEncodedValue -> "${typeFormatter(v.value)}.class"
             else -> v.toString()
         }
     }
 
-    private fun formatInitialValue(v: EncodedValue?): String? {
+    private fun formatInitialValue(v: EncodedValue?, typeFormatter: (String) -> String): String? {
         if (v == null) return null
-        return formatEncodedValue(v)
+        return formatEncodedValue(v, typeFormatter)
     }
 
     private fun extractThrows(annotations: Set<Annotation>): List<String> {
@@ -486,23 +837,28 @@ object FastJavaDecompiler {
         return arr.value.mapNotNull { (it as? TypeReference)?.type }
     }
 
-    private fun computeParamRegisters(method: Method, totalRegs: Int): Map<Int, String> {
+    private fun initParamRegisters(
+        method: Method,
+        totalRegs: Int,
+        regs: MutableMap<Int, String>,
+        regTypes: MutableMap<Int, String>
+    ) {
         val isStatic = (method.accessFlags and Modifier.STATIC) != 0
         var slots = if (isStatic) 0 else 1
         for (p in method.parameters) {
             slots += if (p.type == "J" || p.type == "D") 2 else 1
         }
         var cursor = (totalRegs - slots).coerceAtLeast(0)
-        val out = HashMap<Int, String>(method.parameters.size + 1)
         if (!isStatic) {
-            out[cursor] = "this"
+            regs[cursor] = "this"
+            regTypes[cursor] = method.definingClass
             cursor++
         }
         method.parameters.forEachIndexed { idx, p ->
-            out[cursor] = p.name ?: "p$idx"
+            regs[cursor] = p.name ?: "p$idx"
+            regTypes[cursor] = p.type
             cursor += if (p.type == "J" || p.type == "D") 2 else 1
         }
-        return out
     }
 
     private fun collectInvokeRegisters(instr: Instruction): List<Int> {
@@ -524,7 +880,7 @@ object FastJavaDecompiler {
         }
     }
 
-    private fun formatAccess(flags: Int, isClass: Boolean): String {
+    private fun formatAccess(flags: Int): String {
         val parts = ArrayList<String>(4)
         if (Modifier.isPublic(flags)) parts.add("public")
         else if (Modifier.isPrivate(flags)) parts.add("private")
@@ -536,7 +892,11 @@ object FastJavaDecompiler {
         return if (parts.isEmpty()) "" else parts.joinToString(" ") + " "
     }
 
-    private fun cleanType(desc: String): String = when (desc) {
+    private fun cleanType(
+        desc: String,
+        collidingSimpleNames: Set<String> = emptySet(),
+        currentPkg: String = ""
+    ): String = when (desc) {
         "V" -> "void"
         "Z" -> "boolean"
         "B" -> "byte"
@@ -547,8 +907,17 @@ object FastJavaDecompiler {
         "F" -> "float"
         "D" -> "double"
         else -> when {
-            desc.startsWith("[") -> cleanType(desc.substring(1)) + "[]"
-            desc.startsWith("L") && desc.endsWith(";") -> DexBinaryParser.descriptorToBinaryName(desc).substringAfterLast('.')
+            desc.startsWith("[") -> cleanType(desc.substring(1), collidingSimpleNames, currentPkg) + "[]"
+            desc.startsWith("L") && desc.endsWith(";") -> {
+                val binary = DexBinaryParser.descriptorToBinaryName(desc)
+                val simple = binary.substringAfterLast('.')
+                val pkg = binary.substringBeforeLast('.', "")
+                if (simple in collidingSimpleNames && pkg != currentPkg && pkg != "java.lang") {
+                    binary
+                } else {
+                    simple
+                }
+            }
             else -> desc.substringAfterLast('.')
         }
     }
@@ -562,4 +931,7 @@ object FastJavaDecompiler {
         "V" -> ""
         else -> "null"
     }
+
+    private const val MAX_NESTED_BLOCKS = 6
+    private val PRIMITIVE_NUM_TYPES = setOf("B", "S", "C", "I", "J", "F", "D")
 }
