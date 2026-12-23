@@ -602,4 +602,71 @@ class StreamingProjectExporterTest {
         assertFalse("Should not emit '0 != 0':\n$java", java.contains("0 != 0"))
         assertTrue("Expected simplified 'if (false)':\n$java", java.contains("if (false) {"))
     }
+
+    @Test
+    fun fastJavaDecompilerLiftsCastsComparesLitOpsAndEmptyIfElse() {
+        val instrs = listOf(
+            // Static method with 5 regs & 1 int param: 'secs' is in reg 4
+            // int-to-long v1, p0 (reg 4)
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction12x(
+                com.android.tools.smali.dexlib2.Opcode.INT_TO_LONG, 1, 4
+            ),
+            // cmp-long v3, v1, v1
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction23x(
+                com.android.tools.smali.dexlib2.Opcode.CMP_LONG, 3, 1, 1
+            ),
+            // xor-int/lit8 v0, p0 (reg 4), 3
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction22b(
+                com.android.tools.smali.dexlib2.Opcode.XOR_INT_LIT8, 0, 4, 3
+            ),
+            // DateUtils.formatElapsedTime(v1)
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c(
+                com.android.tools.smali.dexlib2.Opcode.INVOKE_STATIC, 2, 1, 2, 0, 0, 0,
+                com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+                    "Landroid/text/format/DateUtils;", "formatElapsedTime", listOf("J"), "Ljava/lang/String;"
+                )
+            ),
+            // if-ne v3, v0, +3 -> goto +2 -> return v0
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction22t(
+                com.android.tools.smali.dexlib2.Opcode.IF_NE, 3, 0, 3
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction10t(
+                com.android.tools.smali.dexlib2.Opcode.GOTO, 2
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11x(
+                com.android.tools.smali.dexlib2.Opcode.RETURN, 0
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11x(
+                com.android.tools.smali.dexlib2.Opcode.RETURN, 4
+            )
+        )
+        val method = com.android.tools.smali.dexlib2.immutable.ImmutableMethod(
+            "Lcom/example/CastTest;",
+            "compute",
+            listOf(com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter("I", emptySet(), "secs")),
+            "I",
+            0x9,
+            emptySet(),
+            emptySet(),
+            com.android.tools.smali.dexlib2.immutable.ImmutableMethodImplementation(5, instrs, emptyList(), emptyList())
+        )
+        val classDef = com.android.tools.smali.dexlib2.immutable.ImmutableClassDef(
+            "Lcom/example/CastTest;",
+            0x1,
+            "Ljava/lang/Object;",
+            emptyList(),
+            "CastTest.java",
+            emptySet(),
+            emptyList(),
+            listOf(method)
+        )
+
+        val java = com.example.core.engine.backends.FastJavaDecompiler.decompileClass(classDef, "com.example.CastTest")
+        assertTrue("Expected int-to-long cast:\n$java", java.contains("((long) secs)"))
+        assertFalse("Should not leak r1 in formatElapsedTime:\n$java", java.contains("formatElapsedTime(r1)"))
+        assertTrue("Expected Long.compare lifting:\n$java", java.contains("Long.compare("))
+        assertTrue("Expected xor-int/lit8 lifting:\n$java", java.contains("(secs ^ 3)"))
+        assertTrue("Expected empty if-else folded to !=:\n$java", java.contains("!= (secs ^ 3)) {"))
+        assertFalse("Should not leave empty '} else {':\n$java", java.contains("} else {"))
+    }
 }

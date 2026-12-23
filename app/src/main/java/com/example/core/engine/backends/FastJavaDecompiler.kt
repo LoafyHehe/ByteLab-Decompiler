@@ -271,7 +271,7 @@ object FastJavaDecompiler {
             val curOffset = offsets[i]
             val instr = instrs[i]
             val op = instr.opcode
-            val opName = op.name.uppercase().replace('-', '_')
+            val opName = op.name.uppercase().replace('-', '_').replace('/', '_')
 
             // Restore pre-branch register state when entering a branch target after return/throw/goto
             val snap = snapshots[curOffset]
@@ -455,6 +455,65 @@ object FastJavaDecompiler {
                     val src = regs[instr.registerB] ?: "r${instr.registerB}"
                     val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
                     regs[instr.registerA] = "($src | $lit)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                opName.startsWith("REM_INT_LIT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 1
+                    regs[instr.registerA] = "($src % $lit)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                opName.startsWith("XOR_INT_LIT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
+                    if (lit == 1 && regTypes[instr.registerB] == "Z") {
+                        regs[instr.registerA] = "(!$src)"
+                        regTypes[instr.registerA] = "Z"
+                    } else {
+                        regs[instr.registerA] = "($src ^ $lit)"
+                        regTypes[instr.registerA] = "I"
+                    }
+                }
+
+                opName.startsWith("SHL_INT_LIT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
+                    regs[instr.registerA] = "($src << $lit)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                opName.startsWith("USHR_INT_LIT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
+                    regs[instr.registerA] = "($src >>> $lit)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                opName.startsWith("SHR_INT_LIT") && instr is TwoRegisterInstruction -> {
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val lit = (instr as? NarrowLiteralInstruction)?.narrowLiteral ?: 0
+                    regs[instr.registerA] = "($src >> $lit)"
+                    regTypes[instr.registerA] = "I"
+                }
+
+                castResultType(opName) != null && instr is TwoRegisterInstruction -> {
+                    val targetDesc = castResultType(opName)!!
+                    val src = regs[instr.registerB] ?: "r${instr.registerB}"
+                    regs[instr.registerA] = "((${typeFormatter(targetDesc)}) $src)"
+                    regTypes[instr.registerA] = targetDesc
+                }
+
+                opName.startsWith("CMP") && instr is ThreeRegisterInstruction -> {
+                    val b = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val c = regs[instr.registerC] ?: "r${instr.registerC}"
+                    val fn = when {
+                        opName == "CMP_LONG" -> "Long.compare"
+                        opName.contains("DOUBLE") -> "Double.compare"
+                        else -> "Float.compare"
+                    }
+                    regs[instr.registerA] = "$fn($b, $c)"
                     regTypes[instr.registerA] = "I"
                 }
 
@@ -672,12 +731,40 @@ object FastJavaDecompiler {
                 val indent = cur.substringBefore("}")
                 out.add("$indent}")
                 i += 2
+            } else if (next != null && cur.trimStart().startsWith("if (") && cur.trimEnd().endsWith(") {") && next.trim() == "} else {") {
+                val indent = cur.substringBefore("if (")
+                val cond = cur.trim().removePrefix("if (").removeSuffix(") {")
+                val negated = negateSimpleCondition(cond)
+                out.add("${indent}if ($negated) {")
+                i += 2
             } else {
                 out.add(cur)
                 i++
             }
         }
         return out
+    }
+
+    private fun negateSimpleCondition(cond: String): String = when {
+        " == " in cond -> cond.replaceFirst(" == ", " != ")
+        " != " in cond -> cond.replaceFirst(" != ", " == ")
+        " < " in cond -> cond.replaceFirst(" < ", " >= ")
+        " >= " in cond -> cond.replaceFirst(" >= ", " < ")
+        " > " in cond -> cond.replaceFirst(" > ", " <= ")
+        " <= " in cond -> cond.replaceFirst(" <= ", " > ")
+        cond.startsWith("!") -> cond.removePrefix("!")
+        else -> "!($cond)"
+    }
+
+    private fun castResultType(opName: String): String? = when (opName) {
+        "INT_TO_LONG", "FLOAT_TO_LONG", "DOUBLE_TO_LONG" -> "J"
+        "INT_TO_FLOAT", "LONG_TO_FLOAT", "DOUBLE_TO_FLOAT" -> "F"
+        "INT_TO_DOUBLE", "LONG_TO_DOUBLE", "FLOAT_TO_DOUBLE" -> "D"
+        "LONG_TO_INT", "FLOAT_TO_INT", "DOUBLE_TO_INT" -> "I"
+        "INT_TO_BYTE" -> "B"
+        "INT_TO_CHAR" -> "C"
+        "INT_TO_SHORT" -> "S"
+        else -> null
     }
 
     private fun isFluentAppend(mRef: MethodReference): Boolean =
