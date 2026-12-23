@@ -13,6 +13,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.OffsetInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ThreeRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
@@ -274,15 +275,22 @@ object FastJavaDecompiler {
                     lines.add("$obj.${field.name} = $value;")
                 }
 
-                opName.startsWith("AGET") && instr is TwoRegisterInstruction -> {
+                opName.startsWith("AGET") && instr is ThreeRegisterInstruction -> {
                     val arr = regs[instr.registerB] ?: "r${instr.registerB}"
-                    regs[instr.registerA] = "$arr[idx]"
+                    val idx = regs[instr.registerC] ?: "r${instr.registerC}"
+                    regs[instr.registerA] = "$arr[$idx]"
                 }
 
-                opName.startsWith("APUT") -> {
-                    val valReg = (instr as? OneRegisterInstruction)?.registerA ?: 0
-                    val valStr = regs[valReg] ?: "r$valReg"
-                    lines.add("array[idx] = $valStr;")
+                opName.startsWith("AGET") && instr is TwoRegisterInstruction -> {
+                    val arr = regs[instr.registerB] ?: "r${instr.registerB}"
+                    regs[instr.registerA] = "$arr[0]"
+                }
+
+                opName.startsWith("APUT") && instr is ThreeRegisterInstruction -> {
+                    val valStr = regs[instr.registerA] ?: "r${instr.registerA}"
+                    val arr = regs[instr.registerB] ?: "r${instr.registerB}"
+                    val idx = regs[instr.registerC] ?: "r${instr.registerC}"
+                    lines.add("$arr[$idx] = $valStr;")
                 }
 
                 opName.startsWith("INVOKE_") -> {
@@ -291,6 +299,7 @@ object FastJavaDecompiler {
                     val isStatic = opName.contains("STATIC")
                     val isSuper = opName.contains("SUPER")
 
+                    var handledCtor = false
                     val callExpr: String
                     if (isStatic) {
                         val owner = cleanType(mRef.definingClass)
@@ -303,23 +312,43 @@ object FastJavaDecompiler {
                         val recvReg = argRegs.firstOrNull()
                         val recv = recvReg?.let { regs[it] ?: "r$it" } ?: "this"
                         val argsText = argRegs.drop(1).joinToString(", ") { regs[it] ?: "r$it" }
-                        callExpr = if (mRef.name == "<init>") {
-                            val initExpr = "new ${cleanType(mRef.definingClass)}($argsText)"
-                            if (recvReg != null) regs[recvReg] = initExpr
-                            initExpr
+                        if (mRef.name == "<init>") {
+                            val ctorType = cleanType(mRef.definingClass)
+                            when {
+                                recv == "this" && method.name == "<init>" -> {
+                                    callExpr = if (mRef.definingClass == method.definingClass) {
+                                        "this($argsText)"
+                                    } else {
+                                        "super($argsText)"
+                                    }
+                                }
+                                recvReg != null -> {
+                                    val varName = "var${lines.size + 1}"
+                                    lines.add("$ctorType $varName = new $ctorType($argsText);")
+                                    regs[recvReg] = varName
+                                    lastResult = varName
+                                    handledCtor = true
+                                    callExpr = varName
+                                }
+                                else -> {
+                                    callExpr = "new $ctorType($argsText)"
+                                }
+                            }
                         } else {
-                            "$recv.${mRef.name}($argsText)"
+                            callExpr = "$recv.${mRef.name}($argsText)"
                         }
                     }
 
-                    if (mRef.returnType == "V") {
-                        lines.add("$callExpr;")
-                        lastResult = "void"
-                    } else {
-                        val varName = "var${lines.size + 1}"
-                        val retType = cleanType(mRef.returnType)
-                        lines.add("$retType $varName = $callExpr;")
-                        lastResult = varName
+                    if (!handledCtor) {
+                        if (mRef.returnType == "V") {
+                            lines.add("$callExpr;")
+                            lastResult = "void"
+                        } else {
+                            val varName = "var${lines.size + 1}"
+                            val retType = cleanType(mRef.returnType)
+                            lines.add("$retType $varName = $callExpr;")
+                            lastResult = varName
+                        }
                     }
                 }
 

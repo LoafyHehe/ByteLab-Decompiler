@@ -204,6 +204,11 @@ class ByteLabRepository(
             dao.getAllNodesBounded(projectId, limit).map { it.toModel() }
         }
 
+    suspend fun getNodesForExport(projectId: String, limit: Int = 12000): List<ReconstructedNode> =
+        withContext(Dispatchers.IO) {
+            dao.getNodesForExport(projectId, limit).map { it.toModel() }
+        }
+
     suspend fun findDexClassForNode(projectId: String, node: ReconstructedNode): DexClassSummary? =
         withContext(Dispatchers.IO) {
             if (node.kind != NodeKind.DEX_CLASS) return@withContext null

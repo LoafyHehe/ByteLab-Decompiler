@@ -1017,7 +1017,15 @@ class ProjectStructureReconstructor(
         }
 
         // 3. Reconstruct DEX class tree with compacted single-child package chains
-        val appClasses = dexClasses.filter { !it.isFrameworkCode }
+        // Prioritize named packages ahead of R8-flattened short packages (e.g., ax.*, a.*, b0.*)
+        // so large obfuscated APKs never evict the app's own Activities/Services from the tree cap.
+        val appClasses = dexClasses
+            .filter { !it.isFrameworkCode }
+            .sortedWith(
+                compareBy<DexClassSummary> { looksObfuscatedPackage(it.packageName) }
+                    .thenBy { it.packageName }
+                    .thenBy { it.simpleName }
+            )
         val fwClasses = dexClasses.filter { it.isFrameworkCode }.take(240)
         val classesToExpose = (appClasses + fwClasses).take(MAX_TREE_CLASSES)
 
@@ -1145,5 +1153,15 @@ class ProjectStructureReconstructor(
     companion object {
         private const val MAX_TREE_CLASSES = 6_000
         private const val MAX_DOTNET_TYPES = 2_500
+
+        /**
+         * Returns true when every package segment is 1-2 characters (e.g., `a`, `ax.bd`, `k9`),
+         * which strongly indicates R8/ProGuard repackaging or flattening.
+         */
+        internal fun looksObfuscatedPackage(pkg: String): Boolean {
+            if (pkg.isBlank() || pkg == "(default)") return true
+            val segments = pkg.split('.').filter { it.isNotEmpty() }
+            return segments.isEmpty() || segments.all { it.length <= 2 }
+        }
     }
 }

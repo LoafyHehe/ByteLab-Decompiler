@@ -42,6 +42,24 @@ interface ByteLabDao {
     @Query("SELECT * FROM project_nodes WHERE projectId = :projectId ORDER BY virtualPath ASC LIMIT :limit")
     suspend fun getAllNodesBounded(projectId: String, limit: Int = 2500): List<ProjectNodeEntity>
 
+    @Query(
+        """
+        SELECT * FROM project_nodes
+        WHERE projectId = :projectId AND kind != 'FOLDER'
+        ORDER BY
+          CASE
+            WHEN kind IN ('MANIFEST', 'GRADLE_META') THEN 0
+            WHEN provenance = 'ORIGINAL_SOURCE' THEN 1
+            WHEN isFrameworkGenerated = 0 AND kind IN ('RESOURCE_XML', 'PLIST', 'DOTNET_PROJECT', 'CPP_HEADER') THEN 2
+            WHEN isFrameworkGenerated = 0 THEN 3
+            ELSE 4
+          END ASC,
+          virtualPath ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getNodesForExport(projectId: String, limit: Int = 12000): List<ProjectNodeEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDexClasses(classes: List<DexClassEntity>)
 

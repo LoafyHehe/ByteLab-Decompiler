@@ -1516,7 +1516,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
             _exportProgressText.value = "Preparing streaming ZIP…"
             runCatching {
                 val project = repo.getProject(pid) ?: throw IllegalStateException("No active project.")
-                val nodes = repo.getAllNodesBounded(pid, limit = 6000)
+                val nodes = repo.getNodesForExport(pid, limit = 12000)
                 val sourceFile = File(project.workspacePath)
                 val tempDexDir = WorkspacePaths.tempDexDir(app.filesDir, pid)
 

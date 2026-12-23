@@ -193,4 +193,146 @@ class StreamingProjectExporterTest {
         assertTrue("App Source/ax/a/a.smali" in fullEntries)
         assertFalse("App Source/ax/a/a.java" in fullEntries)
     }
+
+    @Test
+    fun projectReconstructorKeepsNamedAppPackageAheadOfFlattenedObfuscatedPackages() {
+        val reconstructor = com.example.core.engine.ProjectStructureReconstructor(
+            com.example.core.engine.ReferenceCorpusManager()
+        )
+        val obfuscated = (1..6050).map { i ->
+            com.example.core.engine.DexClassSummary(
+                dexEntryName = "classes.dex",
+                descriptor = "Lax/a$i/C$i;",
+                binaryName = "ax.a$i.C$i",
+                packageName = "ax.a",
+                simpleName = "C$i",
+                superDescriptor = "Ljava/lang/Object;",
+                accessFlags = 1,
+                methodCount = 1,
+                fieldCount = 0,
+                interfaceCount = 0,
+                hasKotlinMetadata = false,
+                isComposeGenerated = false,
+                isFrameworkCode = false
+            )
+        }
+        val appMain = com.example.core.engine.DexClassSummary(
+            dexEntryName = "classes.dex",
+            descriptor = "Lcom/alphainventor/filemanager/MainActivity;",
+            binaryName = "com.alphainventor.filemanager.MainActivity",
+            packageName = "com.alphainventor.filemanager",
+            simpleName = "MainActivity",
+            superDescriptor = "Landroid/app/Activity;",
+            accessFlags = 1,
+            methodCount = 4,
+            fieldCount = 1,
+            interfaceCount = 0,
+            hasKotlinMetadata = false,
+            isComposeGenerated = false,
+            isFrameworkCode = false
+        )
+
+        val nodes = reconstructor.reconstruct(
+            projectId = "cx",
+            entries = emptyList(),
+            dexClasses = obfuscated + appMain,
+            signals = com.example.core.engine.SourceMetadataAnalyzer().summarizeArchive(emptyList()),
+            framework = com.example.core.engine.FrameworkDetectionResult(
+                primaryFramework = "Java Android",
+                detectedFrameworks = listOf("Java Android"),
+                confidenceByFramework = mapOf("Java Android" to 0.9f),
+                evidence = emptyList()
+            )
+        )
+
+        assertTrue(nodes.any { it.displayName == "MainActivity.java" })
+    }
+
+    @Test
+    fun fastJavaDecompilerLiftsSuperCallCtorBindingAndArrayIndex() {
+        val initInstrs = listOf(
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c(
+                com.android.tools.smali.dexlib2.Opcode.INVOKE_DIRECT,
+                1,
+                2, 0, 0, 0, 0,
+                com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+                    "Ljava/lang/Object;", "<init>", emptyList(), "V"
+                )
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction10x(
+                com.android.tools.smali.dexlib2.Opcode.RETURN_VOID
+            )
+        )
+        val initMethod = com.android.tools.smali.dexlib2.immutable.ImmutableMethod(
+            "Lax/a/Test;",
+            "<init>",
+            emptyList(),
+            "V",
+            0x10001,
+            emptySet(),
+            emptySet(),
+            com.android.tools.smali.dexlib2.immutable.ImmutableMethodImplementation(3, initInstrs, emptyList(), emptyList())
+        )
+
+        val helperInstrs = listOf(
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11n(
+                com.android.tools.smali.dexlib2.Opcode.CONST_4, 0, 1
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction23x(
+                com.android.tools.smali.dexlib2.Opcode.AGET_OBJECT, 1, 3, 0
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21c(
+                com.android.tools.smali.dexlib2.Opcode.NEW_INSTANCE, 2,
+                com.android.tools.smali.dexlib2.immutable.reference.ImmutableTypeReference("Ljava/lang/StringBuilder;")
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c(
+                com.android.tools.smali.dexlib2.Opcode.INVOKE_DIRECT,
+                1,
+                2, 0, 0, 0, 0,
+                com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+                    "Ljava/lang/StringBuilder;", "<init>", emptyList(), "V"
+                )
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c(
+                com.android.tools.smali.dexlib2.Opcode.INVOKE_VIRTUAL,
+                2,
+                2, 1, 0, 0, 0,
+                com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+                    "Ljava/lang/StringBuilder;", "append", listOf("Ljava/lang/String;"), "Ljava/lang/StringBuilder;"
+                )
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11x(
+                com.android.tools.smali.dexlib2.Opcode.RETURN_OBJECT, 2
+            )
+        )
+        val helperMethod = com.android.tools.smali.dexlib2.immutable.ImmutableMethod(
+            "Lax/a/Test;",
+            "build",
+            listOf(com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter("[Ljava/lang/String;", emptySet(), "items")),
+            "Ljava/lang/Object;",
+            0x9,
+            emptySet(),
+            emptySet(),
+            com.android.tools.smali.dexlib2.immutable.ImmutableMethodImplementation(4, helperInstrs, emptyList(), emptyList())
+        )
+
+        val classDef = com.android.tools.smali.dexlib2.immutable.ImmutableClassDef(
+            "Lax/a/Test;",
+            0x11,
+            "Ljava/lang/Object;",
+            emptyList(),
+            "Test.java",
+            emptySet(),
+            emptyList(),
+            listOf(initMethod, helperMethod)
+        )
+
+        val java = com.example.core.engine.backends.FastJavaDecompiler.decompileClass(classDef, "ax.a.Test")
+        assertTrue("Expected super() in constructor, got:\n$java", java.contains("super();"))
+        assertFalse("Should not emit new Object() in constructor:\n$java", java.contains("new Object();"))
+        assertTrue("Expected real index [1] instead of [idx], got:\n$java", java.contains("items[1]"))
+        assertFalse("Should not emit literal [idx]:\n$java", java.contains("[idx]"))
+        assertTrue("Expected StringBuilder var binding, got:\n$java", java.contains("StringBuilder var1 = new StringBuilder();"))
+        assertTrue("Expected var1.append(items[1]), got:\n$java", java.contains("var1.append(items[1])"))
+    }
 }
