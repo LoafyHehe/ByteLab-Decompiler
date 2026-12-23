@@ -89,14 +89,15 @@ class NativePeDecompilerBackend(
         val goAnalysis = GoAndRustPeAnalyzer.analyzeGo(peBytes, pe)
         val rustAnalysis = GoAndRustPeAnalyzer.analyzeRust(pe, pdb)
 
-        val targetLang = when {
-            type == BackendType.GO_BINARY || node.kind == NodeKind.GO_PACKAGE -> CppControlFlowLifter.TargetLanguage.GO
-            type == BackendType.RUST_BINARY || node.kind == NodeKind.RUST_CRATE -> CppControlFlowLifter.TargetLanguage.RUST
-            goAnalysis.isGoBinary && type == BackendType.CPP_DECOMPILER && node.kind == NodeKind.PE_NATIVE ->
-                CppControlFlowLifter.TargetLanguage.GO
-            rustAnalysis.isRustBinary && type == BackendType.CPP_DECOMPILER && node.kind == NodeKind.PE_NATIVE ->
-                CppControlFlowLifter.TargetLanguage.RUST
-            else -> CppControlFlowLifter.TargetLanguage.CPP
+        val targetLang = when (type) {
+            BackendType.GO_BINARY -> CppControlFlowLifter.TargetLanguage.GO
+            BackendType.RUST_BINARY -> CppControlFlowLifter.TargetLanguage.RUST
+            BackendType.CPP_DECOMPILER, BackendType.CPP_RAW -> CppControlFlowLifter.TargetLanguage.CPP
+            else -> when (node.kind) {
+                NodeKind.GO_PACKAGE -> CppControlFlowLifter.TargetLanguage.GO
+                NodeKind.RUST_CRATE -> CppControlFlowLifter.TargetLanguage.RUST
+                else -> CppControlFlowLifter.TargetLanguage.CPP
+            }
         }
 
         val functions = CppControlFlowLifter.discoverFunctions(peBytes, pe, pdb, goAnalysis)

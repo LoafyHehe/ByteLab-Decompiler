@@ -158,7 +158,7 @@ object CppDeobfuscator {
     }
 
     private fun formatMemExpr(addr: String): String {
-        formatStackSlotName(addr)?.let { return it }
+        formatStackSlotInner(addr)?.let { return it }
         return "*($addr)"
     }
 
@@ -1769,7 +1769,13 @@ object CppDeobfuscator {
     }
 
     private fun exprMentionsVar(e: Expr, name: String): Boolean = when (e) {
-        is Expr.Var -> e.name == name
+        is Expr.Var -> if (e.name == name) {
+            true
+        } else if (e.name.contains('*') || e.name.contains('+') || e.name.contains('-')) {
+            Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(e.name)
+        } else {
+            false
+        }
         is Expr.Unary -> exprMentionsVar(e.inner, name)
         is Expr.Bin -> exprMentionsVar(e.left, name) || exprMentionsVar(e.right, name)
         else -> false
@@ -1832,6 +1838,9 @@ object CppDeobfuscator {
             env.remove(normDst)
             invalidateDependentEnvEntries(env, normDst)
         } else if (ins.mnemonic in listOf("mov", "movzx", "movsx", "movsxd", "lea") && isSimpleReg(dst)) {
+            if (ins.mnemonic == "lea" && afterExpr != null && exprMentionsVar(afterExpr, normDst)) {
+                env.remove(normDst)
+            }
             invalidateDependentEnvEntries(env, normDst)
         }
 
@@ -2120,9 +2129,17 @@ object CppDeobfuscator {
     private fun isStackMemOperand(tok: String): Boolean =
         STACK_SLOT_REGEX.containsMatchIn(tok.lowercase(Locale.US))
 
-    private fun formatStackSlotName(innerOrMem: String): String? {
-        val normalized = if (innerOrMem.startsWith("[")) innerOrMem else "[$innerOrMem]"
-        val m = STACK_SLOT_REGEX.find(normalized.lowercase(Locale.US)) ?: return null
+    private fun formatStackSlotInner(inner: String): String? {
+        val trimmed = inner.trim()
+        if (trimmed.isEmpty()) return null
+        val bracketed = if (trimmed.startsWith("[") && trimmed.endsWith("]")) trimmed else "[$trimmed]"
+        return formatStackSlotName(bracketed)
+    }
+
+    private fun formatStackSlotName(memOperand: String): String? {
+        val lowered = memOperand.lowercase(Locale.US)
+        if (!lowered.contains('[')) return null
+        val m = STACK_SLOT_REGEX.find(lowered) ?: return null
         val base = m.groupValues[1]
         val disp = m.groupValues[2]
         val prefix = if (base == "rbp" || base == "ebp") "local" else "stack"
@@ -2211,15 +2228,17 @@ object CppDeobfuscator {
         val minusIdx = t.indexOf('-')
         if (plusIdx > 0 && (minusIdx < 0 || plusIdx < minusIdx)) {
             val base = parseOperandExpr(t.substring(0, plusIdx), env, DUMMY_PE_EMPTY)
-            val rhsStr = t.substring(plusIdx + 1)
+            val rhsStr = t.substring(plusIdx + 1).trim()
             val off = parseImm(rhsStr)
             if (off != null) return Expr.Bin(BinOp.ADD, base, Expr.Const(off))
-            return Expr.Var("${base.render()} + $rhsStr")
+            return Expr.Bin(BinOp.ADD, base, Expr.Var(rhsStr))
         }
         if (minusIdx > 0) {
             val base = parseOperandExpr(t.substring(0, minusIdx), env, DUMMY_PE_EMPTY)
-            val off = parseImm(t.substring(minusIdx + 1))
+            val rhsStr = t.substring(minusIdx + 1).trim()
+            val off = parseImm(rhsStr)
             if (off != null) return Expr.Bin(BinOp.SUB, base, Expr.Const(off))
+            return Expr.Bin(BinOp.SUB, base, Expr.Var(rhsStr))
         }
         if (t.isNotEmpty() && op.trim().startsWith("[") && op.trim().endsWith("]")) {
             return Expr.Var(t)

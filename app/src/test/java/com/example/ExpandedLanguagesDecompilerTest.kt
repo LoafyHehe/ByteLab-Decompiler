@@ -375,6 +375,38 @@ class ExpandedLanguagesDecompilerTest {
         assertTrue(rustInfo.isRustBinary || pe.stringsByRva.values.any { it.contains("rust_begin_unwind") })
     }
 
+    @Test
+    fun `native pe backend honors explicit cpp and rust selections on rust-detected pe`() = runTest {
+        val rustPeBytes = buildSyntheticPeExecutable(is64Bit = true, isGo = false, isRust = true)
+        val peFile = File(tempDir, "module.dll").apply { writeBytes(rustPeBytes) }
+        val rustNode = createTestNode(
+            virtualPath = "module.dll.rs",
+            rawArchivePath = "module.dll",
+            displayName = "module.dll.rs",
+            kind = NodeKind.RUST_CRATE,
+            backend = BackendType.RUST_BINARY,
+            sizeBytes = rustPeBytes.size.toLong()
+        )
+
+        val cppOutput = NativePeDecompilerBackend(archiveReader, BackendType.CPP_DECOMPILER)
+            .reconstruct(peFile, tempDir, rustNode, null)
+        assertTrue(
+            "Explicit CPP_DECOMPILER must emit C/C++ header even for RUST_CRATE node:\n${cppOutput.content.take(400)}",
+            cppOutput.content.contains("// ByteLab C / C++ PE")
+        )
+        assertFalse(
+            "Explicit CPP_DECOMPILER must not emit Rust reconstructor banner",
+            cppOutput.content.contains("// ByteLab Rust PE Reconstructor")
+        )
+
+        val rustOutput = NativePeDecompilerBackend(archiveReader, BackendType.RUST_BINARY)
+            .reconstruct(peFile, tempDir, rustNode, null)
+        assertTrue(
+            "Explicit RUST_BINARY must emit Rust reconstructor banner:\n${rustOutput.content.take(400)}",
+            rustOutput.content.contains("// ByteLab Rust PE Reconstructor")
+        )
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Synthetic Binary Generators for Deterministic Fast Testing
     // ---------------------------------------------------------------------------------------------

@@ -541,4 +541,58 @@ class CppDeobfuscatorTest {
         assertFalse("lea should not emit &[r11+rax*2]:\n$rendered", rendered.contains("&[r11+rax*2]"))
         assertFalse("Embedded jump-table bytes after 0x5040 should be trimmed:\n$rendered", rendered.contains("swap("))
     }
+
+    @Test
+    fun bareRspAndRbpKeepRegisterNamesWhileMemorySlotsStillRename() {
+        val pe = dummyPeInfo()
+        val fn = CppControlFlowLifter.DiscoveredFunction(
+            name = "sub_6000",
+            rawSymbol = "sub_6000",
+            rva = 0x6000L,
+            sizeBytes = 0x60
+        )
+        val insns = listOf(
+            DecodedInstruction(0x6000L, 3, "4831e0", "xor", "rax, rsp", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x6003L, 3, "4831e9", "xor", "rcx, rbp", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x6006L, 4, "48c1c5f5", "rol", "rbp, 0xf5", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x600AL, 5, "4889442428", "mov", "[rsp+0x28], rax", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x600FL, 3, "48890d", "mov", "[rbp], rcx", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x6012L, 1, "c3", "ret", "", FlowKind.RETURN)
+        )
+
+        val result = CppDeobfuscator.deobfuscateFunction(fn, insns, pe, emptyMap(), CppControlFlowLifter.TargetLanguage.CPP)
+        val rendered = result.renderedLines.joinToString("\n")
+        assertTrue("xor rax, rsp must render rsp, not stack_0:\n$rendered", rendered.contains("rax ^= rsp;"))
+        assertTrue("xor rcx, rbp must render rbp, not local_0:\n$rendered", rendered.contains("rcx ^= rbp;"))
+        assertTrue("rol rbp must render rbp, not local_0:\n$rendered", rendered.contains("rbp = _rotl(rbp, 0xf5);"))
+        assertFalse("Bare rsp/rbp must not trigger stack_0:\n$rendered", rendered.contains("rax ^= stack_0"))
+        assertFalse("Bare rbp must not trigger local_0 in xor/rol:\n$rendered", rendered.contains("local_0 = _rotl"))
+        assertTrue("True memory slot [rsp+0x28] should still render stack_28:\n$rendered", rendered.contains("stack_28 ="))
+        assertTrue("True memory slot [rbp] should still render local_0:\n$rendered", rendered.contains("local_0 ="))
+    }
+
+    @Test
+    fun leaShiftParenthesizesCompoundExpressionsAndDropsSelfRef() {
+        val pe = dummyPeInfo()
+        val fn = CppControlFlowLifter.DiscoveredFunction(
+            name = "sub_6100",
+            rawSymbol = "sub_6100",
+            rva = 0x6100L,
+            sizeBytes = 0x60
+        )
+        val insns = listOf(
+            DecodedInstruction(0x6100L, 4, "488b4110", "mov", "rax, [rcx+0x10]", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x6104L, 4, "488d04c0", "lea", "rax, [rax+rax*8]", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x6108L, 4, "48c1e004", "shl", "rax, 4", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x610CL, 4, "498d0ca7", "lea", "rcx, [r15+r15*4]", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x6110L, 4, "48c1e105", "shl", "rcx, 5", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x6114L, 1, "c3", "ret", "", FlowKind.RETURN)
+        )
+
+        val result = CppDeobfuscator.deobfuscateFunction(fn, insns, pe, emptyMap(), CppControlFlowLifter.TargetLanguage.CPP)
+        val rendered = result.renderedLines.joinToString("\n")
+        assertTrue("Self-referencing lea followed by shl must emit `rax <<= 4;`:\n$rendered", rendered.contains("rax <<= 4;"))
+        assertFalse("Must not emit unparenthesized stale lea<<4:\n$rendered", rendered.contains("rax*8 << 4"))
+        assertTrue("Non-self-ref lea followed by shl must parenthesize:\n$rendered", rendered.contains("rcx = (r15 + r15*4) << 5;"))
+    }
 }
