@@ -18,6 +18,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -26,7 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.core.diagnostics.RuntimeStatusReport
+import com.example.core.editor.CodeEditorSettings
 import com.example.core.integration.ShizukuAccessManager
+import com.example.ui.components.CodeEditorSettingsDialog
 import com.example.ui.components.CxTopBar
 import com.example.ui.components.bounceClick
 
@@ -47,9 +53,20 @@ fun SettingsScreen(
     onRequestShizuku: () -> Unit,
     onClearCaches: () -> Unit,
     onViewCrashLog: () -> Unit,
+    editorSettings: CodeEditorSettings = CodeEditorSettings(),
+    onUpdateEditorSettings: (CodeEditorSettings) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
+    var showEditorSettings by remember { mutableStateOf(false) }
+
+    if (showEditorSettings) {
+        CodeEditorSettingsDialog(
+            settings = editorSettings,
+            onUpdateSettings = onUpdateEditorSettings,
+            onDismiss = { showEditorSettings = false }
+        )
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         CxTopBar(title = "Settings", onBack = onBack)
@@ -76,6 +93,20 @@ fun SettingsScreen(
                 checked = isDarkTheme,
                 onCheckedChange = onToggleDarkTheme,
                 testTag = "settings_dark_theme"
+            )
+
+            SettingsDivider()
+            SettingsSectionHeader("Code Editor")
+            SettingsRow(
+                title = "Text & Code Editor Preferences",
+                subtitle = buildString {
+                    append(if (editorSettings.syntaxHighlighting) "Syntax ON" else "Syntax OFF")
+                    append(" • ")
+                    append(if (editorSettings.showLineNumbers) "Line # ON" else "Line # OFF")
+                    append(" • ${editorSettings.fontSizeSp}sp • Tab ${editorSettings.tabSize}")
+                },
+                onClick = { showEditorSettings = true },
+                testTag = "settings_code_editor_row"
             )
 
             SettingsDivider()

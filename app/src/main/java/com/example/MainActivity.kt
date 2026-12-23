@@ -208,6 +208,7 @@ private fun ByteLabRoot(
     val activeMediaState by viewModel.activeMediaState.collectAsStateWithLifecycle()
     val storageReport by viewModel.storageReport.collectAsStateWithLifecycle()
     val isAnalyzingStorage by viewModel.isAnalyzingStorage.collectAsStateWithLifecycle()
+    val codeEditorSettings by viewModel.codeEditorSettings.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -529,6 +530,8 @@ private fun ByteLabRoot(
                         onBatchRename = { viewModel.batchRenameEntries(it) },
                         onSaveTextFile = { entry, text -> viewModel.saveDeviceTextFile(entry, text) },
                         onToggleSearchSubfolders = { viewModel.toggleSearchSubfolders() },
+                        editorSettings = codeEditorSettings,
+                        onUpdateEditorSettings = { viewModel.updateCodeEditorSettings(it) },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
@@ -741,6 +744,8 @@ private fun ByteLabRoot(
                                 scope.launch { snackbarHostState.showSnackbar("No crashes recorded") }
                             }
                         },
+                        editorSettings = codeEditorSettings,
+                        onUpdateEditorSettings = { viewModel.updateCodeEditorSettings(it) },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }

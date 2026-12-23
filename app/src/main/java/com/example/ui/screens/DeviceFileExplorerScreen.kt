@@ -114,6 +114,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.core.editor.CodeEditorSettings
 import com.example.core.engine.BatchRenamePreviewItem
 import com.example.core.engine.ClipboardOp
 import com.example.core.engine.DeviceCategoryFilter
@@ -129,7 +130,7 @@ import com.example.ui.components.BatchRenameDialog
 import com.example.ui.components.CxFolderIcon
 import com.example.ui.components.CxTopBar
 import com.example.ui.components.DevicePropertiesDialog
-import com.example.ui.components.InlineTextEditorDialog
+import com.example.ui.components.KotlinCodeEditorDialog
 import com.example.ui.components.bounceClick
 import com.example.ui.components.formatBytes
 import com.example.ui.components.rememberBounceInteraction
@@ -197,6 +198,8 @@ fun DeviceFileExplorerScreen(
     onBatchRename: ((List<BatchRenamePreviewItem>) -> Unit)? = null,
     onSaveTextFile: ((DeviceFileEntry, String) -> Unit)? = null,
     onToggleSearchSubfolders: (() -> Unit)? = null,
+    editorSettings: CodeEditorSettings = CodeEditorSettings(),
+    onUpdateEditorSettings: (CodeEditorSettings) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isSelecting = state.selectedIds.isNotEmpty()
@@ -312,11 +315,13 @@ fun DeviceFileExplorerScreen(
     }
 
     if (state.previewTitle != null && state.previewContent != null) {
-        InlineTextEditorDialog(
+        KotlinCodeEditorDialog(
             title = state.previewTitle,
             initialContent = state.previewContent,
             isEditable = state.previewIsEditable,
             entry = state.previewEntry,
+            settings = editorSettings,
+            onUpdateSettings = onUpdateEditorSettings,
             onDismiss = onDismissPreview,
             onSave = onSaveTextFile
         )

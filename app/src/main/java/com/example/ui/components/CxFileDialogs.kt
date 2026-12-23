@@ -3,16 +3,13 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,7 +20,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -492,116 +488,6 @@ fun BatchRenameDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-/**
- * CX File Explorer-inspired Inline Text Viewer & Editor Dialog:
- * displays line/char stats, Copy button, and allows editing & saving writable text/code files.
- */
-@Composable
-fun InlineTextEditorDialog(
-    title: String,
-    initialContent: String,
-    isEditable: Boolean,
-    entry: DeviceFileEntry?,
-    onDismiss: () -> Unit,
-    onSave: ((DeviceFileEntry, String) -> Unit)?
-) {
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
-    var draft by remember(title, initialContent) { mutableStateOf(initialContent) }
-    var copiedNotice by remember(title) { mutableStateOf(false) }
-    val isDirty = isEditable && entry != null && onSave != null && draft != initialContent
-    val lineCount = remember(draft) { if (draft.isEmpty()) 0 else draft.count { it == '\n' } + 1 }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title + if (isDirty) " •" else "",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "$lineCount lines • ${draft.length} chars • " + if (isEditable && onSave != null) "Editable" else "Read-only",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(draft))
-                        copiedNotice = true
-                    }
-                ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy text")
-                }
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (copiedNotice) {
-                    Text("Copied to clipboard.", style = MaterialTheme.typography.labelSmall, color = ProvenanceEmerald)
-                }
-                if (isEditable && entry != null && onSave != null) {
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 200.dp, max = 360.dp)
-                            .testTag("device_editor_textfield")
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .heightIn(max = 360.dp)
-                            .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            text = draft,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (isEditable && entry != null && onSave != null) {
-                Button(
-                    onClick = { onSave(entry, draft) },
-                    enabled = isDirty,
-                    modifier = Modifier.height(48.dp).testTag("device_editor_save_button")
-                ) {
-                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save")
-                }
-            } else {
-                TextButton(onClick = onDismiss) { Text("Close") }
-            }
-        },
-        dismissButton = {
-            if (isEditable && entry != null && onSave != null) {
-                TextButton(onClick = onDismiss) { Text("Close") }
-            }
         }
     )
 }

@@ -9,6 +9,8 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ByteLabApp
+import com.example.core.editor.CodeEditorPreferences
+import com.example.core.editor.CodeEditorSettings
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.BackendType
 import com.example.core.engine.BenchmarkResult
@@ -247,6 +249,14 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
 
     private val _installedAppsState = MutableStateFlow(InstalledAppsUiState())
     val installedAppsState: StateFlow<InstalledAppsUiState> = _installedAppsState.asStateFlow()
+
+    private val _codeEditorSettings = MutableStateFlow(CodeEditorPreferences.load(application))
+    val codeEditorSettings: StateFlow<CodeEditorSettings> = _codeEditorSettings.asStateFlow()
+
+    fun updateCodeEditorSettings(updated: CodeEditorSettings) {
+        _codeEditorSettings.value = updated
+        CodeEditorPreferences.save(app, updated)
+    }
 
     init {
         resourceManager.refreshMemoryState()
