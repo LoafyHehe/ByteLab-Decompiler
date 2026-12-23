@@ -658,7 +658,26 @@ object FastJavaDecompiler {
             openBlocks.removeLast()
             emitLine("}")
         }
-        return lines
+        return pruneEmptyElseBlocks(lines)
+    }
+
+    private fun pruneEmptyElseBlocks(lines: List<String>): List<String> {
+        if (lines.size < 2) return lines
+        val out = ArrayList<String>(lines.size)
+        var i = 0
+        while (i < lines.size) {
+            val cur = lines[i]
+            val next = lines.getOrNull(i + 1)
+            if (next != null && cur.trim() == "} else {" && next.trim() == "}") {
+                val indent = cur.substringBefore("}")
+                out.add("$indent}")
+                i += 2
+            } else {
+                out.add(cur)
+                i++
+            }
+        }
+        return out
     }
 
     private fun isFluentAppend(mRef: MethodReference): Boolean =
@@ -696,12 +715,16 @@ object FastJavaDecompiler {
                 val isPrimitiveNum = type in PRIMITIVE_NUM_TYPES
                 when {
                     opName.contains("EQZ") -> when {
+                        a == "0" -> if (invert) "false" else "true"
+                        a == "1" && (isBool || isPrimitiveNum) -> if (invert) "true" else "false"
                         isBool -> if (invert) a else "!$a"
                         isRef -> if (invert) "$a != null" else "$a == null"
                         isPrimitiveNum -> if (invert) "$a != 0" else "$a == 0"
                         else -> if (invert) "$a != 0" else "$a == 0"
                     }
                     opName.contains("NEZ") -> when {
+                        a == "0" -> if (invert) "true" else "false"
+                        a == "1" && (isBool || isPrimitiveNum) -> if (invert) "false" else "true"
                         isBool -> if (invert) "!$a" else a
                         isRef -> if (invert) "$a == null" else "$a != null"
                         isPrimitiveNum -> if (invert) "$a == 0" else "$a != 0"
@@ -723,11 +746,17 @@ object FastJavaDecompiler {
         paramTypes: List<CharSequence>,
         regs: Map<Int, String>
     ): String {
-        return argRegs.mapIndexed { idx, reg ->
+        if (paramTypes.isEmpty()) return ""
+        val formatted = ArrayList<String>(paramTypes.size)
+        var regCursor = 0
+        for (p in paramTypes) {
+            val pType = p.toString()
+            val reg = argRegs.getOrNull(regCursor) ?: break
             val raw = regs[reg] ?: "r$reg"
-            val pType = paramTypes.getOrNull(idx)?.toString().orEmpty()
-            formatTypedValue(raw, pType)
-        }.joinToString(", ")
+            formatted.add(formatTypedValue(raw, pType))
+            regCursor += if (pType == "J" || pType == "D") 2 else 1
+        }
+        return formatted.joinToString(", ")
     }
 
     private fun formatTypedValue(raw: String, typeDesc: String): String {

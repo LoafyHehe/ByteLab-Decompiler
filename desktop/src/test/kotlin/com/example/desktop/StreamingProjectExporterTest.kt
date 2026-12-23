@@ -531,4 +531,75 @@ class StreamingProjectExporterTest {
         // 3. Branch-safe register restoration: user MUST NOT be clobbered by var1
         assertFalse("Early-return branch clobbered 'user' into var1.active:\n$java", java.contains("var1.active"))
     }
+
+    @Test
+    fun fastJavaDecompilerHandlesWideArgsEmptyElseAndConstZero() {
+        val instrs = listOf(
+            // long arg pair in regs 0,1 passed to Long.valueOf(J)
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21s(
+                com.android.tools.smali.dexlib2.Opcode.CONST_WIDE_16, 0, 1000
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c(
+                com.android.tools.smali.dexlib2.Opcode.INVOKE_STATIC, 2, 0, 1, 0, 0, 0,
+                com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+                    "Ljava/lang/Long;", "valueOf", listOf("J"), "Ljava/lang/Long;"
+                )
+            ),
+            // double arg pair in regs 2,3 + int arg in reg 4 -> Math.scalb(DI)D
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21s(
+                com.android.tools.smali.dexlib2.Opcode.CONST_WIDE_16, 2, 42
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11n(
+                com.android.tools.smali.dexlib2.Opcode.CONST_4, 4, 2
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c(
+                com.android.tools.smali.dexlib2.Opcode.INVOKE_STATIC, 3, 2, 3, 4, 0, 0,
+                com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference(
+                    "Ljava/lang/Math;", "scalb", listOf("D", "I"), "D"
+                )
+            ),
+            // Empty else block + constant 0 condition:
+            // if-eqz r5 (0), +3 (skips goto) -> else ends immediately at return
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11n(
+                com.android.tools.smali.dexlib2.Opcode.CONST_4, 5, 0
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21t(
+                com.android.tools.smali.dexlib2.Opcode.IF_EQZ, 5, 3
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction10t(
+                com.android.tools.smali.dexlib2.Opcode.GOTO, 1
+            ),
+            com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction10x(
+                com.android.tools.smali.dexlib2.Opcode.RETURN_VOID
+            )
+        )
+        val method = com.android.tools.smali.dexlib2.immutable.ImmutableMethod(
+            "Lcom/example/WideTest;",
+            "run",
+            emptyList(),
+            "V",
+            0x9,
+            emptySet(),
+            emptySet(),
+            com.android.tools.smali.dexlib2.immutable.ImmutableMethodImplementation(6, instrs, emptyList(), emptyList())
+        )
+        val classDef = com.android.tools.smali.dexlib2.immutable.ImmutableClassDef(
+            "Lcom/example/WideTest;",
+            0x1,
+            "Ljava/lang/Object;",
+            emptyList(),
+            "WideTest.java",
+            emptySet(),
+            emptyList(),
+            listOf(method)
+        )
+
+        val java = com.example.core.engine.backends.FastJavaDecompiler.decompileClass(classDef, "com.example.WideTest")
+        assertTrue("Expected single long arg Long.valueOf(1000L):\n$java", java.contains("Long.valueOf(1000L);"))
+        assertFalse("Should not leak high-word register r1:\n$java", java.contains("Long.valueOf(1000L,"))
+        assertTrue("Expected Math.scalb(42L, 2) without high-word reg:\n$java", java.contains("Math.scalb(42L, 2);"))
+        assertFalse("Should not emit empty else block:\n$java", java.contains("} else {"))
+        assertFalse("Should not emit '0 != 0':\n$java", java.contains("0 != 0"))
+        assertTrue("Expected simplified 'if (false)':\n$java", java.contains("if (false) {"))
+    }
 }
