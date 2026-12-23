@@ -387,4 +387,92 @@ class CppDeobfuscatorTest {
             pe.imports.any { it.dllName.equals("winhttp.dll", ignoreCase = true) && it.functionName == "WinHttpOpen" && it.iatSlotRva == 0x1080L }
         )
     }
+
+    @Test
+    fun deobfuscatorAvoidsDuplicateCallsDoubleIndirectCallsAndStaleFlags() {
+        val pe = dummyPeInfo()
+        val fn = CppControlFlowLifter.DiscoveredFunction(
+            name = "testCleanCallsAndFlags",
+            rawSymbol = "testCleanCallsAndFlags",
+            rva = 0x4000L,
+            sizeBytes = 0x80
+        )
+        val insns = listOf(
+            // Call followed by test rax, rax; jz should NOT re-emit the call inside if(...)
+            DecodedInstruction(0x4000L, 5, "e800100000", "call", "0x5005", FlowKind.CALL, targetRva = 0x5005L),
+            DecodedInstruction(0x4005L, 3, "4885c0", "test", "rax, rax", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x4008L, 2, "7420", "jz", "0x402a", FlowKind.CONDITIONAL_JUMP, targetRva = 0x402aL, branchCond = "z"),
+            // Indirect call ending a block must NOT also emit `return ((fn_t)r10)()`
+            DecodedInstruction(0x400AL, 3, "41ffd2", "call", "r10", FlowKind.CALL, isIndirectBranch = true),
+            // dec r14; jnz must test r14 != 0 rather than stale rax
+            DecodedInstruction(0x400DL, 3, "49ffce", "dec", "r14", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x4010L, 2, "75f8", "jnz", "0x400a", FlowKind.CONDITIONAL_JUMP, targetRva = 0x400aL, branchCond = "nz"),
+            // test rax, rax; js must render `< 0` instead of `== /* s */ 0`
+            DecodedInstruction(0x4012L, 3, "4885c0", "test", "rax, rax", FlowKind.SEQUENTIAL),
+            DecodedInstruction(0x4015L, 2, "7813", "js", "0x402a", FlowKind.CONDITIONAL_JUMP, targetRva = 0x402aL, branchCond = "s"),
+            DecodedInstruction(0x4017L, 1, "c3", "ret", "", FlowKind.RETURN),
+            DecodedInstruction(0x402AL, 1, "c3", "ret", "", FlowKind.RETURN)
+        )
+
+        val result = CppDeobfuscator.deobfuscateFunction(fn, insns, pe, emptyMap(), CppControlFlowLifter.TargetLanguage.CPP)
+        val rendered = result.renderedLines.joinToString("\n")
+        val callOccurrences = Regex("""sub_5005\(""").findAll(rendered).count()
+        assertEquals("Call sub_5005() should only appear once, not cloned into if/args:\n$rendered", 1, callOccurrences)
+        assertFalse("Indirect CALL must not double-emit indirect branch:\n$rendered", rendered.contains("((fn_t)r10)"))
+        assertTrue("dec r14; jnz should test r14 != 0:\n$rendered", rendered.contains("if (r14 != 0)"))
+        assertTrue("js should render `< 0`:\n$rendered", rendered.contains("rax < 0"))
+        assertFalse("js must not leak raw comment marker:\n$rendered", rendered.contains("/* s */"))
+    }
+
+    @Test
+    fun mbaSimplifierFoldsRedundantOrAndBitmaskClear() {
+        val rdi = Expr.Var("rdi")
+        // (rdi | 0x20) & 0xffffffdf -> rdi & 0xffffffdf
+        val expr = Expr.Bin(
+            BinOp.AND,
+            Expr.Bin(BinOp.OR, rdi, Expr.Const(0x20L)),
+            Expr.Const(0xFFFFFFDFL)
+        )
+        assertEquals(Expr.Bin(BinOp.AND, rdi, Expr.Const(0xFFFFFFDFL)), CppDeobfuscator.simplifyExpr(expr))
+    }
+
+    @Test
+    fun tlsCallbacksAloneDoNotTriggerVmPackerAlert() {
+        val pe = dummyPeInfo().copy(
+            protectionHints = PeBinaryAnalyzer.PeProtectionHints(
+                suspectedProtectors = listOf("TLS Pre-Main Callbacks (2)"),
+                hasHighEntropySections = false,
+                hasRwxSections = false,
+                tlsCallbackCount = 2,
+                antiDebugImports = listOf("IsDebuggerPresent"),
+                hasSparseIat = false,
+                maxCodeEntropy = 6.56
+            )
+        )
+        val report = CppDeobfuscator.deobfuscateBinary(
+            bytes = ByteArray(0),
+            pe = pe,
+            functions = emptyList(),
+            symLookup = emptyMap(),
+            targetLanguage = CppControlFlowLifter.TargetLanguage.CPP
+        )
+        assertFalse("Standard TLS callbacks must not flag VM_PACKER", DetectedTechnique.VM_PACKER in report.profile.techniques)
+    }
+
+    @Test
+    fun x64DisassemblerDecodesSse2BitscanAndLockDec() {
+        // 66 0F D7 F0          pmovmskb esi, xmm0
+        // F3 0F BC F6          tzcnt    esi, esi
+        // 66 0F 6E C9          movd     xmm1, ecx
+        // F0 48 FF 08          dec      [rax]
+        val bytes = byteArrayOf(
+            0x66, 0x0F, 0xD7.toByte(), 0xF0.toByte(),
+            0xF3.toByte(), 0x0F, 0xBC.toByte(), 0xF6.toByte(),
+            0x66, 0x0F, 0x6E, 0xC9.toByte(),
+            0xF0.toByte(), 0x48, 0xFF.toByte(), 0x08
+        )
+        val decoded = X86Disassembler.disassembleRange(bytes, 0, 0x3A000L, bytes.size, is64Bit = true)
+        assertEquals(listOf("pmovmskb", "tzcnt", "movd", "dec"), decoded.map { it.mnemonic })
+        assertFalse("Should not emit db fallback", decoded.any { it.mnemonic == "db" })
+    }
 }

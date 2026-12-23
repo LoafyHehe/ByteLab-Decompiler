@@ -198,6 +198,12 @@ object X86Disassembler {
             }
             0x98 -> return finish(pos - start, if (rexW) "cdqe" else "cwde", "")
             0x99 -> return finish(pos - start, if (rexW) "cqo" else "cdq", "")
+            0x9C -> return finish(pos - start, "pushfq", "")
+            0x9D -> return finish(pos - start, "popfq", "")
+            0xA4 -> return finish(pos - start, "movsb", "")
+            0xA5 -> return finish(pos - start, if (rexW) "movsq" else "movsd", "")
+            0xAA -> return finish(pos - start, "stosb", "")
+            0xAB -> return finish(pos - start, if (rexW) "stosq" else "stosd", "")
             0xC3 -> return finish(pos - start, "ret", "", FlowKind.RETURN)
             0xC2 -> {
                 val imm = readU16(bytes, pos, end)
@@ -205,6 +211,12 @@ object X86Disassembler {
             }
             0xC9 -> return finish(pos - start, "leave", "")
             0xCC -> return finish(pos - start, "int3", "")
+            0xF8 -> return finish(pos - start, "clc", "")
+            0xF9 -> return finish(pos - start, "stc", "")
+            0xFA -> return finish(pos - start, "cli", "")
+            0xFB -> return finish(pos - start, "sti", "")
+            0xFC -> return finish(pos - start, "cld", "")
+            0xFD -> return finish(pos - start, "std", "")
             0xF4 -> return finish(pos - start, "hlt", "", FlowKind.RETURN)
             0xCD -> {
                 val imm = readU8(bytes, pos, end)
@@ -321,12 +333,155 @@ object X86Disassembler {
                     val r = regName((op2 - 0xC8) or rexB)
                     return finish(pos - start, "bswap", r)
                 }
-                // SSE / SSE2 instructions heavily used by xorstr, obfusheader, MSVC vectorization
-                0x10, 0x11, 0x28, 0x29, 0x6F, 0x7F, 0x57, 0xEF, 0xFC, 0xFD, 0xFE, 0xF8, 0xF9, 0xFA -> {
+                // SSE / SSE2 / SSSE3 / SSE4 / bit-scan / atomic instructions
+                0x18 -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    return finish(mod.nextPos - start, "prefetch", mod.memText, memDispRva = mod.ripTargetRva)
+                }
+                0xAE -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val mnem = when (mod.reg and 7) {
+                        5 -> "lfence"
+                        6 -> "mfence"
+                        7 -> "sfence"
+                        else -> "grp15"
+                    }
+                    return finish(mod.nextPos - start, mnem, if (mod.isRegister) "" else mod.memText, memDispRva = mod.ripTargetRva)
+                }
+                0x38 -> {
+                    val op3 = if (pos < end) bytes[pos].toInt() and 0xFF else 0
+                    val mod = decodeModRm(bytes, pos + 1, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val xmmReg = XMM_REGS[(mod.reg or rexR) and 15]
+                    val rmXmm = if (mod.isRegister) XMM_REGS[mod.rmRegIndex and 15] else mod.memText
+                    val mnem = when (op3) {
+                        0x00 -> "pshufb"
+                        0x17 -> "ptest"
+                        0xF0, 0xF1 -> "crc32"
+                        else -> "ssse3_${op3.toString(16)}"
+                    }
+                    return finish(mod.nextPos - start, mnem, "$xmmReg, $rmXmm", memDispRva = mod.ripTargetRva)
+                }
+                0x3A -> {
+                    val op3 = if (pos < end) bytes[pos].toInt() and 0xFF else 0
+                    val mod = decodeModRm(bytes, pos + 1, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val imm = readU8(bytes, mod.nextPos, end)
+                    val xmmReg = XMM_REGS[(mod.reg or rexR) and 15]
+                    val rmXmm = if (mod.isRegister) XMM_REGS[mod.rmRegIndex and 15] else mod.memText
+                    val mnem = when (op3) {
+                        0x0F -> "palignr"
+                        0x14, 0x15, 0x16, 0x17 -> "pextr"
+                        0x20, 0x22 -> "pinsr"
+                        0x61 -> "pcmpestri"
+                        0x63 -> "pcmpistri"
+                        else -> "sse4_${op3.toString(16)}"
+                    }
+                    return finish((mod.nextPos + 1) - start, mnem, "$xmmReg, $rmXmm, 0x${imm.toString(16)}", memDispRva = mod.ripTargetRva)
+                }
+                0xBC, 0xBD, 0xB8 -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val reg = regName(mod.reg or rexR)
+                    val mnem = when (op2) {
+                        0xBC -> if (repPrefix == "repe") "tzcnt" else "bsf"
+                        0xBD -> if (repPrefix == "repe") "lzcnt" else "bsr"
+                        else -> "popcnt"
+                    }
+                    return finish(mod.nextPos - start, mnem, "$reg, ${mod.memText}", memDispRva = mod.ripTargetRva)
+                }
+                0xA3, 0xAB, 0xB3, 0xBB -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val reg = regName(mod.reg or rexR)
+                    val mnem = when (op2) {
+                        0xA3 -> "bt"
+                        0xAB -> "bts"
+                        0xB3 -> "btr"
+                        else -> "btc"
+                    }
+                    return finish(mod.nextPos - start, mnem, "${mod.memText}, $reg", memDispRva = mod.ripTargetRva)
+                }
+                0xBA -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val imm = readU8(bytes, mod.nextPos, end)
+                    val mnem = when (mod.reg and 7) {
+                        4 -> "bt"
+                        5 -> "bts"
+                        6 -> "btr"
+                        7 -> "btc"
+                        else -> "grp8"
+                    }
+                    return finish((mod.nextPos + 1) - start, mnem, "${mod.memText}, 0x${imm.toString(16)}", memDispRva = mod.ripTargetRva)
+                }
+                0xB0, 0xB1, 0xC0, 0xC1 -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val isByte = op2 == 0xB0 || op2 == 0xC0
+                    val reg = regName(mod.reg or rexR, byteOp = isByte)
+                    val rm = if (isByte) mod.memTextByte else mod.memText
+                    val mnem = if (op2 == 0xB0 || op2 == 0xB1) "cmpxchg" else "xadd"
+                    return finish(mod.nextPos - start, mnem, "$rm, $reg", memDispRva = mod.ripTargetRva)
+                }
+                0xA4, 0xA5, 0xAC, 0xAD -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val reg = regName(mod.reg or rexR)
+                    val hasImm = op2 == 0xA4 || op2 == 0xAC
+                    val cnt = if (hasImm) "0x${readU8(bytes, mod.nextPos, end).toString(16)}" else "cl"
+                    val mnem = if (op2 == 0xA4 || op2 == 0xA5) "shld" else "shrd"
+                    return finish((mod.nextPos + if (hasImm) 1 else 0) - start, mnem, "${mod.memText}, $reg, $cnt", memDispRva = mod.ripTargetRva)
+                }
+                0xD7 -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val reg = regName(mod.reg or rexR)
+                    val rmXmm = if (mod.isRegister) XMM_REGS[mod.rmRegIndex and 15] else mod.memText
+                    return finish(mod.nextPos - start, "pmovmskb", "$reg, $rmXmm", memDispRva = mod.ripTargetRva)
+                }
+                0x6E -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val xmmReg = XMM_REGS[(mod.reg or rexR) and 15]
+                    val mnem = if (rexW) "movq" else "movd"
+                    return finish(mod.nextPos - start, mnem, "$xmmReg, ${mod.memText}", memDispRva = mod.ripTargetRva)
+                }
+                0x7E -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val xmmReg = XMM_REGS[(mod.reg or rexR) and 15]
+                    val mnem = if (rexW || repPrefix == "repe") "movq" else "movd"
+                    val ops = if (repPrefix == "repe") {
+                        val rmXmm = if (mod.isRegister) XMM_REGS[mod.rmRegIndex and 15] else mod.memText
+                        "$xmmReg, $rmXmm"
+                    } else {
+                        "${mod.memText}, $xmmReg"
+                    }
+                    return finish(mod.nextPos - start, mnem, ops, memDispRva = mod.ripTargetRva)
+                }
+                0x70, 0xC6 -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val imm = readU8(bytes, mod.nextPos, end)
+                    val xmmReg = XMM_REGS[(mod.reg or rexR) and 15]
+                    val rmXmm = if (mod.isRegister) XMM_REGS[mod.rmRegIndex and 15] else mod.memText
+                    val mnem = when {
+                        op2 == 0x70 -> if (has66) "pshufd" else if (repPrefix == "repe") "pshufhw" else "pshuflw"
+                        has66 -> "shufpd"
+                        else -> "shufps"
+                    }
+                    return finish((mod.nextPos + 1) - start, mnem, "$xmmReg, $rmXmm, 0x${imm.toString(16)}", memDispRva = mod.ripTargetRva)
+                }
+                0x71, 0x72, 0x73 -> {
+                    val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
+                    val imm = readU8(bytes, mod.nextPos, end)
+                    val rmXmm = if (mod.isRegister) XMM_REGS[mod.rmRegIndex and 15] else mod.memText
+                    val mnem = when (mod.reg and 7) {
+                        2 -> "psrl"
+                        4 -> "psra"
+                        6 -> "psll"
+                        3 -> "psrldq"
+                        7 -> "pslldq"
+                        else -> "pshift"
+                    }
+                    return finish((mod.nextPos + 1) - start, mnem, "$rmXmm, 0x${imm.toString(16)}")
+                }
+                0x10, 0x11, 0x28, 0x29, 0x6F, 0x7F, 0x57, 0xEF, 0xFC, 0xFD, 0xFE, 0xF8, 0xF9, 0xFA,
+                0x74, 0x75, 0x76, 0x64, 0x65, 0x66, 0xDB, 0xDF, 0xEB, 0xD4, 0xD5, 0xF4, 0x14, 0x15, 0x16, 0x17, 0x2E, 0x2F, 0x54, 0x55, 0x56, 0x58, 0x59, 0x5C, 0x5E, 0x60, 0x61, 0x62, 0x67, 0x68, 0x69, 0x6A, 0x6C, 0x6D, 0xD6 -> {
                     val mod = decodeModRm(bytes, pos, end, rva, start, is64Bit, rexB, rexX, rexW, segPrefix)
                     val xmmReg = XMM_REGS[(mod.reg or rexR) and 15]
                     val rmXmm = if (mod.isRegister) XMM_REGS[mod.rmRegIndex and 15] else mod.memText
-                    val storeToMem = op2 == 0x11 || op2 == 0x29 || op2 == 0x7F
+                    val storeToMem = op2 == 0x11 || op2 == 0x29 || op2 == 0x7F || op2 == 0xD6
                     val mnem = when (op2) {
                         0x6F, 0x7F -> if (repPrefix == "repe") "movdqu" else "movdqa"
                         0x10, 0x11 -> "movups"
@@ -339,7 +494,29 @@ object X86Disassembler {
                         0xF8 -> "psubb"
                         0xF9 -> "psubw"
                         0xFA -> "psubd"
-                        else -> "sse"
+                        0x74 -> "pcmpeqb"
+                        0x75 -> "pcmpeqw"
+                        0x76 -> "pcmpeqd"
+                        0x64 -> "pcmpgtb"
+                        0x65 -> "pcmpgtw"
+                        0x66 -> "pcmpgtd"
+                        0xDB -> "pand"
+                        0xDF -> "pandn"
+                        0xEB -> "por"
+                        0xD4 -> "paddq"
+                        0xD5 -> "pmullw"
+                        0xF4 -> "pmuludq"
+                        0x2E -> "ucomiss"
+                        0x2F -> "comiss"
+                        0x54 -> "andps"
+                        0x55 -> "andnps"
+                        0x56 -> "orps"
+                        0x58 -> "addps"
+                        0x59 -> "mulps"
+                        0x5C -> "subps"
+                        0x5E -> "divps"
+                        0xD6 -> "movq"
+                        else -> "sse_${op2.toString(16)}"
                     }
                     val ops = if (storeToMem) "$rmXmm, $xmmReg" else "$xmmReg, $rmXmm"
                     return finish(mod.nextPos - start, mnem, ops, memDispRva = mod.ripTargetRva)
