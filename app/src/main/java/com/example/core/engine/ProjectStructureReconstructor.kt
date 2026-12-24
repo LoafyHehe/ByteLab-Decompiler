@@ -53,6 +53,10 @@ class ProjectStructureReconstructor(
         val parseResult: AsarArchiveParser.AsarParseResult
     )
 
+    data class TauriTreeInput(
+        val parseResult: TauriBundleParser.TauriInspectionResult
+    )
+
     fun reconstruct(
         projectId: String,
         entries: List<ArchiveEntryMeta>,
@@ -64,7 +68,8 @@ class ProjectStructureReconstructor(
         jvmClasses: List<JvmClassIndexer.JvmClassInfo> = emptyList(),
         nativePeInputs: List<NativePeTreeInput> = emptyList(),
         swfInputs: List<SwfTreeInput> = emptyList(),
-        asarInput: AsarTreeInput? = null
+        asarInput: AsarTreeInput? = null,
+        tauriInput: TauriTreeInput? = null
     ): List<ReconstructedNode> {
         val nodes = LinkedHashMap<String, ReconstructedNode>()
 
@@ -123,6 +128,7 @@ class ProjectStructureReconstructor(
                     if (nativePeInputs.isNotEmpty()) append(" • ${nativePeInputs.sumOf { it.discoveredFunctionCount }} PE functions")
                     if (swfInputs.isNotEmpty()) append(" • ${swfInputs.sumOf { it.parseResult.abcScripts.size + it.parseResult.as12Scripts.size }} Flash scripts")
                     if (asarInput != null) append(" • ${asarInput.parseResult.entries.size} ASAR entries")
+                    if (tauriInput != null) append(" • ${tauriInput.parseResult.tauriVersionLabel} (${tauriInput.parseResult.entries.size} assets)")
                     iosInput?.machO?.let { append(" • ${it.objcClasses.size + it.swiftSymbols.size} iOS symbols") }
                 }
             )
@@ -946,6 +952,83 @@ class ProjectStructureReconstructor(
                     summary = if (entry.unpacked) "Electron unpacked resource" else "Electron ASAR entry"
                 )
             )
+        }
+
+        // 2b-tauri. Tauri v1/v2 architecture report, config, frontend assets, capabilities & native binary triage
+        tauriInput?.parseResult?.takeIf { it.isTauriApp }?.let { tauri ->
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = "Tauri App/TAURI_ARCHITECTURE.md",
+                    rawArchivePath = "TAURI_ARCHITECTURE.md",
+                    displayName = "TAURI_ARCHITECTURE.md",
+                    parentPath = "Tauri App",
+                    kind = NodeKind.TAURI_CONFIG,
+                    provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                    recommendedBackend = BackendType.TAURI,
+                    sizeBytes = 2048L,
+                    confidence = tauri.confidence,
+                    isFrameworkGenerated = false,
+                    summary = "${tauri.tauriVersionLabel} • ${tauri.detectedPlugins.size} plugins • ${tauri.detectedCrates.size} crates"
+                )
+            )
+            if (tauri.hasEmbeddedConfigFragment && tauri.config?.configPath != null) {
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = "Tauri App/embedded_tauri.conf.json",
+                        rawArchivePath = tauri.rustBinaryPath,
+                        displayName = "embedded_tauri.conf.json",
+                        parentPath = "Tauri App",
+                        kind = NodeKind.TAURI_CONFIG,
+                        provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                        recommendedBackend = BackendType.TAURI,
+                        sizeBytes = (tauri.config.rawConfigJson?.length ?: 0).toLong().coerceAtLeast(64L),
+                        confidence = 0.85f,
+                        isFrameworkGenerated = false,
+                        summary = "Embedded Tauri JSON config fragment"
+                    )
+                )
+            }
+            tauri.entries.forEach { entry ->
+                val cleanRel = entry.relativePath.trimStart('/')
+                val folderPrefix = when {
+                    entry.isConfig -> "Tauri App/Config"
+                    entry.isFrontendAsset -> "Tauri App/Frontend"
+                    entry.isRustBinary -> "Tauri App/Native"
+                    entry.isWebViewRuntime -> "Tauri App/Runtime"
+                    else -> "Tauri App/Assets"
+                }
+                val vPath = "$folderPrefix/$cleanRel"
+                val kind = if (entry.isConfig) NodeKind.TAURI_CONFIG else NodeKind.TAURI_FILE
+                val provenance = when {
+                    entry.isFrontendAsset || entry.isConfig -> SourceProvenance.ORIGINAL_SOURCE
+                    entry.isRustBinary || entry.isWebViewRuntime -> SourceProvenance.GENERATED_APPROXIMATION
+                    else -> SourceProvenance.RECONSTRUCTED_METADATA
+                }
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = vPath,
+                        rawArchivePath = entry.archivePath,
+                        displayName = cleanRel.substringAfterLast('/'),
+                        parentPath = vPath.substringBeforeLast('/'),
+                        kind = kind,
+                        provenance = provenance,
+                        recommendedBackend = if (entry.isRustBinary) BackendType.RUST_BINARY else BackendType.TAURI,
+                        sizeBytes = entry.sizeBytes.coerceAtLeast(0L),
+                        confidence = if (entry.isFrontendAsset || entry.isConfig) 0.96f else 0.72f,
+                        isFrameworkGenerated = entry.isWebViewRuntime,
+                        summary = when {
+                            entry.isConfig -> "Tauri configuration / capabilities"
+                            entry.isFrontendAsset -> "Tauri frontend asset (original text)"
+                            entry.isRustBinary -> "Compiled Rust binary (no auto .rs recovery)"
+                            entry.isWebViewRuntime -> "WebView2 runtime library"
+                            else -> "Tauri bundle entry"
+                        }
+                    )
+                )
+            }
         }
 
         // 2c. Reconstruct iOS Mach-O classes & Swift symbols into browsable stubs

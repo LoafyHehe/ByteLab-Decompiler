@@ -85,19 +85,23 @@ import com.example.core.security.ThreatDatabaseEntrySummary
 import com.example.core.security.ThreatDatabaseModuleStats
 import com.example.core.security.ThreatDatabaseRepository
 import com.example.desktop.ui.ByteLabDesktopTheme
+import com.example.desktop.ui.DesktopCodeConsoleScreen
 import com.example.desktop.ui.DesktopDecompilerScreen
+import com.example.desktop.ui.DesktopDevToolsScreen
 import com.example.desktop.ui.DesktopDeviceCategory
 import com.example.desktop.ui.DesktopDeviceExplorerScreen
 import com.example.desktop.ui.DesktopExperimentalWorkbenchScreen
 import com.example.desktop.ui.DesktopInspectorState
 import com.example.desktop.ui.DesktopMalwareAnalysisScreen
 import com.example.desktop.ui.DesktopPreferences
+import com.example.desktop.ui.DesktopPromptCompactorScreen
 import com.example.desktop.ui.DesktopSandboxScreen
 import com.example.desktop.ui.DesktopScreen
 import com.example.desktop.ui.DesktopSearchScreen
 import com.example.desktop.ui.DesktopSettingsScreen
 import com.example.desktop.ui.DesktopThemeMode
 import com.example.desktop.ui.DesktopUiMode
+import com.example.desktop.ui.DesktopVmManagerScreen
 import com.example.desktop.ui.DesktopWorkbenchScreen
 import com.example.desktop.ui.ExplorerFilter
 import com.example.desktop.ui.ProvenanceEmerald
@@ -845,6 +849,10 @@ fun main(args: Array<String>) {
                         DesktopScreen.DEVICE_EXPLORER,
                         DesktopScreen.MALWARE_ANALYSIS,
                         DesktopScreen.SANDBOX_SECURITY,
+                        DesktopScreen.PROMPT_COMPACTOR,
+                        DesktopScreen.CODE_CONSOLE,
+                        DesktopScreen.DEVTOOLS_INSPECTOR,
+                        DesktopScreen.VM_MANAGER,
                         DesktopScreen.SETTINGS -> {
                             activeScreen = DesktopScreen.WORKBENCH
                             true
@@ -1013,7 +1021,11 @@ fun main(args: Array<String>) {
                                             statusMessage = "Verified package saved at: $path"
                                         }
                                     },
-                                    onOpenReleasePage = onOpenReleaseUrlAction
+                                    onOpenReleasePage = onOpenReleaseUrlAction,
+                                    onOpenPromptCompactor = { activeScreen = DesktopScreen.PROMPT_COMPACTOR },
+                                    onOpenCodeConsole = { activeScreen = DesktopScreen.CODE_CONSOLE },
+                                    onOpenDevToolsInspector = { activeScreen = DesktopScreen.DEVTOOLS_INSPECTOR },
+                                    onOpenVmManager = { activeScreen = DesktopScreen.VM_MANAGER }
                                 )
                             } else {
                                 DesktopWorkbenchScreen(
@@ -1119,7 +1131,11 @@ fun main(args: Array<String>) {
                                     },
                                     onDismissProgress = {
                                         progress = AnalysisProgress.Idle
-                                    }
+                                    },
+                                    onOpenPromptCompactor = { activeScreen = DesktopScreen.PROMPT_COMPACTOR },
+                                    onOpenCodeConsole = { activeScreen = DesktopScreen.CODE_CONSOLE },
+                                    onOpenDevToolsInspector = { activeScreen = DesktopScreen.DEVTOOLS_INSPECTOR },
+                                    onOpenVmManager = { activeScreen = DesktopScreen.VM_MANAGER }
                                 )
                             }
                         }
@@ -1312,6 +1328,33 @@ fun main(args: Array<String>) {
                                         statusMessage = "GitHub: ${DesktopGitHubUpdater.REPO_URL}"
                                     }
                                 }
+                            )
+                        }
+
+                        DesktopScreen.PROMPT_COMPACTOR -> {
+                            DesktopPromptCompactorScreen(
+                                onBack = { activeScreen = DesktopScreen.WORKBENCH },
+                                onToast = { msg -> statusMessage = msg }
+                            )
+                        }
+
+                        DesktopScreen.CODE_CONSOLE -> {
+                            DesktopCodeConsoleScreen(
+                                onBack = { activeScreen = DesktopScreen.WORKBENCH }
+                            )
+                        }
+
+                        DesktopScreen.DEVTOOLS_INSPECTOR -> {
+                            DesktopDevToolsScreen(
+                                activeProjectPath = activeBundle?.workspacePath,
+                                onBack = { activeScreen = DesktopScreen.WORKBENCH }
+                            )
+                        }
+
+                        DesktopScreen.VM_MANAGER -> {
+                            DesktopVmManagerScreen(
+                                onBack = { activeScreen = DesktopScreen.WORKBENCH },
+                                onToast = { msg -> statusMessage = msg }
                             )
                         }
                     }

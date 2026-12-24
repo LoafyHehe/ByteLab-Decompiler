@@ -23,7 +23,8 @@ class LanguageDetector {
         flashScriptCount: Int = 0,
         isAsar: Boolean = false,
         goBinaryCount: Int = 0,
-        rustBinaryCount: Int = 0
+        rustBinaryCount: Int = 0,
+        isTauri: Boolean = false
     ): LanguageDetectionResult {
         val scores = LinkedHashMap<String, Float>()
         val evidence = ArrayList<String>()
@@ -101,6 +102,11 @@ class LanguageDetector {
         if (isAsar) {
             scores["JavaScript / TypeScript (Electron)"] = 0.95f
             evidence.add("Electron ASAR archive unpacked")
+        }
+
+        if (isTauri) {
+            scores["Rust + Web (Tauri)"] = 0.96f
+            evidence.add("Tauri v1/v2 desktop/web bundle or Rust+WRY runtime markers detected")
         }
 
         if (signals.isIosIpa || iosSwiftCount > 0 || iosObjcCount > 0) {

@@ -24,7 +24,9 @@ class FrameworkDetector(
         electronVersion: String? = null,
         goBinaryCount: Int = 0,
         rustBinaryCount: Int = 0,
-        fileExt: String = ""
+        fileExt: String = "",
+        isTauri: Boolean = false,
+        tauriVersionLabel: String? = null
     ): FrameworkDetectionResult {
         val scores = LinkedHashMap<String, Float>()
         val evidence = ArrayList<String>()
@@ -38,6 +40,12 @@ class FrameworkDetector(
             val label = if (!electronVersion.isNullOrBlank()) "Electron (v$electronVersion)" else "Electron App (.asar)"
             scores[label] = 0.98f
             evidence.add("Electron ASAR Chromium Pickle archive detected")
+        }
+
+        if (isTauri) {
+            val label = tauriVersionLabel?.takeIf { it.isNotBlank() } ?: "Tauri (Rust + WebView)"
+            scores[label] = 0.98f
+            evidence.add("Tauri application structure / runtime markers verified")
         }
 
         if (isSwf || signals.swfEntries.isNotEmpty()) {

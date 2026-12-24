@@ -37,6 +37,9 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Memory
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -141,6 +145,10 @@ fun DesktopExperimentalWorkbenchScreen(
     onDismissUpdateBanner: (String) -> Unit,
     onOpenVerifiedFolder: (String) -> Unit,
     onOpenReleasePage: (GitHubReleaseInfo) -> Unit,
+    onOpenPromptCompactor: () -> Unit = {},
+    onOpenCodeConsole: () -> Unit = {},
+    onOpenDevToolsInspector: () -> Unit = {},
+    onOpenVmManager: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
@@ -649,7 +657,7 @@ fun DesktopExperimentalWorkbenchScreen(
                             color = colorScheme.onBackground
                         )
                         Text(
-                            text = "12 tools",
+                            text = "16 tools",
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.onSurfaceVariant
                         )
@@ -672,6 +680,12 @@ fun DesktopExperimentalWorkbenchScreen(
                         DesktopSquircleToolCard("Runtime Info", Icons.Rounded.Speed, CxTileAmber, cardColor, dark, subtleBorder, onOpenRuntimeModal, Modifier.weight(1f))
                         DesktopSquircleToolCard("Clean Cache", Icons.Rounded.CleaningServices, CxTileSlate, cardColor, dark, subtleBorder, onClearCaches, Modifier.weight(1f))
                         DesktopSquircleToolCard("Settings", Icons.Rounded.Settings, colorScheme.primary, cardColor, dark, subtleBorder, onOpenSettings, Modifier.weight(1f))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                        DesktopSquircleToolCard("Prompt AI", Icons.Rounded.Compress, CxTileIndigo, cardColor, dark, subtleBorder, onOpenPromptCompactor, Modifier.weight(1f))
+                        DesktopSquircleToolCard("Code Console", Icons.Rounded.Terminal, CxTileTeal, cardColor, dark, subtleBorder, onOpenCodeConsole, Modifier.weight(1f))
+                        DesktopSquircleToolCard("DevTools", Icons.Rounded.DeveloperMode, CxTilePurple, cardColor, dark, subtleBorder, onOpenDevToolsInspector, Modifier.weight(1f))
+                        DesktopSquircleToolCard("VM Lab", Icons.Rounded.Computer, CxTileCobalt, cardColor, dark, subtleBorder, onOpenVmManager, Modifier.weight(1f))
                     }
                 }
             }

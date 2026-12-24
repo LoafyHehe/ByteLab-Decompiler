@@ -39,7 +39,11 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneIphone
@@ -49,6 +53,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -103,8 +108,11 @@ import com.example.ui.theme.CxTileAmber
 import com.example.ui.theme.CxTileCobalt
 import com.example.ui.theme.CxTileCrimson
 import com.example.ui.theme.CxTileEmerald
+import com.example.ui.theme.CxTileIndigo
 import com.example.ui.theme.CxTileOrange
 import com.example.ui.theme.CxTilePurple
+import com.example.ui.theme.CxTileSkyBlue
+import com.example.ui.theme.CxTileSlate
 import com.example.ui.theme.CxTileTeal
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalIsDarkTheme
@@ -177,6 +185,11 @@ fun ExperimentalWorkbenchScreen(
     onDismissUpdateBanner: (String) -> Unit,
     onOpenReleasePage: (GitHubReleaseInfo) -> Unit,
     onExportVerifiedApk: (String, GitHubReleaseInfo) -> Unit,
+    onOpenPromptCompactor: () -> Unit = {},
+    onOpenAiVoiceChat: () -> Unit = {},
+    onOpenCodeConsole: () -> Unit = {},
+    onOpenDevToolsInspector: () -> Unit = {},
+    onOpenVmManager: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
@@ -697,7 +710,7 @@ fun ExperimentalWorkbenchScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "9 tools",
+                            text = "14 tools",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -717,6 +730,16 @@ fun ExperimentalWorkbenchScreen(
                         SquircleToolCard("Self APK", Icons.Rounded.VerifiedUser, CxTileEmerald, cardColor, dark, subtleBorder, onInspectSelfClick, Modifier.weight(1f).testTag("inspect_self_button"))
                         SquircleToolCard("Cache", Icons.Rounded.CleaningServices, CxTileCrimson, cardColor, dark, subtleBorder, onClearCaches, Modifier.weight(1f))
                         SquircleToolCard("Updates", Icons.Rounded.SystemUpdate, MaterialTheme.colorScheme.primary, cardColor, dark, subtleBorder, onCheckUpdates, Modifier.weight(1f).testTag("exp_check_updates_tile"))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                        SquircleToolCard("Prompt AI", Icons.Rounded.Compress, CxTileIndigo, cardColor, dark, subtleBorder, onOpenPromptCompactor, Modifier.weight(1f).testTag("exp_prompt_compactor_tile"))
+                        SquircleToolCard("Voice Chat", Icons.Rounded.GraphicEq, CxTileSkyBlue, cardColor, dark, subtleBorder, onOpenAiVoiceChat, Modifier.weight(1f).testTag("exp_voice_chat_tile"))
+                        SquircleToolCard("Console", Icons.Rounded.Terminal, CxTileTeal, cardColor, dark, subtleBorder, onOpenCodeConsole, Modifier.weight(1f).testTag("exp_code_console_tile"))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                        SquircleToolCard("DevTools", Icons.Rounded.DeveloperMode, CxTilePurple, cardColor, dark, subtleBorder, onOpenDevToolsInspector, Modifier.weight(1f).testTag("exp_devtools_tile"))
+                        SquircleToolCard("VM Lab", Icons.Rounded.Computer, CxTileSlate, cardColor, dark, subtleBorder, onOpenVmManager, Modifier.weight(1f).testTag("exp_vm_lab_tile"))
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }

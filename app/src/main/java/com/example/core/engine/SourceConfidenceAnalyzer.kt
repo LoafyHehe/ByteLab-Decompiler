@@ -20,8 +20,10 @@ class SourceConfidenceAnalyzer {
         }
         val scriptModules = fileNodes.count {
             it.kind == NodeKind.PYTHON_MODULE || it.kind == NodeKind.LUA_SCRIPT ||
-                it.kind == NodeKind.ACTIONSCRIPT || it.kind == NodeKind.ELECTRON_FILE
+                it.kind == NodeKind.ACTIONSCRIPT || it.kind == NodeKind.ELECTRON_FILE ||
+                it.kind == NodeKind.TAURI_FILE
         }
+        val tauriNodes = fileNodes.count { it.kind == NodeKind.TAURI_FILE || it.kind == NodeKind.TAURI_CONFIG }
         val recoveredNativeUnits = fileNodes.count {
             it.kind == NodeKind.CPP_UNIT || it.kind == NodeKind.GO_PACKAGE || it.kind == NodeKind.RUST_CRATE
         }
@@ -86,7 +88,10 @@ class SourceConfidenceAnalyzer {
             notes.add("Reconstructed $dotNetClasses .NET type(s) from CLR BSJB metadata & CIL bytecode.")
         }
         if (scriptModules > 0) {
-            notes.add("Analyzed $scriptModules script/bytecode/archive unit(s) (Python/Lua/ActionScript/Electron).")
+            notes.add("Analyzed $scriptModules script/bytecode/archive unit(s) (Python/Lua/ActionScript/Electron/Tauri).")
+        }
+        if (tauriNodes > 0) {
+            notes.add("Tauri bundle detected ($tauriNodes node(s)): frontend assets & config are extracted verbatim where accessible; compiled Rust machine code cannot be automatically restored to original .rs source.")
         }
         if (recoveredNativeUnits > 0 || nativePeCount > 0) {
             notes.add("Windows PE native binary inspected via PE32+/PDB/RTTI/Go pclntab/Rust crates & x86/x64 CFG lifting (pseudocode marked honestly).")

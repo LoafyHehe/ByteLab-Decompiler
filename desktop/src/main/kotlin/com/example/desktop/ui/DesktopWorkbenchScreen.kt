@@ -46,9 +46,12 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -144,6 +147,10 @@ fun DesktopWorkbenchScreen(
     onOpenRuntimeModal: () -> Unit,
     onCancelAnalysis: () -> Unit,
     onDismissProgress: () -> Unit,
+    onOpenPromptCompactor: () -> Unit = {},
+    onOpenCodeConsole: () -> Unit = {},
+    onOpenDevToolsInspector: () -> Unit = {},
+    onOpenVmManager: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -268,6 +275,26 @@ fun DesktopWorkbenchScreen(
                                     text = { Text("Isolated Security Sandbox") },
                                     leadingIcon = { Icon(Icons.Rounded.Shield, contentDescription = null) },
                                     onClick = { menuExpanded = false; onOpenSandboxSecurity() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Prompt Compactor") },
+                                    leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenPromptCompactor() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Code Execution Console") },
+                                    leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenCodeConsole() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("DevTools & CDP Inspector") },
+                                    leadingIcon = { Icon(Icons.Rounded.DeveloperMode, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenDevToolsInspector() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Virtual Machine Lab") },
+                                    leadingIcon = { Icon(Icons.Rounded.Computer, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenVmManager() }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Settings") },
@@ -731,6 +758,40 @@ fun DesktopWorkbenchScreen(
                                         onClick = onToggleTheme,
                                         modifier = Modifier.weight(1f)
                                     )
+                                }
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    CxCircleActionTile(
+                                        label = "Prompt AI",
+                                        icon = Icons.Rounded.Compress,
+                                        circleColor = CxTileIndigo,
+                                        onClick = onOpenPromptCompactor,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CxCircleActionTile(
+                                        label = "Code Console",
+                                        icon = Icons.Rounded.Terminal,
+                                        circleColor = CxTileTeal,
+                                        onClick = onOpenCodeConsole,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CxCircleActionTile(
+                                        label = "DevTools",
+                                        icon = Icons.Rounded.DeveloperMode,
+                                        circleColor = CxTilePurple,
+                                        onClick = onOpenDevToolsInspector,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    CxCircleActionTile(
+                                        label = "VM Lab",
+                                        icon = Icons.Rounded.Computer,
+                                        circleColor = CxTileSlate,
+                                        onClick = onOpenVmManager,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }

@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Runtime permission for Live Voice Chat & Dictation Mode (requested only when user starts voice mode) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
     <!-- Optional All Files Access for CX-style local storage browsing on Android 11+ (requested only when user taps Grant) -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
@@ -16,6 +19,9 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 

@@ -463,6 +463,7 @@ class SourceReconstructionEngine(
                 var luaVersionLabel: String? = null
                 val swfInputs = ArrayList<ProjectStructureReconstructor.SwfTreeInput>()
                 var asarInput: ProjectStructureReconstructor.AsarTreeInput? = null
+                var tauriInput: ProjectStructureReconstructor.TauriTreeInput? = null
                 var mutableEntries = entries
 
                 if (!isZip) {
@@ -521,6 +522,53 @@ class SourceReconstructionEngine(
                             if (res.isValidSwf) {
                                 swfInputs += ProjectStructureReconstructor.SwfTreeInput(swfEntry.path, res)
                             }
+                        }
+                    }
+                }
+
+                // Tauri v1/v2 bundle / standalone binary inspection
+                if (isZip && signals.dexEntries.isEmpty()) {
+                    runCatching {
+                        val tauriRes = TauriBundleParser.inspectArchive(localFile, entries, archiveReader)
+                        if (tauriRes.isTauriApp) {
+                            tauriInput = ProjectStructureReconstructor.TauriTreeInput(tauriRes)
+                            tauriRes.detectedPlugins.forEach { stringSamples.add(it) }
+                            tauriRes.detectedCrates.take(40).forEach { stringSamples.add(it) }
+                            tauriRes.config?.let { cfg ->
+                                cfg.productName?.let { stringSamples.add(it) }
+                                cfg.identifier?.let { stringSamples.add(it) }
+                            }
+                            tauriRes.entries.take(250).forEach { ae ->
+                                val folderPrefix = when {
+                                    ae.isConfig -> "Tauri App/Config"
+                                    ae.isFrontendAsset -> "Tauri App/Frontend"
+                                    ae.isRustBinary -> "Tauri App/Native"
+                                    ae.isWebViewRuntime -> "Tauri App/Runtime"
+                                    else -> "Tauri App/Assets"
+                                }
+                                platformSymbols.add(
+                                    PlatformSymbolHint(
+                                        name = ae.relativePath.substringAfterLast('/'),
+                                        qualifiedName = ae.relativePath,
+                                        kind = if (ae.isConfig) "TAURI_CONFIG" else "TAURI_FILE",
+                                        virtualPath = "$folderPrefix/${ae.relativePath.trimStart('/')}",
+                                        sourcePath = ae.archivePath,
+                                        provenance = if (ae.isFrontendAsset || ae.isConfig) SourceProvenance.ORIGINAL_SOURCE else SourceProvenance.RECONSTRUCTED_METADATA,
+                                        tags = "tauri web rust ${tauriRes.tauriVersionLabel}"
+                                    )
+                                )
+                            }
+                        }
+                    }.onFailure { err ->
+                        diagnostics.add("Tauri inspection warning: ${err.message ?: err::class.simpleName}")
+                    }
+                } else if (!isZip && (lowerName.endsWith(".exe") || lowerName.endsWith(".dll") || lowerName.endsWith(".so") || !lowerName.contains('.'))) {
+                    runCatching {
+                        val tauriRes = TauriBundleParser.inspectStandaloneBinary(localFile)
+                        if (tauriRes.isTauriApp) {
+                            tauriInput = ProjectStructureReconstructor.TauriTreeInput(tauriRes)
+                            tauriRes.detectedPlugins.forEach { stringSamples.add(it) }
+                            tauriRes.detectedCrates.take(40).forEach { stringSamples.add(it) }
                         }
                     }
                 }
@@ -862,7 +910,8 @@ class SourceReconstructionEngine(
                     flashScriptCount = flashScriptCount,
                     isAsar = asarInput != null,
                     goBinaryCount = goBinaryCount,
-                    rustBinaryCount = rustBinaryCount
+                    rustBinaryCount = rustBinaryCount,
+                    isTauri = tauriInput != null
                 )
                 val fwResult = frameworkDetector.detect(
                     signals = signals,
@@ -881,7 +930,9 @@ class SourceReconstructionEngine(
                     electronVersion = asarInput?.parseResult?.electronVersion,
                     goBinaryCount = goBinaryCount,
                     rustBinaryCount = rustBinaryCount,
-                    fileExt = fileExt
+                    fileExt = fileExt,
+                    isTauri = tauriInput != null,
+                    tauriVersionLabel = tauriInput?.parseResult?.tauriVersionLabel
                 )
 
                 onProgress(AnalysisProgress.Working("Reconstructing Tree", "Building developer-oriented layout…", 0.88f))
@@ -896,11 +947,13 @@ class SourceReconstructionEngine(
                     jvmClasses = jvmClasses,
                     nativePeInputs = nativePeInputs,
                     swfInputs = swfInputs,
-                    asarInput = asarInput
+                    asarInput = asarInput,
+                    tauriInput = tauriInput
                 )
 
                 val confidence = confidenceAnalyzer.evaluate(signals, fwResult, dexSummaries, nodes)
                 val pkgName = manifestInfo?.packageName
+                    ?: tauriInput?.parseResult?.config?.identifier?.takeIf { it.isNotBlank() }
                     ?: iosInput?.plistInfo?.bundleId?.takeIf { it.isNotBlank() }
                     ?: asarInput?.parseResult?.packageName?.takeIf { it.isNotBlank() }
                     ?: dotNetAssemblies.firstOrNull { it.inspection.isManagedDotNet }?.inspection?.assemblyName?.takeIf { it.isNotBlank() }
@@ -908,6 +961,7 @@ class SourceReconstructionEngine(
                     ?: jvmClasses.firstOrNull { !it.isFrameworkCode }?.packageName?.takeIf { it.isNotBlank() }
                     ?: localFile.nameWithoutExtension
                 val verName = manifestInfo?.versionName
+                    ?: tauriInput?.parseResult?.config?.version?.takeIf { it.isNotBlank() }
                     ?: iosInput?.plistInfo?.shortVersion?.takeIf { it.isNotBlank() }
                     ?: asarInput?.parseResult?.packageVersion?.takeIf { it.isNotBlank() }
                     ?: dotNetAssemblies.firstOrNull { it.inspection.isManagedDotNet }?.inspection?.assemblyVersion?.takeIf { it.isNotBlank() }

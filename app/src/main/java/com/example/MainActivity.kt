@@ -83,18 +83,24 @@ import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.engine.apps.InstalledAppEntry
 import com.example.core.updater.GitHubReleaseInfo
 import com.example.core.updater.GitHubUpdateManager
+import com.example.core.ai.configureAppCheck
+import com.example.ui.screens.AiVoiceChatScreen
+import com.example.ui.screens.CodeConsoleScreen
 import com.example.ui.screens.CodeInspectorScreen
 import com.example.ui.screens.CorpusMemoryScreen
+import com.example.ui.screens.DevToolsInspectorScreen
 import com.example.ui.screens.DeviceFileExplorerScreen
 import com.example.ui.screens.ExperimentalWorkbenchScreen
 import com.example.ui.screens.ExplorerScreen
 import com.example.ui.screens.InstalledAppsScreen
 import com.example.ui.screens.MalwareAnalysisScreen
 import com.example.ui.screens.MediaViewerScreen
+import com.example.ui.screens.PromptCompactorScreen
 import com.example.ui.screens.SandboxSecurityScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StorageAnalyzerScreen
+import com.example.ui.screens.VmManagerScreen
 import com.example.ui.screens.WorkbenchScreen
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.AppUiConfig
@@ -102,6 +108,7 @@ import com.example.ui.theme.ByteLabTheme
 import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.theme.ThemeDisplayMode
 import com.example.ui.theme.UiInterfaceMode
+import com.example.ui.viewmodel.AiWorkspaceViewModel
 import com.example.ui.viewmodel.ByteLabViewModel
 import com.example.ui.viewmodel.ExplorerFilter
 import kotlinx.coroutines.launch
@@ -119,12 +126,19 @@ import kotlinx.serialization.Serializable
 @Serializable data object RouteInspector
 @Serializable data class RouteMalwareAnalysis(val initialTab: Int = 0)
 @Serializable data object RouteSandboxSecurity
+@Serializable data object RoutePromptCompactor
+@Serializable data object RouteAiVoiceChat
+@Serializable data object RouteCodeConsole
+@Serializable data object RouteDevToolsInspector
+@Serializable data object RouteVmManager
 
 class MainActivity : ComponentActivity() {
     private val viewModel: ByteLabViewModel by viewModels()
+    private val aiViewModel: AiWorkspaceViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             val appUiConfig by viewModel.appUiConfig.collectAsStateWithLifecycle()
@@ -141,6 +155,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 ByteLabRoot(
                     viewModel = viewModel,
+                    aiViewModel = aiViewModel,
                     uiConfig = appUiConfig,
                     isDarkTheme = isDarkTheme
                 )
@@ -152,6 +167,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ByteLabRoot(
     viewModel: ByteLabViewModel,
+    aiViewModel: AiWorkspaceViewModel,
     uiConfig: AppUiConfig,
     isDarkTheme: Boolean
 ) {
@@ -485,7 +501,23 @@ private fun ByteLabRoot(
                             onCancelDownload = { viewModel.cancelUpdateDownload() },
                             onDismissUpdateBanner = { viewModel.dismissUpdateBanner(it) },
                             onOpenReleasePage = onOpenReleasePage,
-                            onExportVerifiedApk = onExportApk
+                            onExportVerifiedApk = onExportApk,
+                            onOpenPromptCompactor = {
+                                navController.navigate(RoutePromptCompactor) { launchSingleTop = true }
+                            },
+                            onOpenAiVoiceChat = {
+                                navController.navigate(RouteAiVoiceChat) { launchSingleTop = true }
+                            },
+                            onOpenCodeConsole = {
+                                navController.navigate(RouteCodeConsole) { launchSingleTop = true }
+                            },
+                            onOpenDevToolsInspector = {
+                                ensureProjectSelected()
+                                navController.navigate(RouteDevToolsInspector) { launchSingleTop = true }
+                            },
+                            onOpenVmManager = {
+                                navController.navigate(RouteVmManager) { launchSingleTop = true }
+                            }
                         )
                     } else {
                         WorkbenchScreen(
@@ -567,7 +599,23 @@ private fun ByteLabRoot(
                             onCancelDownload = { viewModel.cancelUpdateDownload() },
                             onDismissUpdateBanner = { viewModel.dismissUpdateBanner(it) },
                             onOpenReleasePage = onOpenReleasePage,
-                            onExportVerifiedApk = onExportApk
+                            onExportVerifiedApk = onExportApk,
+                            onOpenPromptCompactor = {
+                                navController.navigate(RoutePromptCompactor) { launchSingleTop = true }
+                            },
+                            onOpenAiVoiceChat = {
+                                navController.navigate(RouteAiVoiceChat) { launchSingleTop = true }
+                            },
+                            onOpenCodeConsole = {
+                                navController.navigate(RouteCodeConsole) { launchSingleTop = true }
+                            },
+                            onOpenDevToolsInspector = {
+                                ensureProjectSelected()
+                                navController.navigate(RouteDevToolsInspector) { launchSingleTop = true }
+                            },
+                            onOpenVmManager = {
+                                navController.navigate(RouteVmManager) { launchSingleTop = true }
+                            }
                         )
                     }
                 }
@@ -953,6 +1001,54 @@ private fun ByteLabRoot(
                             scope.launch { snackbarHostState.showSnackbar(msg) }
                         },
                         onReleaseDecompiler = { viewModel.releaseInspectorDecompiler() },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RoutePromptCompactor> {
+                    PromptCompactorScreen(
+                        viewModel = aiViewModel,
+                        onBack = { navController.popBackStack() },
+                        onMessage = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteAiVoiceChat> {
+                    AiVoiceChatScreen(
+                        viewModel = aiViewModel,
+                        onBack = { navController.popBackStack() },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteCodeConsole> {
+                    CodeConsoleScreen(
+                        onBack = { navController.popBackStack() },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteDevToolsInspector> {
+                    DevToolsInspectorScreen(
+                        activeProjectName = activeProject?.displayName,
+                        activeProjectPath = activeProject?.workspacePath,
+                        onBack = { navController.popBackStack() },
+                        onOpenCodeConsole = {
+                            navController.navigate(RouteCodeConsole) { launchSingleTop = true }
+                        },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteVmManager> {
+                    VmManagerScreen(
+                        onBack = { navController.popBackStack() },
+                        onMessage = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
