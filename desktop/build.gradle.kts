@@ -25,7 +25,8 @@ application {
     "-Xmx1536m",
     "-Dskiko.renderApi=SOFTWARE",
     "-Dsun.java2d.d3d=false",
-    "-Dsun.java2d.noddraw=true"
+    "-Dsun.java2d.noddraw=true",
+    "-Dfile.encoding=UTF-8"
   )
 }
 
@@ -89,6 +90,7 @@ dependencies {
   implementation("org.jetbrains.compose.material3:material3:1.9.0")
   implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
   implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.kotlinx.coroutines.swing)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.smali.dexlib2)
   implementation(libs.smali.baksmali)

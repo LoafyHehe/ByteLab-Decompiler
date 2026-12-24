@@ -123,9 +123,11 @@ import java.io.File
 import java.net.URI
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
+import kotlin.system.exitProcess
 import androidx.compose.runtime.collectAsState
 
 private fun resolveAppDataDir(): File {
@@ -168,19 +170,30 @@ private fun detectOsDarkMode(): Boolean {
                     "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                     "/v", "AppsUseLightTheme"
                 ).redirectErrorStream(true).start()
-                val out = proc.inputStream.bufferedReader().readText()
-                proc.waitFor()
+                val finished = proc.waitFor(2, TimeUnit.SECONDS)
+                if (!finished) {
+                    proc.destroyForcibly()
+                    StartupDiagnostics.logWarn("theme", "OS dark-mode registry query timed out; defaulting to dark.")
+                    return@runCatching true
+                }
+                val out = proc.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 !out.contains("0x1")
             }
             os.contains("mac") -> {
                 val proc = ProcessBuilder("defaults", "read", "-g", "AppleInterfaceStyle")
                     .redirectErrorStream(true).start()
-                val out = proc.inputStream.bufferedReader().readText()
-                proc.waitFor()
+                val finished = proc.waitFor(2, TimeUnit.SECONDS)
+                if (!finished) {
+                    proc.destroyForcibly()
+                    return@runCatching true
+                }
+                val out = proc.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 out.contains("Dark", ignoreCase = true)
             }
             else -> true
         }
+    }.onFailure { err ->
+        StartupDiagnostics.logWarn("theme", "OS dark-mode detection failed; defaulting to dark.", err)
     }.getOrDefault(true)
 }
 
@@ -211,71 +224,92 @@ private fun revealFileInDesktopExplorer(path: String): Boolean {
 fun main(args: Array<String>) {
     // Essential for Winlator / Wine and older Windows GPUs:
     // default Skiko to software rendering unless the user explicitly opts into "--gpu".
-    StartupDiagnostics.install()
     if (!args.contains("--gpu") && System.getProperty("skiko.renderApi").isNullOrBlank()) {
         System.setProperty("skiko.renderApi", "SOFTWARE")
     }
     System.setProperty("sun.java2d.d3d", "false")
     System.setProperty("sun.java2d.noddraw", "true")
 
-    val initialFile = args.firstOrNull { !it.startsWith("--") }
-        ?.let { File(it) }
-        ?.takeIf { it.exists() && it.isFile }
+    StartupDiagnostics.install(args)
+    val smokeTestMode = args.contains("--smoke-test")
 
-    val appDataDir = resolveAppDataDir()
-    val androidContext = Context(appDataDir)
-    val workspacesDir = WorkspacePaths.workspacesDir(androidContext.filesDir)
-    val spillDir = WorkspacePaths.spillCacheDir(androidContext.cacheDir)
-    val cacheManager = CacheManager(spillDir)
-    val resourceManager = ResourceManager(androidContext, cacheManager)
-    val corpusManager = ReferenceCorpusManager(androidContext)
-    val engine = SourceReconstructionEngine(
-        context = androidContext,
-        cacheManager = cacheManager,
-        resourceManager = resourceManager,
-        corpusManager = corpusManager
-    )
+    try {
+        val mainDispatcherDesc = StartupDiagnostics.logMainDispatcherStatus()
+        if (smokeTestMode && mainDispatcherDesc.contains("missing", ignoreCase = true)) {
+            error("Main dispatcher unavailable: $mainDispatcherDesc")
+        }
 
-    val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
-    val recentStoreFile = File(appDataDir, "recent_projects.json")
-    val prefsFile = File(appDataDir, "desktop_prefs.json")
+        val initialFile = args.firstOrNull { !it.startsWith("--") }
+            ?.let { File(it) }
+            ?.takeIf { it.exists() && it.isFile }
 
-    val initialPrefs = runCatching {
-        if (prefsFile.exists()) json.decodeFromString<DesktopPreferences>(prefsFile.readText(Charsets.UTF_8))
-        else DesktopPreferences()
-    }.getOrDefault(DesktopPreferences())
-
-    val initialRecent = runCatching {
-        if (recentStoreFile.exists()) {
-            json.decodeFromString<List<RecentDesktopProject>>(recentStoreFile.readText(Charsets.UTF_8))
-                .filter { File(it.archivePath).exists() }
-        } else emptyList()
-    }.getOrDefault(emptyList())
-
-    val threatDbRepo = ThreatDatabaseRepository(AndroidAssetThreatModuleSource(androidContext))
-    val malwareEngine = MalwareAnalysisEngine(threatDbRepo)
-    val malwareHistoryStore = DesktopMalwareHistoryStore(appDataDir)
-    val sandboxManager = DesktopSandboxManager(appDataDir)
-    val gitHubUpdater = DesktopGitHubUpdater(appDataDir)
-    val initialScanHistory = malwareHistoryStore.loadAll()
-
-    val iconPainter = loadWindowIconPainter()
-
-    application {
-        val windowState = rememberWindowState(
-            width = 1280.dp,
-            height = 840.dp,
-            position = WindowPosition(Alignment.Center)
+        StartupDiagnostics.logInfo("init", "Initializing app data directories and engine components.")
+        val appDataDir = resolveAppDataDir()
+        val androidContext = Context(appDataDir)
+        val workspacesDir = WorkspacePaths.workspacesDir(androidContext.filesDir)
+        val spillDir = WorkspacePaths.spillCacheDir(androidContext.cacheDir)
+        val cacheManager = CacheManager(spillDir)
+        val resourceManager = ResourceManager(androidContext, cacheManager)
+        val corpusManager = ReferenceCorpusManager(androidContext)
+        val engine = SourceReconstructionEngine(
+            context = androidContext,
+            cacheManager = cacheManager,
+            resourceManager = resourceManager,
+            corpusManager = corpusManager
         )
 
-        var activeScreen by remember { mutableStateOf(DesktopScreen.WORKBENCH) }
-        var prefs by remember { mutableStateOf(initialPrefs) }
-        val systemDarkDefault = remember { detectOsDarkMode() }
-        val isDarkResolved = when (prefs.themeMode) {
-            DesktopThemeMode.DARK -> true
-            DesktopThemeMode.LIGHT -> false
-            DesktopThemeMode.SYSTEM -> systemDarkDefault
+        val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+        val recentStoreFile = File(appDataDir, "recent_projects.json")
+        val prefsFile = File(appDataDir, "desktop_prefs.json")
+
+        val initialPrefs = runCatching {
+            if (prefsFile.exists()) json.decodeFromString<DesktopPreferences>(prefsFile.readText(Charsets.UTF_8))
+            else DesktopPreferences()
+        }.onFailure { err ->
+            StartupDiagnostics.logWarn("prefs", "Failed to load desktop_prefs.json; using defaults.", err)
+        }.getOrDefault(DesktopPreferences())
+
+        val initialRecent = runCatching {
+            if (recentStoreFile.exists()) {
+                json.decodeFromString<List<RecentDesktopProject>>(recentStoreFile.readText(Charsets.UTF_8))
+                    .filter { File(it.archivePath).exists() }
+            } else emptyList()
+        }.onFailure { err ->
+            StartupDiagnostics.logWarn("recent", "Failed to load recent_projects.json; starting empty.", err)
+        }.getOrDefault(emptyList())
+
+        val threatDbRepo = ThreatDatabaseRepository(AndroidAssetThreatModuleSource(androidContext))
+        val malwareEngine = MalwareAnalysisEngine(threatDbRepo)
+        val malwareHistoryStore = DesktopMalwareHistoryStore(appDataDir)
+        val sandboxManager = DesktopSandboxManager(appDataDir)
+        val gitHubUpdater = DesktopGitHubUpdater(appDataDir)
+        val initialScanHistory = malwareHistoryStore.loadAll()
+
+        val iconPainter = loadWindowIconPainter()
+        if (iconPainter == null) {
+            StartupDiagnostics.logWarn("ui", "Window icon resource could not be decoded; continuing without custom icon.")
         }
+
+        val nativeAvailable = NativeBridge.isAvailable
+        StartupDiagnostics.logNativeBridgeStatus(nativeAvailable, NativeBridge.lastNativeError)
+
+        StartupDiagnostics.logInfo("ui", "Starting Compose Desktop application loop (smokeTest=$smokeTestMode).")
+
+        application {
+            val windowState = rememberWindowState(
+                width = 1280.dp,
+                height = 840.dp,
+                position = WindowPosition(Alignment.Center)
+            )
+
+            var activeScreen by remember { mutableStateOf(DesktopScreen.WORKBENCH) }
+            var prefs by remember { mutableStateOf(initialPrefs) }
+            var systemDarkDefault by remember { mutableStateOf(true) }
+            val isDarkResolved = when (prefs.themeMode) {
+                DesktopThemeMode.DARK -> true
+                DesktopThemeMode.LIGHT -> false
+                DesktopThemeMode.SYSTEM -> systemDarkDefault
+            }
         var recentProjects by remember { mutableStateOf(initialRecent) }
         var activeBundle by remember { mutableStateOf<SourceReconstructionEngine.AnalysisBundle?>(null) }
         var activeArchiveFile by remember { mutableStateOf<File?>(null) }
@@ -322,13 +356,31 @@ fun main(args: Array<String>) {
 
         fun reloadThreatDatabase(force: Boolean = false) {
             scope.launch(Dispatchers.IO) {
-                threatDbRepo.ensureIndexed(forceRebuild = force)
-                val mods = threatDbRepo.getModuleStats()
-                val sums = threatDbRepo.getIndexedSummaries()
-                withContext(Dispatchers.Main) {
-                    threatDbModules = mods
-                    threatDbSummaries = sums
-                    if (force) statusMessage = "Threat DB re-indexed (${mods.size} modules, ${sums.size} rules)."
+                val loadResult = runCatching {
+                    threatDbRepo.ensureIndexed(forceRebuild = force)
+                    val mods = threatDbRepo.getModuleStats()
+                    val sums = threatDbRepo.getIndexedSummaries()
+                    mods to sums
+                }
+                loadResult.onSuccess { (mods, sums) ->
+                    StartupDiagnostics.logInfo("threat_db", "Indexed ${mods.size} modules, ${sums.size} rules.")
+                    runCatching {
+                        withContext(Dispatchers.Main) {
+                            threatDbModules = mods
+                            threatDbSummaries = sums
+                            if (force) statusMessage = "Threat DB re-indexed (${mods.size} modules, ${sums.size} rules)."
+                        }
+                    }.onFailure { err ->
+                        StartupDiagnostics.logError("threat_db", "Failed updating UI state on Dispatchers.Main.", err)
+                    }
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    StartupDiagnostics.logError("threat_db", "Threat database indexing failed.", err)
+                    runCatching {
+                        withContext(Dispatchers.Main) {
+                            statusMessage = "Threat DB unavailable: ${err.message ?: err::class.simpleName}"
+                        }
+                    }
                 }
             }
         }
@@ -701,11 +753,49 @@ fun main(args: Array<String>) {
             }
         }
 
-        // Index Threat DB & check GitHub updates at startup
+        // Resolve OS dark mode asynchronously with timeout, index Threat DB, & check GitHub updates at startup
         LaunchedEffect(Unit) {
+            StartupDiagnostics.ensureExceptionHandlerAttached()
+            scope.launch(Dispatchers.IO) {
+                val isOsDark = detectOsDarkMode()
+                runCatching {
+                    withContext(Dispatchers.Main) {
+                        systemDarkDefault = isOsDark
+                    }
+                }.onFailure { err ->
+                    StartupDiagnostics.logError("theme", "Failed dispatching OS theme result to Dispatchers.Main.", err)
+                }
+            }
+            if (smokeTestMode) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        threatDbRepo.ensureIndexed(forceRebuild = false)
+                        val mods = threatDbRepo.getModuleStats()
+                        val sums = threatDbRepo.getIndexedSummaries()
+                        StartupDiagnostics.logInfo("smoke_test", "Threat DB verified: ${mods.size} modules, ${sums.size} rules.")
+                    }
+                    withContext(Dispatchers.Main) {
+                        StartupDiagnostics.logInfo("smoke_test", "Dispatchers.Main dispatch verified.")
+                    }
+                    delay(1200L)
+                    StartupDiagnostics.logInfo("smoke_test", "SMOKE_TEST_PASSED")
+                    StartupDiagnostics.markCleanShutdown()
+                    exitApplication()
+                }.onFailure { err ->
+                    StartupDiagnostics.logError("smoke_test", "SMOKE_TEST_FAILED", err)
+                    exitProcess(2)
+                }
+                return@LaunchedEffect
+            }
             reloadThreatDatabase(force = false)
             if (updateSettings.autoCheckOnLaunch) {
-                gitHubUpdater.checkForUpdates(manual = false)
+                runCatching {
+                    gitHubUpdater.checkForUpdates(manual = false)
+                }.onFailure { err ->
+                    if (err !is CancellationException) {
+                        StartupDiagnostics.logWarn("updater", "Startup update check failed.", err)
+                    }
+                }
             }
         }
 
@@ -719,7 +809,11 @@ fun main(args: Array<String>) {
         // Periodic telemetry poll
         LaunchedEffect(Unit) {
             while (isActive) {
-                memorySnapshot = resourceManager.refreshMemoryState()
+                runCatching {
+                    memorySnapshot = resourceManager.refreshMemoryState()
+                }.onFailure { err ->
+                    StartupDiagnostics.logWarn("telemetry", "Memory telemetry refresh failed.", err)
+                }
                 delay(3000L)
             }
         }
@@ -733,7 +827,10 @@ fun main(args: Array<String>) {
         }
 
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                StartupDiagnostics.markCleanShutdown()
+                exitApplication()
+            },
             state = windowState,
             title = "ByteLab — Reverse Engineering & Malware Workbench",
             icon = iconPainter,
@@ -759,6 +856,9 @@ fun main(args: Array<String>) {
                 }
             }
         ) {
+            LaunchedEffect(window) {
+                StartupDiagnostics.logWindowVisible()
+            }
             // Drag & Drop support anywhere in the desktop window
             DisposableEffect(window) {
                 val previousTarget = window.dropTarget
@@ -782,6 +882,8 @@ fun main(args: Array<String>) {
                                 }
                             }
                             evt.dropComplete(true)
+                        }.onFailure { err ->
+                            StartupDiagnostics.logWarn("dnd", "File drop handling failed.", err)
                         }
                     }
                 }
@@ -1281,6 +1383,13 @@ fun main(args: Array<String>) {
                 }
             }
         }
+    }
+    } catch (t: Throwable) {
+        StartupDiagnostics.logError("main", "Fatal error during ByteLab desktop startup/runtime.", t)
+        if (!smokeTestMode) {
+            StartupDiagnostics.showFatalErrorDialog("main", t)
+        }
+        exitProcess(1)
     }
 }
 

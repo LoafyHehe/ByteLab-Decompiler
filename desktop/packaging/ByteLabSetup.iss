@@ -41,8 +41,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#AppImageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\ByteLab"; Filename: "{app}\ByteLab.exe"
-Name: "{autodesktop}\ByteLab"; Filename: "{app}\ByteLab.exe"; Tasks: desktopicon
+Name: "{group}\ByteLab"; Filename: "{app}\ByteLab.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\ByteLab"; Filename: "{app}\ByteLab.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\ByteLab.exe"; Description: "{cm:LaunchProgram,ByteLab}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ByteLab.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,ByteLab}"; Flags: nowait postinstall skipifsilent
