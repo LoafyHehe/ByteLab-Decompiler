@@ -43,6 +43,15 @@ object NativeBridge {
     @JvmStatic
     external fun nativeInspectArscHeader(bytes: ByteArray): String?
 
+    @JvmStatic
+    external fun nativeEntropyFile(path: String): String?
+
+    @JvmStatic
+    external fun nativeTriageBinaryFile(path: String): String?
+
+    @JvmStatic
+    external fun nativeScanPatternsFile(path: String, patternsNewline: String): String?
+
     fun scanFileForSentinel(path: String, marker: String): Boolean? = invokeNative("sentinel") {
         nativeScanFileForSentinel(path, marker)
     }
@@ -71,6 +80,20 @@ object NativeBridge {
     fun inspectArscHeaderJson(bytes: ByteArray): String? = invokeNative("arsc_header") {
         val slice = if (bytes.size > 1024) bytes.copyOf(1024) else bytes
         nativeInspectArscHeader(slice)?.takeIf { it.isNotBlank() }
+    }
+
+    fun analyzeEntropyJson(path: String): String? = invokeNative("entropy") {
+        nativeEntropyFile(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun triageBinaryJson(path: String): String? = invokeNative("triage") {
+        nativeTriageBinaryFile(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun scanPatternsJson(path: String, patterns: Collection<String>): String? = invokeNative("pattern_scan") {
+        val joined = patterns.asSequence().map { it.trim() }.filter { it.length >= 2 }.joinToString("\n")
+        if (joined.isEmpty()) return@invokeNative null
+        nativeScanPatternsFile(path, joined)?.takeIf { it.isNotBlank() }
     }
 
     /**

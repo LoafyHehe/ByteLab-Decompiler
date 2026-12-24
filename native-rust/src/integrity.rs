@@ -1,26 +1,33 @@
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::Read;
+
+const IO_BUF_SIZE: usize = 256 * 1024;
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+fn encode_hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX_DIGITS[(b >> 4) as usize] as char);
+        out.push(HEX_DIGITS[(b & 0x0f) as usize] as char);
+    }
+    out
+}
 
 pub fn sha256_file(path: &str) -> Result<String, String> {
-    let file = File::open(path).map_err(|e| format!("open failed: {e}"))?;
-    let mut reader = BufReader::with_capacity(8192, file);
+    let mut file = File::open(path).map_err(|e| format!("open failed: {e}"))?;
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 8192];
+    let mut buf = vec![0u8; IO_BUF_SIZE];
 
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("read failed: {e}"))?;
+        let n = file.read(&mut buf).map_err(|e| format!("read failed: {e}"))?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
     }
 
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>())
+    Ok(encode_hex_lower(&hasher.finalize()))
 }
 
 #[cfg(test)]

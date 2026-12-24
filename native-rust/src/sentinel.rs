@@ -2,14 +2,34 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use zip::ZipArchive;
 
-const CHUNK_SIZE: usize = 64 * 1024;
+const CHUNK_SIZE: usize = 256 * 1024;
 const MAX_SCAN_PER_ENTRY: u64 = 48 * 1024 * 1024;
 
+/// Fast anchored byte search that skips non-matching prefixes before full comparison.
 pub fn bytes_contain_marker(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() || haystack.len() < needle.len() {
+    let nlen = needle.len();
+    if nlen == 0 || haystack.len() < nlen {
         return false;
     }
-    haystack.windows(needle.len()).any(|w| w == needle)
+    let first = needle[0];
+    let last_start = haystack.len() - nlen;
+    let mut offset = 0usize;
+    while offset <= last_start {
+        match haystack[offset..=last_start]
+            .iter()
+            .position(|&b| b == first)
+        {
+            Some(rel) => {
+                let idx = offset + rel;
+                if &haystack[idx..idx + nlen] == needle {
+                    return true;
+                }
+                offset = idx + 1;
+            }
+            None => return false,
+        }
+    }
+    false
 }
 
 fn stream_contains_marker<R: Read>(mut reader: R, needle: &[u8]) -> bool {
@@ -45,8 +65,11 @@ fn stream_contains_marker<R: Read>(mut reader: R, needle: &[u8]) -> bool {
 /// Scans raw files or multidex APK/ZIP archives for the ByteLab self-decompilation sentinel.
 pub fn scan_file_for_sentinel(path: &str, marker: &str) -> bool {
     let needle = marker.as_bytes();
+    if needle.is_empty() {
+        return false;
+    }
     if let Ok(file) = File::open(path) {
-        if let Ok(mut zip) = ZipArchive::new(BufReader::with_capacity(8192, file)) {
+        if let Ok(mut zip) = ZipArchive::new(BufReader::with_capacity(64 * 1024, file)) {
             for i in 0..zip.len() {
                 if let Ok(entry) = zip.by_index(i) {
                     if entry.is_dir() {
@@ -67,7 +90,7 @@ pub fn scan_file_for_sentinel(path: &str, marker: &str) -> bool {
     }
 
     match File::open(path) {
-        Ok(f) => stream_contains_marker(BufReader::with_capacity(CHUNK_SIZE, f), needle),
+        Ok(f) => stream_contains_marker(f, needle),
         Err(_) => false,
     }
 }
@@ -83,14 +106,20 @@ mod tests {
 
     #[test]
     fn detects_marker_in_slice_and_empty_is_false() {
-        assert!(bytes_contain_marker(format!("pre{MARKER}post").as_bytes(), MARKER.as_bytes()));
+        assert!(bytes_contain_marker(
+            format!("pre{MARKER}post").as_bytes(),
+            MARKER.as_bytes()
+        ));
         assert!(!bytes_contain_marker(b"clean bytes", MARKER.as_bytes()));
         assert!(!bytes_contain_marker(b"anything", b""));
     }
 
     #[test]
     fn detects_marker_across_chunk_boundary() {
-        let p = std::env::temp_dir().join(format!("bytelab_rust_sent_split_{}.bin", std::process::id()));
+        let p = std::env::temp_dir().join(format!(
+            "bytelab_rust_sent_split_{}.bin",
+            std::process::id()
+        ));
         let mut data = vec![b'A'; CHUNK_SIZE - 12];
         data.extend_from_slice(MARKER.as_bytes());
         data.extend_from_slice(b"tail");
@@ -102,7 +131,10 @@ mod tests {
 
     #[test]
     fn detects_marker_in_multidex_zip_and_passes_clean_zip() {
-        let p_hit = std::env::temp_dir().join(format!("bytelab_rust_sent_hit_{}.apk", std::process::id()));
+        let p_hit = std::env::temp_dir().join(format!(
+            "bytelab_rust_sent_hit_{}.apk",
+            std::process::id()
+        ));
         {
             let f = File::create(&p_hit).unwrap();
             let mut zw = ZipWriter::new(f);
@@ -116,11 +148,15 @@ mod tests {
         assert!(scan_file_for_sentinel(p_hit.to_str().unwrap(), MARKER));
         let _ = std::fs::remove_file(&p_hit);
 
-        let p_clean = std::env::temp_dir().join(format!("bytelab_rust_sent_clean_{}.apk", std::process::id()));
+        let p_clean = std::env::temp_dir().join(format!(
+            "bytelab_rust_sent_clean_{}.apk",
+            std::process::id()
+        ));
         {
             let f = File::create(&p_clean).unwrap();
             let mut zw = ZipWriter::new(f);
-            zw.start_file("classes.dex", SimpleFileOptions::default()).unwrap();
+            zw.start_file("classes.dex", SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(b"ordinary dex").unwrap();
             zw.finish().unwrap();
         }

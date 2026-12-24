@@ -2,7 +2,9 @@ use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
-use crate::{archive, arsc, axml, dex, diagnostics, integrity, sentinel};
+use crate::{
+    archive, arsc, axml, dex, diagnostics, entropy, integrity, scanner, sentinel, triage,
+};
 
 #[no_mangle]
 pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeDiagnosticsJson(
@@ -112,6 +114,59 @@ pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspe
         Err(_) => return std::ptr::null_mut(),
     };
     let json = serde_json::to_string(&arsc::inspect_arsc_header(&raw)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeEntropyFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&entropy::analyze_file_entropy(&p)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeTriageBinaryFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&triage::triage_binary_file(&p)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeScanPatternsFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    patterns_newline: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let pats: String = match env.get_string(&patterns_newline) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&scanner::scan_patterns_file(&p, &pats)).unwrap_or_default();
     env.new_string(json)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())

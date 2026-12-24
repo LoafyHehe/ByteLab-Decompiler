@@ -1,4 +1,4 @@
-use bytelab_core::{archive, arsc, axml, dex, diagnostics, integrity};
+use bytelab_core::{archive, arsc, axml, dex, diagnostics, entropy, integrity, scanner, triage};
 use std::env;
 use std::fs;
 use std::process;
@@ -8,13 +8,16 @@ fn print_usage() {
         "ByteLab Rust Core CLI v{}\n\
          \n\
          Usage:\n\
-         \x20 bytelab-cli diagnostics           Print native core diagnostics as JSON\n\
-         \x20 bytelab-cli sha256 <file>         Stream SHA-256 digest of a file\n\
-         \x20 bytelab-cli archive <file>        Inspect ZIP/APK/JAR/IPA archive entries as JSON\n\
-         \x20 bytelab-cli dex <file>            Inspect Android DEX header as JSON\n\
-         \x20 bytelab-cli axml <file>           Inspect binary Android XML header as JSON\n\
-         \x20 bytelab-cli arsc <file>           Inspect Android resources.arsc header as JSON\n\
-         \x20 bytelab-cli --help                Show this help message",
+         \x20 bytelab-cli diagnostics                Print native core diagnostics as JSON\n\
+         \x20 bytelab-cli sha256 <file>              Stream SHA-256 digest of a file\n\
+         \x20 bytelab-cli entropy <file>             Stream Shannon entropy & packing report as JSON\n\
+         \x20 bytelab-cli triage <file>              Fast PE/ELF/Mach-O/DEX/ZIP triage as JSON\n\
+         \x20 bytelab-cli scan <file> <p1,p2,...>    Fast multi-pattern scan (files/APKs) as JSON\n\
+         \x20 bytelab-cli archive <file>             Inspect ZIP/APK/JAR/IPA archive entries as JSON\n\
+         \x20 bytelab-cli dex <file>                 Inspect Android DEX header as JSON\n\
+         \x20 bytelab-cli axml <file>                Inspect binary Android XML header as JSON\n\
+         \x20 bytelab-cli arsc <file>                Inspect Android resources.arsc header as JSON\n\
+         \x20 bytelab-cli --help                     Show this help message",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -50,6 +53,39 @@ fn main() {
                     eprintln!("error: {err}");
                     process::exit(1);
                 }
+            }
+        }
+        "entropy" => {
+            let path = require_path(&args, "entropy");
+            let report = entropy::analyze_file_entropy(path);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "triage" => {
+            let path = require_path(&args, "triage");
+            let report = triage::triage_binary_file(path);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "scan" => {
+            let path = require_path(&args, "scan");
+            if args.len() < 4 {
+                eprintln!("error: missing <patterns> argument for 'scan'");
+                print_usage();
+                process::exit(2);
+            }
+            let patterns = args[3].replace(',', "\n");
+            let report = scanner::scan_patterns_file(path, &patterns);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
             }
         }
         "archive" => {

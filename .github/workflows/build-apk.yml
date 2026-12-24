@@ -1,18 +1,11 @@
-name: Build & Release ByteLab
+name: Build ByteLab
 
 on:
   push:
     branches: [ main, master ]
-    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: 'Optional tag to publish a GitHub Release (e.g. v0.0.1)'
-        required: false
-        default: ''
-        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -170,6 +163,9 @@ jobs:
               "Java_com_example_core_nativecore_NativeBridge_nativeInspectDexHeader",
               "Java_com_example_core_nativecore_NativeBridge_nativeInspectAxmlHeader",
               "Java_com_example_core_nativecore_NativeBridge_nativeInspectArscHeader",
+              "Java_com_example_core_nativecore_NativeBridge_nativeEntropyFile",
+              "Java_com_example_core_nativecore_NativeBridge_nativeTriageBinaryFile",
+              "Java_com_example_core_nativecore_NativeBridge_nativeScanPatternsFile",
           ]
           expected_abis = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86_64": 62}
           checksums = {}
@@ -628,87 +624,3 @@ jobs:
           path: native-rust/target/release/bytelab-cli.exe
           if-no-files-found: error
           retention-days: 30
-
-  build-ios-core:
-    name: iOS Rust Static Core (libbytelab_core.a)
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust stable with iOS targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native-rust -> target
-          key: ios-static-core
-
-      - name: Build iOS device & simulator static libraries
-        working-directory: native-rust
-        run: |
-          cargo rustc --lib --crate-type=staticlib --release --locked --target aarch64-apple-ios
-          cargo rustc --lib --crate-type=staticlib --release --locked --target aarch64-apple-ios-sim
-          mkdir -p ../build-artifacts/ios/device ../build-artifacts/ios/simulator
-          cp target/aarch64-apple-ios/release/libbytelab_core.a ../build-artifacts/ios/device/
-          cp target/aarch64-apple-ios-sim/release/libbytelab_core.a ../build-artifacts/ios/simulator/
-
-      - name: Append honest iOS summary
-        run: |
-          {
-            echo "### ByteLab iOS Build"
-            echo "- Artifacts: \`libbytelab_core.a\` for \`aarch64-apple-ios\` (device) and \`aarch64-apple-ios-sim\` (simulator)"
-            echo "- Note: ByteLab's UI is Android Jetpack Compose. Building an installable \`.ipa\` requires an Xcode SwiftUI or Compose Multiplatform app shell plus an Apple Developer signing certificate and provisioning profile."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload iOS Rust static core
-        uses: actions/upload-artifact@v4
-        with:
-          name: bytelab-ios-rust-core
-          path: build-artifacts/ios/
-          if-no-files-found: error
-          retention-days: 30
-
-  release:
-    name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
-    needs: [ build-bytelab, build-windows-app, build-ios-core ]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download all release artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-
-      - name: Stage release files
-        run: |
-          mkdir -p dist
-          find release-assets -type f \( -name "*.apk" -o -name "*.exe" -o -name "ByteLab-Windows-x64-Portable.zip" -o -name "final-build-report.json" \) -exec cp {} dist/ \;
-          if [ -d "release-assets/bytelab-ios-rust-core" ]; then
-            tar -czf dist/bytelab-ios-rust-core.tar.gz -C release-assets/bytelab-ios-rust-core .
-          fi
-          (cd dist && for f in *.apk *.exe *.zip *.tar.gz; do [ -f "$f" ] && sha256sum "$f" > "${f}.sha256"; done)
-          ls -lh dist/
-
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
-          name: "ByteLab ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}"
-          files: dist/*
-          generate_release_notes: true
-          body: |
-            ## ByteLab ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
-
-            ### Included Artifacts
-            - **Android (`.apk`)**: Full ByteLab Jetpack Compose app with bundled Rust native core (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and multi-obfuscator C++ PE deobfuscator.
-            - **Windows Desktop GUI (`ByteLab-Windows-x64-Setup.exe` / `ByteLab-Windows-x64-Portable.zip`)**: Full Jetpack Compose Multiplatform Desktop GUI (`ByteLab.exe`) matching Android's CX File Explorer & split-pane Decompiler UI + bundled JRE 21 + `bytelab_core.dll` (configured with `-Dskiko.renderApi=SOFTWARE` for Winlator/Wine & Windows).
-            - **Windows CLI (`bytelab-cli.exe`)**: Standalone native Rust CLI (`diagnostics`, `sha256`, `archive`, `dex`, `axml`, `arsc`).
-            - **iOS (`bytelab-ios-rust-core.tar.gz`)**: Compiled `libbytelab_core.a` static libraries for `aarch64-apple-ios` and `aarch64-apple-ios-sim`. *Note: an installable signed `.ipa` requires an Xcode SwiftUI/CMP app shell and Apple signing credentials.*
-
-            Open-source MIT build. Optional anti-RE / self-decompilation examples live under `extras/anti-re-toolkit/`.

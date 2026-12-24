@@ -18,8 +18,11 @@ pub fn diagnostics_json() -> String {
             "axml",
             "arsc",
             "dex",
+            "entropy",
             "integrity",
+            "scanner",
             "sentinel",
+            "triage",
             "diagnostics",
         ],
     };

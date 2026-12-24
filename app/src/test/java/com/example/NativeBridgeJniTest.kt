@@ -141,4 +141,37 @@ class NativeBridgeJniTest {
         val ops = NativeBridge.executedNativeOperations()
         assertTrue(ops.containsAll(setOf("dex_header", "axml_header", "arsc_header")))
     }
+
+    @Test
+    fun `native entropy triage and pattern scan inspect binaries and archives`() {
+        val zeros = temp.newFile("zeros.bin").apply { writeBytes(ByteArray(2048)) }
+        val entropyJson = NativeBridge.analyzeEntropyJson(zeros.absolutePath)
+        assertNotNull(entropyJson)
+        assertTrue(entropyJson!!.contains("\"ok\":true"))
+        assertTrue(entropyJson.contains("\"shannon_entropy\":0.0"))
+
+        val elf = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+        elf.put(0, 0x7f); elf.put(1, 'E'.code.toByte()); elf.put(2, 'L'.code.toByte()); elf.put(3, 'F'.code.toByte())
+        elf.put(4, 2); elf.put(5, 1)
+        elf.putShort(16, 3); elf.putShort(18, 183)
+        val elfFile = temp.newFile("libsample.so").apply { writeBytes(elf.array()) }
+        val triageJson = NativeBridge.triageBinaryJson(elfFile.absolutePath)
+        assertNotNull(triageJson)
+        assertTrue(triageJson!!.contains("\"format\":\"elf\""))
+        assertTrue(triageJson.contains("\"arch\":\"arm64\""))
+
+        val apk = temp.newFile("scan.apk")
+        ZipOutputStream(apk.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("classes.dex"))
+            zos.write("payload SetWindowsHookEx test".toByteArray(Charsets.US_ASCII))
+            zos.closeEntry()
+        }
+        val scanJson = NativeBridge.scanPatternsJson(apk.absolutePath, listOf("setwindowshookex", "absent_marker"))
+        assertNotNull(scanJson)
+        assertTrue(scanJson!!.contains("\"ok\":true"))
+        assertTrue(scanJson.contains("\"total_matches\":1"))
+
+        val ops = NativeBridge.executedNativeOperations()
+        assertTrue(ops.containsAll(setOf("entropy", "triage", "pattern_scan")))
+    }
 }

@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -119,37 +120,44 @@ fun CxHeaderWave(
     surfaceColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier.fillMaxWidth().height(32.dp)) {
-        val w = size.width
-        val h = size.height
+    val backColor = remember(surfaceColor) { surfaceColor.copy(alpha = 0.55f) }
+    val midColor = remember(surfaceColor) { surfaceColor.copy(alpha = 0.72f) }
+    Spacer(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
 
-        val backPath = Path().apply {
-            moveTo(0f, h * 0.55f)
-            cubicTo(w * 0.25f, h * 0.05f, w * 0.60f, h * 0.95f, w, h * 0.22f)
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
-        drawPath(backPath, color = surfaceColor.copy(alpha = 0.55f))
-
-        val midPath = Path().apply {
-            moveTo(0f, h * 0.80f)
-            cubicTo(w * 0.28f, h * 0.35f, w * 0.68f, h * 1.02f, w, h * 0.08f)
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
-        drawPath(midPath, color = surfaceColor.copy(alpha = 0.72f))
-
-        val frontPath = Path().apply {
-            moveTo(0f, h * 0.86f)
-            cubicTo(w * 0.30f, h * 0.45f, w * 0.72f, h * 1.05f, w, h * 0.20f)
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
-        drawPath(frontPath, color = surfaceColor)
-    }
+                val backPath = Path().apply {
+                    moveTo(0f, h * 0.55f)
+                    cubicTo(w * 0.25f, h * 0.05f, w * 0.60f, h * 0.95f, w, h * 0.22f)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                val midPath = Path().apply {
+                    moveTo(0f, h * 0.80f)
+                    cubicTo(w * 0.28f, h * 0.35f, w * 0.68f, h * 1.02f, w, h * 0.08f)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                val frontPath = Path().apply {
+                    moveTo(0f, h * 0.86f)
+                    cubicTo(w * 0.30f, h * 0.45f, w * 0.72f, h * 1.05f, w, h * 0.20f)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                onDrawBehind {
+                    drawPath(backPath, color = backColor)
+                    drawPath(midPath, color = midColor)
+                    drawPath(frontPath, color = surfaceColor)
+                }
+            }
+    )
 }
 
 @Composable
@@ -172,30 +180,39 @@ fun CxStorageRing(
         modifier = modifier.size(ringSize),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = strokeWidth.toPx()
-            val inset = strokePx / 2f + 2f
-            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-            val topLeft = Offset(inset, inset)
-            drawArc(
-                color = Color.White.copy(alpha = 0.38f),
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx * 0.9f, cap = StrokeCap.Round)
-            )
-            drawArc(
-                color = Color.White,
-                startAngle = -90f,
-                sweepAngle = animatedFraction * 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
-        }
+        val trackColor = remember { Color.White.copy(alpha = 0.38f) }
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val strokePx = strokeWidth.toPx()
+                    val inset = strokePx / 2f + 2f
+                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                    val topLeft = Offset(inset, inset)
+                    val trackStroke = Stroke(width = strokePx * 0.9f, cap = StrokeCap.Round)
+                    val progressStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    onDrawBehind {
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = trackStroke
+                        )
+                        drawArc(
+                            color = Color.White,
+                            startAngle = -90f,
+                            sweepAngle = animatedFraction * 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = progressStroke
+                        )
+                    }
+                }
+        )
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(horizontal = 16.dp)

@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -69,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -110,6 +110,37 @@ import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.viewmodel.ExplorerFilter
+
+private val LightCanvasBase = Color(0xFFF4F7FB)
+private val DarkSubtleBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.08f))
+private val LightSubtleBorder = BorderStroke(0.6.dp, Color(0xFFE6ECF4))
+private val HeroOutlineBorder = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.72f))
+private val HeroCircleColor1 = Color.White.copy(alpha = 0.08f)
+private val HeroCircleColor2 = Color.White.copy(alpha = 0.06f)
+private val HeroCircleColor3 = Color.White.copy(alpha = 0.05f)
+private val RingTrackColor = Color.White.copy(alpha = 0.25f)
+private val WhiteAlpha12 = Color.White.copy(alpha = 0.12f)
+private val WhiteAlpha18 = Color.White.copy(alpha = 0.18f)
+private val WhiteAlpha85 = Color.White.copy(alpha = 0.85f)
+private val WhiteAlpha88 = Color.White.copy(alpha = 0.88f)
+private val RiskPillBg = Color.Black.copy(alpha = 0.25f)
+private val LightDockBg = Color.White.copy(alpha = 0.97f)
+private val CompletedBannerBg = ProvenanceEmerald.copy(alpha = 0.14f)
+
+private val PillShape = RoundedCornerShape(50)
+private val SearchCapsuleShape = RoundedCornerShape(25.dp)
+private val HeroCardShape = RoundedCornerShape(26.dp)
+private val FeatureCardShape = RoundedCornerShape(22.dp)
+private val ToolCardShape = RoundedCornerShape(22.dp)
+private val IconSquircleShape = RoundedCornerShape(16.dp)
+private val ProjectCardShape = RoundedCornerShape(20.dp)
+private val ProjectIconShape = RoundedCornerShape(14.dp)
+private val BannerShape = RoundedCornerShape(20.dp)
+private val EmptyIconShape = RoundedCornerShape(18.dp)
+private val ButtonShape = RoundedCornerShape(16.dp)
+private val ProgressShape = RoundedCornerShape(3.dp)
+private val DockShape = RoundedCornerShape(33.dp)
+private val DockItemShape = RoundedCornerShape(26.dp)
 
 @Composable
 fun ExperimentalWorkbenchScreen(
@@ -156,32 +187,50 @@ fun ExperimentalWorkbenchScreen(
         projects.firstOrNull { it.projectId == activeProjectId } ?: projects.firstOrNull()
     }
 
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val surfaceContainerColor = MaterialTheme.colorScheme.surfaceContainer
+    val surfaceContainerHighColor = MaterialTheme.colorScheme.surfaceContainerHigh
+
     // Soft airy tinted canvas in light mode so pure white cards float cleanly without heavy borders
-    val canvasColor = if (dark) {
-        MaterialTheme.colorScheme.background
-    } else {
-        lerp(Color(0xFFF4F7FB), MaterialTheme.colorScheme.primary, 0.025f)
-    }
-
-    val cardColor = if (dark) {
-        MaterialTheme.colorScheme.surfaceContainer
-    } else {
-        Color.White
-    }
-
-    val heroGradient = Brush.linearGradient(
-        colors = if (dark) {
-            listOf(Color(accent.heroStartDark), Color(accent.heroEndDark))
+    val canvasColor = remember(dark, backgroundColor, primaryColor) {
+        if (dark) {
+            backgroundColor
         } else {
-            listOf(Color(accent.heroStartLight), Color(accent.heroEndLight))
+            lerp(LightCanvasBase, primaryColor, 0.025f)
         }
-    )
-
-    val subtleBorder = if (dark) {
-        BorderStroke(0.8.dp, Color.White.copy(alpha = 0.08f))
-    } else {
-        BorderStroke(0.6.dp, Color(0xFFE6ECF4))
     }
+
+    val cardColor = if (dark) surfaceContainerColor else Color.White
+
+    val heroGradient = remember(dark, accent) {
+        Brush.linearGradient(
+            colors = if (dark) {
+                listOf(Color(accent.heroStartDark), Color(accent.heroEndDark))
+            } else {
+                listOf(Color(accent.heroStartLight), Color(accent.heroEndLight))
+            }
+        )
+    }
+
+    val subtleBorder = if (dark) DarkSubtleBorder else LightSubtleBorder
+    val versionPillColor = remember(dark, primaryColor) {
+        primaryColor.copy(alpha = if (dark) 0.22f else 0.12f)
+    }
+    val searchBadgeColor = remember(primaryColor) { primaryColor.copy(alpha = 0.12f) }
+    val dockColor = remember(dark, surfaceContainerHighColor) {
+        if (dark) surfaceContainerHighColor.copy(alpha = 0.96f) else LightDockBg
+    }
+    val progressBorder = remember(primaryColor) {
+        BorderStroke(1.dp, primaryColor.copy(alpha = 0.35f))
+    }
+    val selectedBorder = remember(primaryColor) {
+        BorderStroke(1.2.dp, primaryColor.copy(alpha = 0.65f))
+    }
+    val selectedCardBg = remember(dark, primaryColor, cardColor) {
+        if (!dark) lerp(Color.White, primaryColor, 0.06f) else cardColor
+    }
+    val heroButtonContentColor = remember(accent) { Color(accent.primaryLight) }
 
     Box(
         modifier = modifier
@@ -220,8 +269,8 @@ fun ExperimentalWorkbenchScreen(
                                 maxLines = 1
                             )
                             Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.22f else 0.12f)
+                                shape = PillShape,
+                                color = versionPillColor
                             ) {
                                 Text(
                                     text = "v${BuildConfig.VERSION_NAME}",
@@ -269,10 +318,10 @@ fun ExperimentalWorkbenchScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
-                        .clip(RoundedCornerShape(25.dp))
+                        .clip(SearchCapsuleShape)
                         .bounceClick(pressedScale = 0.98f, onClick = onOpenSearch)
                         .testTag("exp_search_pill"),
-                    shape = RoundedCornerShape(25.dp),
+                    shape = SearchCapsuleShape,
                     color = cardColor,
                     shadowElevation = if (dark) 0.dp else 3.dp,
                     border = subtleBorder
@@ -288,7 +337,7 @@ fun ExperimentalWorkbenchScreen(
                             modifier = Modifier
                                 .size(30.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                .background(searchBadgeColor),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -332,7 +381,7 @@ fun ExperimentalWorkbenchScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("memory_gauge_strip"),
-                    shape = RoundedCornerShape(26.dp),
+                    shape = HeroCardShape,
                     color = Color.Transparent,
                     shadowElevation = if (dark) 4.dp else 10.dp
                 ) {
@@ -342,23 +391,24 @@ fun ExperimentalWorkbenchScreen(
                             .background(heroGradient)
                     ) {
                         // Subtle decorative translucent circles (inspired by reference cards)
-                        Canvas(modifier = Modifier.matchParentSize()) {
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.08f),
-                                radius = size.minDimension * 0.62f,
-                                center = Offset(size.width * 0.96f, size.height * 0.10f)
-                            )
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.06f),
-                                radius = size.minDimension * 0.42f,
-                                center = Offset(size.width * 0.06f, size.height * 0.98f)
-                            )
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.05f),
-                                radius = size.minDimension * 0.20f,
-                                center = Offset(size.width * 0.72f, size.height * 0.85f)
-                            )
-                        }
+                        Spacer(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .drawWithCache {
+                                    val minDim = size.minDimension
+                                    val r1 = minDim * 0.62f
+                                    val c1 = Offset(size.width * 0.96f, size.height * 0.10f)
+                                    val r2 = minDim * 0.42f
+                                    val c2 = Offset(size.width * 0.06f, size.height * 0.98f)
+                                    val r3 = minDim * 0.20f
+                                    val c3 = Offset(size.width * 0.72f, size.height * 0.85f)
+                                    onDrawBehind {
+                                        drawCircle(color = HeroCircleColor1, radius = r1, center = c1)
+                                        drawCircle(color = HeroCircleColor2, radius = r2, center = c2)
+                                        drawCircle(color = HeroCircleColor3, radius = r3, center = c3)
+                                    }
+                                }
+                        )
 
                         Column(
                             modifier = Modifier
@@ -397,7 +447,7 @@ fun ExperimentalWorkbenchScreen(
                                             "Import APK, IPA, .NET or ZIP safely"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.88f),
+                                        color = WhiteAlpha88,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -407,8 +457,8 @@ fun ExperimentalWorkbenchScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = Color.White.copy(alpha = 0.18f)
+                                            shape = PillShape,
+                                            color = WhiteAlpha18
                                         ) {
                                             Text(
                                                 text = "${memorySnapshot.jvmUsedMb} MB JVM",
@@ -422,8 +472,8 @@ fun ExperimentalWorkbenchScreen(
                                         }
                                         if (activeScanReport != null) {
                                             Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = Color.Black.copy(alpha = 0.25f),
+                                                shape = PillShape,
+                                                color = RiskPillBg,
                                                 modifier = Modifier.clickable(onClick = onOpenMalwareAnalysis)
                                             ) {
                                                 Text(
@@ -449,9 +499,9 @@ fun ExperimentalWorkbenchScreen(
                                     onClick = onOpenDocumentClick,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color.White,
-                                        contentColor = Color(accent.primaryLight)
+                                        contentColor = heroButtonContentColor
                                     ),
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = ButtonShape,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -474,12 +524,12 @@ fun ExperimentalWorkbenchScreen(
                                 }
                                 OutlinedButton(
                                     onClick = onOpenMalwareAnalysis,
-                                    border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.72f)),
+                                    border = HeroOutlineBorder,
                                     colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = Color.White.copy(alpha = 0.12f),
+                                        containerColor = WhiteAlpha12,
                                         contentColor = Color.White
                                     ),
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = ButtonShape,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -513,10 +563,10 @@ fun ExperimentalWorkbenchScreen(
                         is AnalysisProgress.Working -> {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
+                                shape = BannerShape,
                                 color = cardColor,
                                 shadowElevation = if (dark) 0.dp else 2.dp,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                                border = progressBorder
                             ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
@@ -545,7 +595,7 @@ fun ExperimentalWorkbenchScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(6.dp)
-                                            .clip(RoundedCornerShape(3.dp))
+                                            .clip(ProgressShape)
                                     )
                                 }
                             }
@@ -553,7 +603,7 @@ fun ExperimentalWorkbenchScreen(
                         is AnalysisProgress.Error -> {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
+                                shape = BannerShape,
                                 color = MaterialTheme.colorScheme.errorContainer
                             ) {
                                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -573,10 +623,10 @@ fun ExperimentalWorkbenchScreen(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(20.dp))
+                                    .clip(BannerShape)
                                     .clickable(onClick = onDismissProgress),
-                                shape = RoundedCornerShape(20.dp),
-                                color = ProvenanceEmerald.copy(alpha = 0.14f)
+                                shape = BannerShape,
+                                color = CompletedBannerBg
                             ) {
                                 Row(
                                     modifier = Modifier.padding(14.dp),
@@ -698,9 +748,9 @@ fun ExperimentalWorkbenchScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(FeatureCardShape)
                             .bounceClick { onOpenDeviceExplorer() },
-                        shape = RoundedCornerShape(22.dp),
+                        shape = FeatureCardShape,
                         color = cardColor,
                         shadowElevation = if (dark) 0.dp else 2.dp,
                         border = subtleBorder
@@ -713,8 +763,8 @@ fun ExperimentalWorkbenchScreen(
                             Box(
                                 modifier = Modifier
                                     .size(56.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                    .clip(EmptyIconShape)
+                                    .background(searchBadgeColor),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -738,32 +788,30 @@ fun ExperimentalWorkbenchScreen(
                     }
                 }
             } else {
-                items(projects, key = { it.projectId }) { project ->
+                itemsIndexed(projects, key = { _, project -> project.projectId }) { index, project ->
                     val isSelected = project.projectId == activeProjectId
-                    val rowTint = when (projects.indexOf(project) % 3) {
-                        0 -> MaterialTheme.colorScheme.primary
+                    val rowTint = when (index % 3) {
+                        0 -> primaryColor
                         1 -> CxTileEmerald
                         else -> CxTileAmber
+                    }
+                    val rowTintBg = remember(rowTint, dark) {
+                        rowTint.copy(alpha = if (dark) 0.22f else 0.13f)
+                    }
+                    val rowPillBg = remember(rowTint, dark) {
+                        rowTint.copy(alpha = if (dark) 0.22f else 0.12f)
                     }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItem()
                             .testTag("project_card_${project.projectId}")
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(ProjectCardShape)
                             .bounceClick(pressedScale = 0.98f) { onSelectProject(project.projectId) },
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (!dark && isSelected) {
-                            lerp(Color.White, MaterialTheme.colorScheme.primary, 0.06f)
-                        } else {
-                            cardColor
-                        },
+                        shape = ProjectCardShape,
+                        color = if (isSelected) selectedCardBg else cardColor,
                         shadowElevation = if (dark) 0.dp else 2.dp,
-                        border = if (isSelected) {
-                            BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
-                        } else {
-                            subtleBorder
-                        }
+                        border = if (isSelected) selectedBorder else subtleBorder
                     ) {
                         Row(
                             modifier = Modifier
@@ -774,8 +822,8 @@ fun ExperimentalWorkbenchScreen(
                             Box(
                                 modifier = Modifier
                                     .size(46.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(rowTint.copy(alpha = if (dark) 0.22f else 0.13f)),
+                                    .clip(ProjectIconShape)
+                                    .background(rowTintBg),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(Icons.Rounded.Code, contentDescription = null, tint = rowTint)
@@ -798,8 +846,8 @@ fun ExperimentalWorkbenchScreen(
                                 )
                             }
                             Surface(
-                                shape = RoundedCornerShape(50),
-                                color = rowTint.copy(alpha = if (dark) 0.22f else 0.12f)
+                                shape = PillShape,
+                                color = rowPillBg
                             ) {
                                 Text(
                                     text = "${(project.overallConfidence * 100).toInt()}%",
@@ -839,12 +887,8 @@ fun ExperimentalWorkbenchScreen(
                 modifier = Modifier
                     .weight(1f)
                     .height(66.dp),
-                shape = RoundedCornerShape(33.dp),
-                color = if (dark) {
-                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f)
-                } else {
-                    Color.White.copy(alpha = 0.97f)
-                },
+                shape = DockShape,
+                color = dockColor,
                 border = subtleBorder,
                 shadowElevation = if (dark) 6.dp else 12.dp
             ) {
@@ -961,30 +1005,37 @@ private fun ModernUsageRing(
         modifier = Modifier.size(ringSize),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = strokeWidth.toPx()
-            val inset = strokePx / 2f + 2f
-            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-            val topLeft = Offset(inset, inset)
-            drawArc(
-                color = Color.White.copy(alpha = 0.25f),
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
-            drawArc(
-                color = Color.White,
-                startAngle = -90f,
-                sweepAngle = animated * 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
-        }
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val strokePx = strokeWidth.toPx()
+                    val inset = strokePx / 2f + 2f
+                    val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                    val topLeft = Offset(inset, inset)
+                    val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    onDrawBehind {
+                        drawArc(
+                            color = RingTrackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = strokeStyle
+                        )
+                        drawArc(
+                            color = Color.White,
+                            startAngle = -90f,
+                            sweepAngle = animated * 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = strokeStyle
+                        )
+                    }
+                }
+        )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = percentText,
@@ -996,7 +1047,7 @@ private fun ModernUsageRing(
             )
             Text(
                 text = captionText,
-                color = Color.White.copy(alpha = 0.85f),
+                color = WhiteAlpha85,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -1016,16 +1067,21 @@ private fun PastelFeatureCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (dark) {
-        tint.copy(alpha = 0.14f)
-    } else {
-        lerp(Color.White, tint, 0.08f)
+    val bg = remember(dark, tint) {
+        if (dark) {
+            tint.copy(alpha = 0.14f)
+        } else {
+            lerp(Color.White, tint, 0.08f)
+        }
+    }
+    val iconBg = remember(dark, tint) {
+        if (dark) tint.copy(alpha = 0.24f) else Color.White
     }
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
+            .clip(FeatureCardShape)
             .bounceClick(pressedScale = 0.96f, onClick = onClick),
-        shape = RoundedCornerShape(22.dp),
+        shape = FeatureCardShape,
         color = bg,
         shadowElevation = if (dark) 0.dp else 2.dp
     ) {
@@ -1036,8 +1092,8 @@ private fun PastelFeatureCard(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (dark) tint.copy(alpha = 0.24f) else Color.White),
+                    .clip(ProjectIconShape)
+                    .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, contentDescription = title, tint = tint, modifier = Modifier.size(23.dp))
@@ -1074,11 +1130,14 @@ private fun SquircleToolCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val iconBg = remember(tint, dark) {
+        tint.copy(alpha = if (dark) 0.22f else 0.13f)
+    }
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
+            .clip(ToolCardShape)
             .bounceClick(pressedScale = 0.94f, onClick = onClick),
-        shape = RoundedCornerShape(22.dp),
+        shape = ToolCardShape,
         color = cardColor,
         shadowElevation = if (dark) 0.dp else 2.dp,
         border = border
@@ -1091,8 +1150,8 @@ private fun SquircleToolCard(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(tint.copy(alpha = if (dark) 0.22f else 0.13f)),
+                    .clip(IconSquircleShape)
+                    .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp))
@@ -1121,12 +1180,15 @@ private fun DockNavItem(
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val fg = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant
+    val activeBg = remember(active, accent) {
+        if (active) accent.copy(alpha = 0.12f) else Color.Transparent
+    }
     Column(
         modifier = modifier
             .fillMaxHeight()
             .padding(vertical = 5.dp, horizontal = 2.dp)
-            .clip(RoundedCornerShape(26.dp))
-            .background(if (active) accent.copy(alpha = 0.12f) else Color.Transparent)
+            .clip(DockItemShape)
+            .background(activeBg)
             .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

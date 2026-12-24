@@ -52,7 +52,7 @@ pub fn inspect_archive(path: &str) -> ArchiveSummary {
         }
     };
 
-    let mut archive = match ZipArchive::new(BufReader::with_capacity(8192, file)) {
+    let mut archive = match ZipArchive::new(BufReader::with_capacity(64 * 1024, file)) {
         Ok(a) => a,
         Err(e) => {
             return ArchiveSummary {
