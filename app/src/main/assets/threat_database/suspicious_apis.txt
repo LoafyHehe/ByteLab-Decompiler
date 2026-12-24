@@ -1,0 +1,30 @@
+# ByteLab Threat Reference Module: Suspicious & Dual-Use APIs
+# Inert documentation, behavioral indicators, pseudocode, and benign disambiguation.
+
+[ENTRY]
+ID=API-001
+TITLE=Process Injection & Native Memory Manipulation APIs
+CATEGORY=TROJAN_BACKDOOR
+DEFAULT_SEVERITY=HIGH
+KEYWORDS=VirtualAllocEx,WriteProcessMemory,CreateRemoteThread,NtUnmapViewOfSection,QueueUserAPC,ptrace,mprotect,dlopen,dlsym
+DESCRIPTION=Uses low-level OS memory allocation and cross-process injection APIs commonly seen in process hollowing, DLL injection, or native hooking frameworks.
+INDICATORS=Sequence of `OpenProcess -> VirtualAllocEx -> WriteProcessMemory -> CreateRemoteThread` or `ptrace(PTRACE_ATTACH)` targeting external PIDs.
+MALICIOUS_EXAMPLE=IntPtr addr = VirtualAllocEx(hProc, ...); WriteProcessMemory(hProc, addr, shellcode, ...); CreateRemoteThread(hProc, ..., addr); // Inert pseudocode
+BENIGN_EXAMPLE=Debugger, game mod loader, profiler, or crash dump utility explicitly inspecting a user-selected target process.
+LEGITIMATE_EXPLANATIONS=Security research debuggers, memory profilers, anti-cheat monitors, or accessibility tools.
+RECOMMENDATION=Correlate process memory APIs with obfuscated payloads or unsigned droppers to separate profilers from injectors.
+[/ENTRY]
+
+[ENTRY]
+ID=API-002
+TITLE=Anti-Analysis, Sandbox Evasion & VM Detection Checks
+CATEGORY=OBFUSCATED_LOADER
+DEFAULT_SEVERITY=MEDIUM
+KEYWORDS=IsDebuggerPresent,CheckRemoteDebuggerPresent,TracerPid,ro.kernel.qemu,goldfish,ranchu,VMware,VBox,BlueStacks,Build.FINGERPRINT,Debugger.IsAttached
+DESCRIPTION=Probes system properties, `/proc/self/status` `TracerPid`, hardware identifiers, or hypervisor strings to alter or suppress behavior inside sandboxes or emulators.
+INDICATORS=Environment evasion combined with early exit or decoy UI switching before loading encrypted payloads.
+MALICIOUS_EXAMPLE=if (IsDebuggerPresent() || HasEmulatorArtifacts()) Environment.Exit(0); else RunStage2(); // Inert pseudocode
+BENIGN_EXAMPLE=Banking/DRM app checking root/emulator risk purely to warn the user or enforce compliance, or game telemetry recording device GPU model.
+LEGITIMATE_EXPLANATIONS=DRM media players, banking apps, anti-cheat SDKs, or device telemetry displaying hardware specs.
+RECOMMENDATION=Treat anti-debug/VM checks as a corroborating indicator rather than standalone proof of malware.
+[/ENTRY]

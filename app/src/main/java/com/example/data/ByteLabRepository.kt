@@ -6,15 +6,25 @@ import com.example.core.engine.NodeKind
 import com.example.core.engine.ReconstructedNode
 import com.example.core.engine.SourceProvenance
 import com.example.core.engine.SourceReconstructionEngine
+import com.example.core.security.MalwareScanReport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 
 class ByteLabRepository(
     private val dao: ByteLabDao
 ) {
+    private val scanJson = Json { ignoreUnknownKeys = true }
     val projects: Flow<List<ProjectEntity>> = dao.observeProjects()
+    val malwareScans: Flow<List<MalwareScanReport>> = dao.observeMalwareScans().map { list ->
+        list.mapNotNull { entity ->
+            runCatching { scanJson.decodeFromString<MalwareScanReport>(entity.reportJson) }.getOrNull()
+        }
+    }
 
     suspend fun getProject(projectId: String): ProjectEntity? = withContext(Dispatchers.IO) {
         dao.getProject(projectId)
@@ -265,6 +275,37 @@ class ByteLabRepository(
             }.getOrDefault(emptyList())
         }
         rows to (System.currentTimeMillis() - t0)
+    }
+
+    suspend fun saveMalwareScan(report: MalwareScanReport) = withContext(Dispatchers.IO) {
+        dao.upsertMalwareScan(
+            MalwareScanEntity(
+                scanId = report.scanId,
+                projectId = report.projectId,
+                targetName = report.targetName,
+                targetSha256 = report.targetSha256,
+                scannedAtMs = report.scannedAtMs,
+                overallRiskLevel = report.overallRiskLevel.name,
+                overallScore = report.overallScore,
+                confirmedCount = report.confirmedMaliciousCount,
+                suspiciousCount = report.suspiciousCount,
+                benignCount = report.benignContextCount,
+                reportJson = scanJson.encodeToString(report)
+            )
+        )
+    }
+
+    suspend fun getLatestScanForProject(projectId: String): MalwareScanReport? = withContext(Dispatchers.IO) {
+        val entity = dao.getLatestScanForProject(projectId) ?: return@withContext null
+        runCatching { scanJson.decodeFromString<MalwareScanReport>(entity.reportJson) }.getOrNull()
+    }
+
+    suspend fun deleteMalwareScan(scanId: String) = withContext(Dispatchers.IO) {
+        dao.deleteMalwareScan(scanId)
+    }
+
+    suspend fun clearMalwareScans() = withContext(Dispatchers.IO) {
+        dao.clearMalwareScans()
     }
 
     suspend fun deleteProjectAndFiles(projectId: String, workspaceRoot: File) = withContext(Dispatchers.IO) {

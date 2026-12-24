@@ -1,0 +1,30 @@
+# ByteLab Threat Reference Module: Obfuscation & Evasion Patterns
+# Inert documentation, behavioral indicators, pseudocode, and benign disambiguation.
+
+[ENTRY]
+ID=OBF-001
+TITLE=Multi-Layer String Encoding & Dynamic Payload Decoding
+CATEGORY=OBFUSCATED_LOADER
+DEFAULT_SEVERITY=MEDIUM
+KEYWORDS=FromBase64String,Base64.decode,EncodedCommand,-enc,charCodeAt,String.fromCharCode,AesManaged,RijndaelManaged,XOR
+DESCRIPTION=Hides URLs, API names, or scripts inside multi-layered Base64, XOR loops, or AES blobs decoded only at runtime to impede static string scanning.
+INDICATORS=Large encoded string literals decoded and immediately passed to `Invoke`, `exec`, `eval`, `PowerShell -EncodedCommand`, or URL construction.
+MALICIOUS_EXAMPLE=var url = Encoding.UTF8.GetString(Xor(Convert.FromBase64String("Hx8f..."), key)); WebClient().DownloadString(url); // Inert pseudocode
+BENIGN_EXAMPLE=Encoding binary avatars, JSON Web Tokens, or local UI icons with standard Base64 helpers.
+LEGITIMATE_EXPLANATIONS=Standard serialization, ProGuard/R8 identifier shrinking, or DRM/licensing protection in commercial software.
+RECOMMENDATION=Inspect the sink receiving the decoded output; benign serialization ends in data/UI, whereas malicious decoding feeds execution or C2 sinks.
+[/ENTRY]
+
+[ENTRY]
+ID=OBF-002
+TITLE=High-Entropy Packed Sections & Hidden Interpreter Invocation
+CATEGORY=OBFUSCATED_LOADER
+DEFAULT_SEVERITY=HIGH
+KEYWORDS=powershell,-WindowStyle,Hidden,-NoProfile,-ExecutionPolicy,Bypass,wscript,cscript,mshta,regsvr32,rundll32
+DESCRIPTION=Spawns hidden script hosts (`powershell -WindowStyle Hidden -ExecutionPolicy Bypass`, `mshta`, `rundll32`) or packages high-entropy encrypted stubs inside executables.
+INDICATORS=Process launch flags hiding console windows combined with script execution bypass arguments.
+MALICIOUS_EXAMPLE=Process.Start("powershell.exe", "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand ..."); // Inert pseudocode
+BENIGN_EXAMPLE=Visible enterprise IT deployment script launched with signed PowerShell scripts and explicit logging.
+LEGITIMATE_EXPLANATIONS=DevOps build scripts or system administration automation running visible, signed scripts.
+RECOMMENDATION=Examine decoded command lines and parent binary provenance whenever hidden execution-bypass flags appear.
+[/ENTRY]

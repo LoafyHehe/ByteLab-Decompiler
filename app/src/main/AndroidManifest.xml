@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Install-time network permissions for GitHub Releases API checks -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- Optional All Files Access for CX-style local storage browsing on Android 11+ (requested only when user taps Grant) -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
@@ -53,6 +57,10 @@
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <service
+            android:name=".core.sandbox.IsolatedInspectorService"
+            android:exported="false"
+            android:isolatedProcess="true" />
     </application>
 
 </manifest>

@@ -107,19 +107,20 @@ import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.LibrarySection
 import com.example.core.engine.MemorySnapshot
 import com.example.core.integration.ShizukuAccessManager
+import com.example.core.security.MalwareScanReport
+import com.example.core.updater.GitHubReleaseInfo
+import com.example.core.updater.UpdateCheckState
 import com.example.data.ProjectEntity
+import com.example.ui.components.ByteLabLogoMark
 import com.example.ui.components.CxCircleActionTile
 import com.example.ui.components.CxFolderIcon
 import com.example.ui.components.CxHeaderWave
 import com.example.ui.components.CxStorageRing
+import com.example.ui.components.UpdateAvailableBanner
 import com.example.ui.components.bounceClick
 import com.example.ui.components.formatBytes
 import com.example.ui.components.rememberBounceInteraction
 import com.example.ui.theme.AlertRose
-import com.example.ui.theme.CxIndigo
-import com.example.ui.theme.CxSkyBottom
-import com.example.ui.theme.CxSkyDark
-import com.example.ui.theme.CxSkyTop
 import com.example.ui.theme.CxTileAmber
 import com.example.ui.theme.CxTileCharcoal
 import com.example.ui.theme.CxTileCobalt
@@ -131,6 +132,7 @@ import com.example.ui.theme.CxTilePurple
 import com.example.ui.theme.CxTileSkyBlue
 import com.example.ui.theme.CxTileSlate
 import com.example.ui.theme.CxTileTeal
+import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.theme.SignalAmber
@@ -138,9 +140,9 @@ import com.example.ui.viewmodel.ExplorerFilter
 import kotlinx.coroutines.launch
 
 /**
- * CX File Explorer-inspired ByteLab Home screen:
- * sky-cyan hero with swipeable circular gauge & wave cutout, crisp 3-tab bar,
- * 3-column colored circular action grid, and flat recent workspace list.
+ * ByteLab Classic Workbench screen:
+ * signature hero with swipeable circular gauge & wave cutout, 3-tab bar,
+ * 3-column circular action grid, integrated malware/sandbox/updater cards, and recent workspace list.
  */
 @Composable
 fun WorkbenchScreen(
@@ -172,9 +174,20 @@ fun WorkbenchScreen(
     onOpenInstalledApps: () -> Unit = onOpenDeviceExplorer,
     onOpenLibrarySection: (LibrarySection) -> Unit = { onOpenDeviceExplorer() },
     onOpenStorageAnalyzer: () -> Unit = onOpenDeviceExplorer,
+    activeScanReport: MalwareScanReport? = null,
+    updateState: UpdateCheckState = UpdateCheckState.Idle,
+    onOpenMalwareAnalysis: () -> Unit = {},
+    onOpenSandboxSecurity: () -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
+    onDownloadUpdate: (GitHubReleaseInfo) -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onDismissUpdateBanner: (String) -> Unit = {},
+    onOpenReleasePage: (GitHubReleaseInfo) -> Unit = {},
+    onExportVerifiedApk: (String, GitHubReleaseInfo) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
+    val accent = LocalAccentColor.current
     val activeProject = remember(projects, activeProjectId) {
         projects.firstOrNull { it.projectId == activeProjectId } ?: projects.firstOrNull()
     }
@@ -185,9 +198,9 @@ fun WorkbenchScreen(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     val heroBrush = if (dark) {
-        Brush.verticalGradient(listOf(Color(0xFF0E4762), Color(0xFF146482)))
+        Brush.verticalGradient(listOf(Color(accent.heroStartDark), Color(accent.heroEndDark)))
     } else {
-        Brush.verticalGradient(listOf(CxSkyTop, CxSkyBottom))
+        Brush.verticalGradient(listOf(Color(accent.heroStartLight), Color(accent.heroEndLight)))
     }
 
     val tabLabels = listOf("LOCAL", "INSPECT", "TOOLS")
@@ -210,14 +223,16 @@ fun WorkbenchScreen(
                         .fillMaxWidth()
                         .padding(top = statusTop)
                 ) {
-                    // Top bar (exact CX style: title on left, refresh + overflow on right)
+                    // Top bar with refreshed ByteLab logo
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(56.dp)
-                            .padding(start = 20.dp, end = 6.dp),
+                            .padding(start = 16.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        ByteLabLogoMark(size = 32.dp, cornerRadius = 8.dp)
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = stringResource(R.string.app_name),
                             color = Color.White,
@@ -250,6 +265,16 @@ fun WorkbenchScreen(
                                 expanded = menuExpanded,
                                 onDismissRequest = { menuExpanded = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("Malware Analysis") },
+                                    leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenMalwareAnalysis() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Security Sandbox") },
+                                    leadingIcon = { Icon(Icons.Rounded.Shield, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenSandboxSecurity() }
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Native Core & Runtime") },
                                     leadingIcon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
@@ -314,7 +339,7 @@ fun WorkbenchScreen(
                                     .padding(horizontal = 6.dp)
                                     .size(if (active) 8.dp else 7.dp)
                                     .clip(CircleShape)
-                                    .background(if (active) CxIndigo else Color.White.copy(alpha = 0.50f))
+                                    .background(if (active) Color.White else Color.White.copy(alpha = 0.45f))
                                     .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
                             )
                         }
@@ -373,6 +398,19 @@ fun WorkbenchScreen(
             }
         }
 
+        item(key = "update_banner") {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                UpdateAvailableBanner(
+                    state = updateState,
+                    onDownloadAndVerify = onDownloadUpdate,
+                    onCancelDownload = onCancelDownload,
+                    onDismiss = onDismissUpdateBanner,
+                    onOpenReleasePage = onOpenReleasePage,
+                    onExportVerifiedApk = onExportVerifiedApk
+                )
+            }
+        }
+
         // Active analysis or error status banner (only visible when active)
         item(key = "progress") {
             AnimatedVisibility(visible = progress !is AnalysisProgress.Idle) {
@@ -383,7 +421,7 @@ fun WorkbenchScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,
-                                border = BorderStroke(1.dp, CxSkyTop.copy(alpha = 0.45f))
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Row(
@@ -393,13 +431,13 @@ fun WorkbenchScreen(
                                         Text(
                                             text = progress.stage,
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = if (dark) CxSkyBottom else CxSkyDark,
+                                            color = MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
                                             text = "${(progress.fraction * 100).toInt()}%",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = if (dark) CxSkyBottom else CxSkyDark
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
@@ -685,7 +723,31 @@ fun WorkbenchScreen(
                         }
                     }
                     else -> {
-                        // TOOLS — mirrors CX NETWORK grid
+                        // TOOLS — Security, Sandbox, Runtime, Settings & Updates
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            CxCircleActionTile(
+                                label = "Malware Scan",
+                                subtitle = activeScanReport?.overallRiskLevel?.label,
+                                icon = Icons.Rounded.VerifiedUser,
+                                circleColor = CxTileCrimson,
+                                onClick = onOpenMalwareAnalysis,
+                                modifier = Modifier.weight(1f).testTag("open_malware_tile")
+                            )
+                            CxCircleActionTile(
+                                label = "Sandbox",
+                                icon = Icons.Rounded.Shield,
+                                circleColor = CxTileTeal,
+                                onClick = onOpenSandboxSecurity,
+                                modifier = Modifier.weight(1f).testTag("open_sandbox_tile")
+                            )
+                            CxCircleActionTile(
+                                label = "Settings",
+                                icon = Icons.Rounded.Settings,
+                                circleColor = CxTileCobalt,
+                                onClick = onOpenSettings,
+                                modifier = Modifier.weight(1f).testTag("open_settings_tile")
+                            )
+                        }
                         Row(modifier = Modifier.fillMaxWidth()) {
                             CxCircleActionTile(
                                 label = "Memory",
@@ -702,11 +764,11 @@ fun WorkbenchScreen(
                                 modifier = Modifier.weight(1f).testTag("security_status_chip")
                             )
                             CxCircleActionTile(
-                                label = "Settings",
-                                icon = Icons.Rounded.Settings,
-                                circleColor = CxTileCobalt,
-                                onClick = onOpenSettings,
-                                modifier = Modifier.weight(1f).testTag("open_settings_tile")
+                                label = "Updates",
+                                icon = Icons.Rounded.Refresh,
+                                circleColor = CxTilePurple,
+                                onClick = onCheckUpdates,
+                                modifier = Modifier.weight(1f).testTag("open_updates_tile")
                             )
                         }
                         Row(modifier = Modifier.fillMaxWidth()) {

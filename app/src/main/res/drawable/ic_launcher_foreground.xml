@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/bytelab_icon_fg_1797880891183"
+        android:drawable="@drawable/bytelab_logo_v2"
         android:gravity="center" />
 </layer-list>

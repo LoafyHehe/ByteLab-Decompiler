@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.ByteLabApp
 import com.example.core.editor.CodeEditorPreferences
 import com.example.core.editor.CodeEditorSettings
@@ -44,11 +45,30 @@ import com.example.core.engine.apps.AndroidInstalledAppProvider
 import com.example.core.engine.apps.InstalledAppEntry
 import com.example.core.engine.backends.NativeCppBackend
 import com.example.core.integration.ShizukuAccessManager
+import com.example.core.sandbox.DynamicSandboxTraceResult
+import com.example.core.sandbox.SandboxAuditEvent
+import com.example.core.sandbox.SandboxConfig
+import com.example.core.sandbox.SandboxInspectionResult
+import com.example.core.security.MalwareScanReport
+import com.example.core.security.ScanSensitivity
+import com.example.core.security.ThreatDatabaseEntryDetail
+import com.example.core.security.ThreatDatabaseEntrySummary
+import com.example.core.security.ThreatDatabaseModuleStats
+import com.example.core.security.ThreatSeverity
+import com.example.core.updater.GitHubReleaseInfo
+import com.example.core.updater.UpdateCheckState
+import com.example.core.updater.UpdateHistoryEntry
+import com.example.core.updater.UpdateSettings
 import com.example.data.ProjectEntity
 import com.example.data.SymbolEntity
 import com.example.ui.screens.InstalledAppFilter
 import com.example.ui.screens.InstalledAppSort
 import com.example.ui.screens.InstalledAppsUiState
+import com.example.ui.theme.AppUiConfig
+import com.example.ui.theme.AppUiPreferences
+import com.example.ui.theme.ByteLabAccentColor
+import com.example.ui.theme.ThemeDisplayMode
+import com.example.ui.theme.UiInterfaceMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -128,11 +148,18 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     private val cacheManager = app.cacheManager
     private val corpusManager = app.corpusManager
     private val shizukuManager = app.shizukuManager
+    private val threatDb = app.threatDatabase
+    private val malwareEngine = app.malwareEngine
+    private val sandboxManager = app.sandboxManager
+    private val updateManager = app.updateManager
     private val deviceBrowser = DeviceFileBrowser(application)
     private val installedAppProvider = AndroidInstalledAppProvider(application)
     private val workspacesRoot = WorkspacePaths.workspacesDir(application.filesDir)
 
     val projects: StateFlow<List<ProjectEntity>> = repo.projects
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val malwareScans: StateFlow<List<MalwareScanReport>> = repo.malwareScans
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val memoryState: StateFlow<MemorySnapshot> = resourceManager.memoryState
@@ -253,13 +280,80 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     private val _codeEditorSettings = MutableStateFlow(CodeEditorPreferences.load(application))
     val codeEditorSettings: StateFlow<CodeEditorSettings> = _codeEditorSettings.asStateFlow()
 
+    private val _appUiConfig = MutableStateFlow(AppUiPreferences.load(application, BuildConfig.VERSION_NAME))
+    val appUiConfig: StateFlow<AppUiConfig> = _appUiConfig.asStateFlow()
+
+    private val _activeScanReport = MutableStateFlow<MalwareScanReport?>(null)
+    val activeScanReport: StateFlow<MalwareScanReport?> = _activeScanReport.asStateFlow()
+
+    private val _isScanningMalware = MutableStateFlow(false)
+    val isScanningMalware: StateFlow<Boolean> = _isScanningMalware.asStateFlow()
+
+    private val _threatDbModules = MutableStateFlow<List<ThreatDatabaseModuleStats>>(emptyList())
+    val threatDbModules: StateFlow<List<ThreatDatabaseModuleStats>> = _threatDbModules.asStateFlow()
+
+    private val _threatDbSummaries = MutableStateFlow<List<ThreatDatabaseEntrySummary>>(emptyList())
+    val threatDbSummaries: StateFlow<List<ThreatDatabaseEntrySummary>> = _threatDbSummaries.asStateFlow()
+
+    private val _selectedThreatDetail = MutableStateFlow<ThreatDatabaseEntryDetail?>(null)
+    val selectedThreatDetail: StateFlow<ThreatDatabaseEntryDetail?> = _selectedThreatDetail.asStateFlow()
+
+    val sandboxConfig: StateFlow<SandboxConfig> = sandboxManager.config
+    val sandboxAuditLog: StateFlow<List<SandboxAuditEvent>> = sandboxManager.auditLog
+
+    private val _lastSandboxInspection = MutableStateFlow<SandboxInspectionResult?>(null)
+    val lastSandboxInspection: StateFlow<SandboxInspectionResult?> = _lastSandboxInspection.asStateFlow()
+
+    private val _lastDynamicTrace = MutableStateFlow<DynamicSandboxTraceResult?>(null)
+    val lastDynamicTrace: StateFlow<DynamicSandboxTraceResult?> = _lastDynamicTrace.asStateFlow()
+
+    val updateSettings: StateFlow<UpdateSettings> = updateManager.settings
+    val updateState: StateFlow<UpdateCheckState> = updateManager.state
+    val updateHistory: StateFlow<List<UpdateHistoryEntry>> = updateManager.history
+
     fun updateCodeEditorSettings(updated: CodeEditorSettings) {
         _codeEditorSettings.value = updated
         CodeEditorPreferences.save(app, updated)
     }
 
+    fun updateAppUiConfig(updated: AppUiConfig) {
+        _appUiConfig.value = updated
+        AppUiPreferences.save(app, updated)
+    }
+
+    fun setAccentColor(accent: ByteLabAccentColor) {
+        updateAppUiConfig(_appUiConfig.value.copy(accentColor = accent))
+    }
+
+    fun setThemeMode(mode: ThemeDisplayMode) {
+        updateAppUiConfig(_appUiConfig.value.copy(themeMode = mode))
+    }
+
+    fun setInterfaceMode(mode: UiInterfaceMode) {
+        updateAppUiConfig(_appUiConfig.value.copy(interfaceMode = mode, interfaceModeManuallyChosen = true))
+    }
+
+    fun cycleFileSizeUnit() {
+        val next = when (_appUiConfig.value.fileSizeUnit) {
+            "AUTO" -> "KB"
+            "KB" -> "MB"
+            else -> "AUTO"
+        }
+        updateAppUiConfig(_appUiConfig.value.copy(fileSizeUnit = next))
+    }
+
     init {
         resourceManager.refreshMemoryState()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                threatDb.ensureIndexed()
+                _threatDbModules.value = threatDb.getModuleStats()
+                _threatDbSummaries.value = threatDb.getIndexedSummaries()
+            }
+            if (updateManager.settings.value.autoCheckOnLaunch) {
+                updateManager.checkForUpdates(manual = false)
+            }
+        }
     }
 
     fun analyzeDocumentUri(uri: Uri, overrideDisplayName: String? = null) {
@@ -277,8 +371,9 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 repo.persistAnalysis(bundle, extraSymbols)
                 _lastBenchmark.value = bundle.benchmark
                 selectProject(bundle.projectId)
+                val report = runPostImportSecurityPass(bundle)
                 _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
-                _statusMessage.value = "Analyzed ${bundle.displayName} (${bundle.nodes.size} nodes)"
+                _statusMessage.value = buildAnalysisStatusSummary(bundle.displayName, bundle.nodes.size, report)
             } catch (ex: Exception) {
                 _progress.value = AnalysisProgress.Error(ex.message ?: "Failed to analyze file.")
             }
@@ -1117,8 +1212,9 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 repo.persistAnalysis(bundle, extraSymbols)
                 _lastBenchmark.value = bundle.benchmark
                 selectProject(bundle.projectId)
+                val report = runPostImportSecurityPass(bundle)
                 _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
-                _statusMessage.value = "Analyzed ${entry.appName} (${bundle.nodes.size} nodes)"
+                _statusMessage.value = buildAnalysisStatusSummary(entry.appName, bundle.nodes.size, report)
                 onReady()
             } catch (ex: Exception) {
                 _installedAppsState.value = _installedAppsState.value.copy(
@@ -1158,7 +1254,9 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 repo.persistAnalysis(bundle, extraSymbols)
                 _lastBenchmark.value = bundle.benchmark
                 selectProject(bundle.projectId)
+                val report = runPostImportSecurityPass(bundle)
                 _progress.value = AnalysisProgress.Completed(bundle.projectId, bundle.displayName)
+                _statusMessage.value = buildAnalysisStatusSummary("ByteLab (Self APK)", bundle.nodes.size, report)
             } catch (ex: Exception) {
                 _progress.value = AnalysisProgress.Error(ex.message ?: "Self-inspection failed.")
             }
@@ -1272,6 +1370,9 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         loadExplorerNodes()
         loadEntryTimestampsIfNeeded(projectId)
         runSearch(_searchQuery.value, _searchKind.value)
+        viewModelScope.launch {
+            _activeScanReport.value = repo.getLatestScanForProject(projectId)
+        }
     }
 
     private fun loadEntryTimestampsIfNeeded(projectId: String) {
@@ -1704,8 +1805,265 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     fun clearCaches() {
         cacheManager.clearAll()
         engine.backendManager.releaseIdleHandles()
+        threatDb.releaseCache()
+        updateManager.clearStagedUpdates()
         resourceManager.clearPressureFlag()
-        _statusMessage.value = "All LRU caches, disk spill files, and idle JADX handles released."
+        _statusMessage.value = "All LRU caches, disk spill files, staged updates, and idle JADX handles released."
+    }
+
+    // ---- Malware Scanner & Threat Database Actions ----
+
+    private suspend fun runPostImportSecurityPass(
+        bundle: com.example.core.engine.SourceReconstructionEngine.AnalysisBundle
+    ): MalwareScanReport? {
+        val workspaceFile = File(bundle.workspacePath)
+        val sandboxRes = if (workspaceFile.exists()) {
+            runCatching { sandboxManager.inspectFileInSandbox(workspaceFile) }.getOrNull()
+        } else null
+        if (sandboxRes != null) {
+            _lastSandboxInspection.value = sandboxRes
+        }
+
+        val uiCfg = _appUiConfig.value
+        if (!uiCfg.autoMalwareScan) return null
+
+        _isScanningMalware.value = true
+        return try {
+            val report = withContext(Dispatchers.Default) {
+                malwareEngine.scanWorkspaceBundle(
+                    bundle = bundle,
+                    sensitivity = uiCfg.scanSensitivity,
+                    scannedInSandbox = true,
+                    sandboxProcessIsolated = sandboxRes?.ranInIsolatedProcess ?: false
+                )
+            }
+            repo.saveMalwareScan(report)
+            _activeScanReport.value = report
+            report
+        } finally {
+            _isScanningMalware.value = false
+        }
+    }
+
+    private fun buildAnalysisStatusSummary(
+        name: String,
+        nodeCount: Int,
+        report: MalwareScanReport?
+    ): String {
+        val base = "Analyzed $name ($nodeCount nodes)"
+        if (report == null || !sandboxManager.config.value.securityNotificationsEnabled) return base
+        return when {
+            report.confirmedMaliciousCount > 0 ->
+                "$base • ALERT: ${report.confirmedMaliciousCount} confirmed threat(s) detected"
+            report.suspiciousCount > 0 ->
+                "$base • Notice: ${report.suspiciousCount} suspicious indicator(s)"
+            else -> "$base • Security scan clean"
+        }
+    }
+
+    fun scanActiveProjectForMalware() {
+        val pid = _activeProjectId.value
+        if (pid == null) {
+            _statusMessage.value = "Open or import a workspace first to run a malware scan."
+            return
+        }
+        viewModelScope.launch {
+            val project = repo.getProject(pid)
+            if (project == null) {
+                _statusMessage.value = "Active project record was not found."
+                return@launch
+            }
+            _isScanningMalware.value = true
+            runCatching {
+                val workspaceFile = File(project.workspacePath)
+                val sandboxRes = if (workspaceFile.exists()) sandboxManager.inspectFileInSandbox(workspaceFile) else null
+                if (sandboxRes != null) _lastSandboxInspection.value = sandboxRes
+                val nodes = repo.getAllNodesBounded(pid, limit = 800)
+                val report = withContext(Dispatchers.IO) {
+                    val tempUnits = LinkedHashMap<String, String>()
+                    val projectDir = workspaceFile.parentFile
+                    val decompTxt = projectDir?.let { File(it, "decompiled_sources.txt") }
+                    if (decompTxt != null && decompTxt.exists()) {
+                        var currentClass = "decompiled_sources.txt"
+                        val sb = StringBuilder()
+                        decompTxt.bufferedReader().useLines { lines ->
+                            lines.take(12000).forEach { line ->
+                                if (line.startsWith("// CLASS: ")) {
+                                    if (sb.isNotEmpty()) {
+                                        tempUnits[currentClass] = sb.toString()
+                                        sb.clear()
+                                    }
+                                    currentClass = line.removePrefix("// CLASS: ").trim().ifBlank { currentClass }
+                                } else if (sb.length < 256 * 1024) {
+                                    sb.append(line).append('\n')
+                                }
+                            }
+                        }
+                        if (sb.isNotEmpty()) tempUnits[currentClass] = sb.toString()
+                    }
+                    val sourcesDir = projectDir?.let { File(it, "sources") }
+                    if (sourcesDir != null && sourcesDir.exists()) {
+                        sourcesDir.walkTopDown().filter { it.isFile }.take(120).forEach { f ->
+                            val rel = f.relativeToOrSelf(sourcesDir).invariantSeparatorsPath
+                            runCatching {
+                                tempUnits[rel] = f.readText().take(256 * 1024)
+                            }
+                        }
+                    }
+                    nodes.filter {
+                        it.summary.contains("webhook", ignoreCase = true) ||
+                            it.summary.contains("socket", ignoreCase = true) ||
+                            it.summary.contains("unprotect", ignoreCase = true)
+                    }.take(24).forEach { n ->
+                        tempUnits[n.virtualPath] = "${n.displayName}\n${n.summary}"
+                    }
+                    malwareEngine.scanSourceUnits(
+                        projectId = pid,
+                        targetName = project.displayName,
+                        targetSha256 = project.sha256,
+                        units = tempUnits,
+                        sensitivity = _appUiConfig.value.scanSensitivity,
+                        scannedInSandbox = true,
+                        sandboxProcessIsolated = sandboxRes?.ranInIsolatedProcess ?: false
+                    )
+                }
+                repo.saveMalwareScan(report)
+                _activeScanReport.value = report
+                _statusMessage.value = "Scan finished: ${report.overallRiskLevel.label} (${report.findings.size} findings)"
+            }.onFailure { ex ->
+                _statusMessage.value = "Malware scan failed: ${ex.message}"
+            }
+            _isScanningMalware.value = false
+        }
+    }
+
+    fun selectScanReport(report: MalwareScanReport) {
+        _activeScanReport.value = report
+    }
+
+    fun deleteScanReport(scanId: String) {
+        viewModelScope.launch {
+            repo.deleteMalwareScan(scanId)
+            if (_activeScanReport.value?.scanId == scanId) {
+                _activeScanReport.value = null
+            }
+        }
+    }
+
+    fun clearAllScanHistory() {
+        viewModelScope.launch {
+            repo.clearMalwareScans()
+            _activeScanReport.value = null
+            _statusMessage.value = "Malware scan history cleared."
+        }
+    }
+
+    fun loadThreatDetail(summary: ThreatDatabaseEntrySummary) {
+        viewModelScope.launch {
+            val detail = withContext(Dispatchers.IO) { threatDb.loadEntryDetail(summary) }
+            _selectedThreatDetail.value = detail
+        }
+    }
+
+    fun clearSelectedThreatDetail() {
+        _selectedThreatDetail.value = null
+    }
+
+    fun reloadThreatDatabase() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                threatDb.releaseCache()
+                threatDb.ensureIndexed(forceRebuild = true)
+                _threatDbModules.value = threatDb.getModuleStats()
+                _threatDbSummaries.value = threatDb.getIndexedSummaries()
+            }
+            _statusMessage.value = "Threat database reloaded (${_threatDbSummaries.value.size} rules across ${_threatDbModules.value.size} modules)."
+        }
+    }
+
+    // ---- Security Sandbox Actions ----
+
+    fun updateSandboxConfig(updated: SandboxConfig) {
+        sandboxManager.updateConfig(updated)
+    }
+
+    fun clearSandboxAuditLog() {
+        sandboxManager.clearAuditLog()
+        _statusMessage.value = "Sandbox audit trail cleared."
+    }
+
+    fun inspectActiveWorkspaceInSandbox() {
+        val pid = _activeProjectId.value
+        viewModelScope.launch {
+            val project = pid?.let { repo.getProject(it) }
+            val file = project?.workspacePath?.let(::File)?.takeIf { it.exists() }
+                ?: File(app.applicationInfo.sourceDir)
+            val result = sandboxManager.inspectFileInSandbox(file)
+            _lastSandboxInspection.value = result
+            _statusMessage.value = if (result.isMalformed || result.blockedOperations.isNotEmpty()) {
+                "Sandbox blocked suspicious structure in ${result.fileName}"
+            } else {
+                "Sandbox verified ${result.fileName} (${result.headerFormat})"
+            }
+        }
+    }
+
+    fun runDisposableDynamicTrace() {
+        val pid = _activeProjectId.value
+        viewModelScope.launch {
+            val project = pid?.let { repo.getProject(it) }
+            val file = project?.workspacePath?.let(::File)?.takeIf { it.exists() }
+                ?: File(app.applicationInfo.sourceDir)
+            val result = sandboxManager.runDisposableTraceIfAuthorized(file)
+            result.onSuccess { trace ->
+                _lastDynamicTrace.value = trace
+                _statusMessage.value = "Dry-trace complete (${trace.observedBehaviorEvents.size} events)"
+            }.onFailure { ex ->
+                _statusMessage.value = ex.message ?: "Dynamic analysis not authorized."
+            }
+        }
+    }
+
+    // ---- GitHub Release Auto-Updater Actions ----
+
+    fun checkForUpdates(manual: Boolean = true) {
+        viewModelScope.launch {
+            updateManager.checkForUpdates(manual = manual)
+        }
+    }
+
+    fun downloadAndVerifyUpdate(release: GitHubReleaseInfo) {
+        viewModelScope.launch {
+            updateManager.downloadAndVerifyRelease(release)
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateManager.cancelDownload()
+    }
+
+    fun dismissUpdateBanner(tagName: String) {
+        updateManager.dismissReleaseBanner(tagName)
+    }
+
+    fun updateUpdateSettings(updated: UpdateSettings) {
+        updateManager.updateSettings(updated)
+    }
+
+    fun buildOpenReleasePageIntent(release: GitHubReleaseInfo) =
+        updateManager.buildOpenReleasePageIntent(release)
+
+    fun exportVerifiedUpdateToUri(stagedPath: String, destUri: Uri) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                updateManager.exportVerifiedApkToUri(stagedPath, destUri)
+            }
+            res.onSuccess { bytes ->
+                _statusMessage.value = "Saved verified APK (${bytes / 1024} KB)"
+            }.onFailure { ex ->
+                _statusMessage.value = ex.message ?: "Failed to export verified APK."
+            }
+        }
     }
 
     fun simulateTrimMemory() {

@@ -216,7 +216,7 @@ fun MediaViewerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    CircularProgressIndicator(color = CxSkyBottom)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     Text(
                         text = "Loading ${entry.name}…",
                         color = Color.White.copy(alpha = 0.85f),
@@ -545,7 +545,7 @@ private fun BuiltInAudioPlayer(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) CxSkyBottom.copy(alpha = 0.14f) else Color.Transparent)
+                                .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
                                 .clickable {
                                     showQueue = false
                                     onSelectItem(track)
@@ -557,7 +557,7 @@ private fun BuiltInAudioPlayer(
                             Icon(
                                 imageVector = if (active) Icons.Rounded.PlayArrow else Icons.Rounded.AudioFile,
                                 contentDescription = null,
-                                tint = if (active) CxSkyBottom else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -644,7 +644,7 @@ private fun BuiltInAudioPlayer(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Brush.linearGradient(listOf(CxSkyTop, CxTileOrange))),
+                            .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, CxTileOrange))),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -714,7 +714,7 @@ private fun BuiltInAudioPlayer(
                 },
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
-                    activeTrackColor = CxSkyBottom,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
                     inactiveTrackColor = Color.White.copy(alpha = 0.22f)
                 ),
                 modifier = Modifier.fillMaxWidth().testTag("audio_seek_slider")
@@ -757,7 +757,7 @@ private fun BuiltInAudioPlayer(
                 }
                 Surface(
                     shape = CircleShape,
-                    color = CxSkyBottom,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .size(66.dp)
                         .clip(CircleShape)
@@ -805,7 +805,7 @@ private fun BuiltInAudioPlayer(
                     Icon(
                         imageVector = if (repeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                         contentDescription = "Toggle repeat",
-                        tint = if (repeatOne) CxSkyBottom else Color.White.copy(alpha = 0.7f)
+                        tint = if (repeatOne) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f)
                     )
                 }
                 TextButton(onClick = {
@@ -819,7 +819,7 @@ private fun BuiltInAudioPlayer(
                 }) {
                     Text(
                         text = "${speed}x",
-                        color = if (speed != 1f) CxSkyBottom else Color.White,
+                        color = if (speed != 1f) MaterialTheme.colorScheme.primary else Color.White,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -981,7 +981,7 @@ private fun BuiltInVideoPlayer(
                     else -> 1f
                 }
             }) {
-                Text("${speed}x", color = if (speed != 1f) CxSkyBottom else Color.White)
+                Text("${speed}x", color = if (speed != 1f) MaterialTheme.colorScheme.primary else Color.White)
             }
             IconButton(onClick = { muted = !muted }) {
                 Icon(
@@ -994,7 +994,7 @@ private fun BuiltInVideoPlayer(
                 Icon(
                     Icons.Rounded.AspectRatio,
                     contentDescription = "Toggle fit or fill",
-                    tint = if (resizeZoom) CxSkyBottom else Color.White
+                    tint = if (resizeZoom) MaterialTheme.colorScheme.primary else Color.White
                 )
             }
             IconButton(onClick = {
@@ -1008,7 +1008,7 @@ private fun BuiltInVideoPlayer(
                 Icon(
                     Icons.Rounded.ScreenRotation,
                     contentDescription = "Rotate screen",
-                    tint = if (landscape) CxSkyBottom else Color.White
+                    tint = if (landscape) MaterialTheme.colorScheme.primary else Color.White
                 )
             }
             IconButton(onClick = onNext, enabled = canNext) {

@@ -1,6 +1,6 @@
 {
   "name": "ByteLab",
-  "description": "Ultra-low-memory Android source reconstruction workbench with multi-backend analysis, SQLite FTS4 symbol search, and a versioned reference corpus.",
+  "description": "On-device Android reverse-engineering workbench (v0.0.1) with contextual malware/data-flow analysis, isolated process inspection sandbox, multi-backend decompilation, custom Kotlin syntax editor, and GitHub release auto-updater.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

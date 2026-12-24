@@ -1,0 +1,30 @@
+# ByteLab Threat Reference Module: Persistence Mechanisms
+# Inert documentation, behavioral indicators, pseudocode, and benign disambiguation.
+
+[ENTRY]
+ID=PERS-001
+TITLE=Autorun Registry, Scheduled Task & Startup Folder Installation
+CATEGORY=PERSISTENCE
+DEFAULT_SEVERITY=HIGH
+KEYWORDS=Software\\Microsoft\\Windows\\CurrentVersion\\Run,RunOnce,schtasks,Startup,RegisterTaskDefinition,RegistryKey.OpenBaseKey,SetValue
+DESCRIPTION=Copies the binary into `%APPDATA%` or `%PROGRAMDATA%` and registers Windows Run keys, Scheduled Tasks, or Startup shortcuts to survive reboots.
+INDICATORS=Self-copy to hidden directory combined with HKCU\\...\\Run write or hidden `schtasks /create` invocation.
+MALICIOUS_EXAMPLE=File.Copy(selfPath, hiddenPath); Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run", true).SetValue("Updater", hiddenPath); // Inert pseudocode
+BENIGN_EXAMPLE=Official desktop installer registering an optional user-toggled "Launch at login" preference in Settings.
+LEGITIMATE_EXPLANATIONS=Legitimate updaters, cloud sync clients, or tray utilities with visible uninstaller entries and user opt-in.
+RECOMMENDATION=Check whether persistence registration is disclosed, paired with masquerading filenames, or triggered silently on first launch.
+[/ENTRY]
+
+[ENTRY]
+ID=PERS-002
+TITLE=Android Boot Receiver & Stealth Background Rescheduling
+CATEGORY=PERSISTENCE
+DEFAULT_SEVERITY=MEDIUM
+KEYWORDS=BOOT_COMPLETED,QUICKBOOT_POWERON,RECEIVE_BOOT_COMPLETED,DeviceAdminReceiver,BIND_DEVICE_ADMIN,WorkManager,AlarmManager,START_STICKY
+DESCRIPTION=Registers BOOT_COMPLETED or Device Admin persistence combined with stealth flags (launcher icon hiding via PackageManager.setComponentEnabledSetting) to stay active invisibly.
+INDICATORS=BOOT_COMPLETED receiver paired with COMPONENT_ENABLED_STATE_DISABLED on launcher Activity or persistent background C2 polling.
+MALICIOUS_EXAMPLE=pm.setComponentEnabledSetting(mainLauncher, COMPONENT_ENABLED_STATE_DISABLED, DONT_KILL_APP); scheduleBeacon(); // Inert pseudocode
+BENIGN_EXAMPLE=Alarm clock, calendar reminder, or VPN app re-registering user-configured schedules on device reboot.
+LEGITIMATE_EXPLANATIONS=Reminder apps, health trackers, or enterprise MDM agents legitimately persisting background schedules after boot.
+RECOMMENDATION=Elevate severity when boot persistence is combined with icon hiding, Device Admin lock, or silent C2 communication.
+[/ENTRY]

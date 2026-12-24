@@ -1,0 +1,5 @@
+# ByteLab Threat Reference Database Manifest (v0.0.1)
+# Modular, stream-indexed knowledge base.
+# New .txt modules placed in threat_database/ or custom imported directory are auto-discovered.
+format_version=1
+modules=rats.txt,trojans.txt,keyloggers.txt,credential_stealers.txt,spyware.txt,data_exfiltration.txt,persistence.txt,network_indicators.txt,suspicious_apis.txt,obfuscation.txt,malware_behaviors.txt

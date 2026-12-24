@@ -1,0 +1,30 @@
+# ByteLab Threat Reference Module: Keyloggers & Input Spyware
+# Inert documentation, behavioral indicators, pseudocode, and benign disambiguation.
+
+[ENTRY]
+ID=KEY-001
+TITLE=Windows Low-Level Keyboard Hook & Keystate Polling
+CATEGORY=KEYLOGGER
+DEFAULT_SEVERITY=CRITICAL
+KEYWORDS=SetWindowsHookEx,WH_KEYBOARD_LL,GetAsyncKeyState,GetKeyState,ToUnicode,MapVirtualKey,GetForegroundWindow
+DESCRIPTION=Installs a system-wide keyboard hook or tight polling loop calling GetAsyncKeyState while correlating keystrokes with the active foreground window title.
+INDICATORS=user32.dll P/Invoke for WH_KEYBOARD_LL or GetAsyncKeyState combined with buffer accumulation and file/webhook exfiltration.
+MALICIOUS_EXAMPLE=for (int vk = 8; vk < 255; vk++) if (GetAsyncKeyState(vk) == -32767) keyBuffer.Append((char)vk); // Inert pseudocode
+BENIGN_EXAMPLE=Game engine input manager checking key presses for player movement while its own window is focused.
+LEGITIMATE_EXPLANATIONS=Video games, hotkey utilities, text-expansion tools, or accessibility overlays operating without exfiltration sinks.
+RECOMMENDATION=Check whether keystrokes are buffered across unrelated windows or transmitted off-device via HTTP/Discord/SMTP.
+[/ENTRY]
+
+[ENTRY]
+ID=KEY-002
+TITLE=Custom InputMethodService / Keystroke Interceptor
+CATEGORY=KEYLOGGER
+DEFAULT_SEVERITY=HIGH
+KEYWORDS=InputMethodService,onKeyDown,onCommitText,currentInputConnection,AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
+DESCRIPTION=Captures typed characters via a covert keyboard IME or accessibility text-change listener and logs passwords or form entries off-device.
+INDICATORS=Keystroke recording paired with background network upload, particularly targeting password or financial input fields.
+MALICIOUS_EXAMPLE=override fun onAccessibilityEvent(e: AccessibilityEvent) { if (e.eventType == TYPE_VIEW_TEXT_CHANGED) logBuffer.add(e.text); } // Inert pseudocode
+BENIGN_EXAMPLE=Standard soft keyboard providing autocorrect/prediction locally without logging sensitive fields (`TYPE_TEXT_VARIATION_PASSWORD`).
+LEGITIMATE_EXPLANATIONS=First-party keyboards, spellcheckers, or grammar assistants honoring password field opt-out flags.
+RECOMMENDATION=Verify whether `isPassword` fields are excluded and whether typed text is ever written to external network endpoints.
+[/ENTRY]

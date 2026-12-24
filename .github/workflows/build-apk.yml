@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional tag to publish a GitHub Release (e.g. v1.0.0)'
+        description: 'Optional tag to publish a GitHub Release (e.g. v0.0.1)'
         required: false
         default: ''
         type: string
@@ -293,6 +293,7 @@ jobs:
               "classes.dex",
               "AndroidManifest.xml",
               "assets/reference-corpus/corpus-index.json",
+              "assets/threat_database/manifest.txt",
           ]
           expected_abis = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86_64": 62}
           missing = []
@@ -425,7 +426,7 @@ jobs:
           $jpackageArgs = @(
             "--type", "app-image",
             "--name", "ByteLab",
-            "--app-version", "1.0.0",
+            "--app-version", "0.0.1",
             "--vendor", "ByteLab Contributors",
             "--input", $inputDir,
             "--dest", $outDir,
@@ -466,7 +467,7 @@ jobs:
             $appImageAbs = (Resolve-Path "desktop\build\jpackage-out\ByteLab").Path
             $installerOutAbs = Join-Path (Get-Location) "desktop\build\installer"
             New-Item -ItemType Directory -Force -Path $installerOutAbs | Out-Null
-            & $iscc "/DAppVersion=1.0.0" "/DAppImageDir=$appImageAbs" "/DOutputDir=$installerOutAbs" "desktop\packaging\ByteLabSetup.iss"
+            & $iscc "/DAppVersion=0.0.1" "/DAppImageDir=$appImageAbs" "/DOutputDir=$installerOutAbs" "desktop\packaging\ByteLabSetup.iss"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
             Write-Warning "Inno Setup compiler not found; portable ByteLab.exe zip is still uploaded."
@@ -579,6 +580,7 @@ jobs:
           if [ -d "release-assets/bytelab-ios-rust-core" ]; then
             tar -czf dist/bytelab-ios-rust-core.tar.gz -C release-assets/bytelab-ios-rust-core .
           fi
+          (cd dist && for f in *.apk *.exe *.zip *.tar.gz; do [ -f "$f" ] && sha256sum "$f" > "${f}.sha256"; done)
           ls -lh dist/
 
       - name: Publish release

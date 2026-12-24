@@ -132,9 +132,9 @@ fun DesktopWorkbenchScreen(
     val scope = rememberCoroutineScope()
 
     val heroBrush = if (darkTheme) {
-        Brush.verticalGradient(listOf(Color(0xFF0E4762), Color(0xFF146482)))
+        Brush.verticalGradient(listOf(Color(0xFF42080D), Color(0xFF8C1018)))
     } else {
-        Brush.verticalGradient(listOf(CxSkyTop, CxSkyBottom))
+        Brush.verticalGradient(listOf(Color(0xFFB91015), Color(0xFFE1272C)))
     }
     val tabLabels = listOf("LOCAL", "INSPECT", "TOOLS")
 

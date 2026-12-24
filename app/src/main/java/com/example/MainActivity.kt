@@ -66,12 +66,14 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.example.core.diagnostics.CrashReporter
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.DeviceCategoryFilter
@@ -79,21 +81,27 @@ import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.ExplorerOrganizer
 import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.engine.apps.InstalledAppEntry
+import com.example.core.updater.GitHubReleaseInfo
+import com.example.core.updater.GitHubUpdateManager
 import com.example.ui.screens.CodeInspectorScreen
 import com.example.ui.screens.CorpusMemoryScreen
 import com.example.ui.screens.DeviceFileExplorerScreen
+import com.example.ui.screens.ExperimentalWorkbenchScreen
 import com.example.ui.screens.ExplorerScreen
 import com.example.ui.screens.InstalledAppsScreen
+import com.example.ui.screens.MalwareAnalysisScreen
 import com.example.ui.screens.MediaViewerScreen
+import com.example.ui.screens.SandboxSecurityScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StorageAnalyzerScreen
 import com.example.ui.screens.WorkbenchScreen
 import com.example.ui.theme.AlertRose
+import com.example.ui.theme.AppUiConfig
 import com.example.ui.theme.ByteLabTheme
-import com.example.ui.theme.CxIndigo
 import com.example.ui.theme.ProvenanceEmerald
-import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.ThemeDisplayMode
+import com.example.ui.theme.UiInterfaceMode
 import com.example.ui.viewmodel.ByteLabViewModel
 import com.example.ui.viewmodel.ExplorerFilter
 import kotlinx.coroutines.launch
@@ -109,10 +117,8 @@ import kotlinx.serialization.Serializable
 @Serializable data object RouteCorpus
 @Serializable data object RouteSettings
 @Serializable data object RouteInspector
-
-private const val PREFS_NAME = "bytelab_ui_prefs"
-private const val KEY_DARK_THEME = "dark_theme"
-private const val KEY_FILE_SIZE_UNIT = "file_size_unit"
+@Serializable data class RouteMalwareAnalysis(val initialTab: Int = 0)
+@Serializable data object RouteSandboxSecurity
 
 class MainActivity : ComponentActivity() {
     private val viewModel: ByteLabViewModel by viewModels()
@@ -121,28 +127,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val prefs = remember { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
-            var isDarkTheme by remember { mutableStateOf(prefs.getBoolean(KEY_DARK_THEME, false)) }
-            var fileSizeUnit by remember { mutableStateOf(prefs.getString(KEY_FILE_SIZE_UNIT, "AUTO") ?: "AUTO") }
+            val appUiConfig by viewModel.appUiConfig.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val isDarkTheme = when (appUiConfig.themeMode) {
+                ThemeDisplayMode.DARK -> true
+                ThemeDisplayMode.LIGHT -> false
+                ThemeDisplayMode.SYSTEM -> systemDark
+            }
 
-            ByteLabTheme(darkTheme = isDarkTheme) {
+            ByteLabTheme(
+                darkTheme = isDarkTheme,
+                accentColor = appUiConfig.accentColor
+            ) {
                 ByteLabRoot(
                     viewModel = viewModel,
-                    isDarkTheme = isDarkTheme,
-                    fileSizeUnit = fileSizeUnit,
-                    onToggleDarkTheme = { enabled ->
-                        isDarkTheme = enabled
-                        prefs.edit().putBoolean(KEY_DARK_THEME, enabled).apply()
-                    },
-                    onCycleFileSizeUnit = {
-                        val next = when (fileSizeUnit) {
-                            "AUTO" -> "KB"
-                            "KB" -> "MB"
-                            else -> "AUTO"
-                        }
-                        fileSizeUnit = next
-                        prefs.edit().putString(KEY_FILE_SIZE_UNIT, next).apply()
-                    }
+                    uiConfig = appUiConfig,
+                    isDarkTheme = isDarkTheme
                 )
             }
         }
@@ -152,22 +152,21 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ByteLabRoot(
     viewModel: ByteLabViewModel,
-    isDarkTheme: Boolean,
-    fileSizeUnit: String,
-    onToggleDarkTheme: (Boolean) -> Unit,
-    onCycleFileSizeUnit: () -> Unit
+    uiConfig: AppUiConfig,
+    isDarkTheme: Boolean
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = backStackEntry?.destination
     val isHome = currentDest == null || currentDest.hasRoute(RouteWorkbench::class)
+    val fileSizeUnit = uiConfig.fileSizeUnit
 
-    // Keep system status bar icons crisp against cyan hero (Home) and light/dark top bars elsewhere
+    // Keep status & navigation bar icons crisp for Classic gradient hero vs Experimental/secondary screens
     val view = LocalView.current
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = if (isHome) false else !isDarkTheme
+        controller.isAppearanceLightStatusBars = if (isHome && uiConfig.interfaceMode == UiInterfaceMode.CLASSIC) false else !isDarkTheme
         controller.isAppearanceLightNavigationBars = !isDarkTheme
     }
 
@@ -209,6 +208,19 @@ private fun ByteLabRoot(
     val storageReport by viewModel.storageReport.collectAsStateWithLifecycle()
     val isAnalyzingStorage by viewModel.isAnalyzingStorage.collectAsStateWithLifecycle()
     val codeEditorSettings by viewModel.codeEditorSettings.collectAsStateWithLifecycle()
+    val malwareScans by viewModel.malwareScans.collectAsStateWithLifecycle()
+    val activeScanReport by viewModel.activeScanReport.collectAsStateWithLifecycle()
+    val isScanningMalware by viewModel.isScanningMalware.collectAsStateWithLifecycle()
+    val threatDbModules by viewModel.threatDbModules.collectAsStateWithLifecycle()
+    val threatDbSummaries by viewModel.threatDbSummaries.collectAsStateWithLifecycle()
+    val selectedThreatDetail by viewModel.selectedThreatDetail.collectAsStateWithLifecycle()
+    val sandboxConfig by viewModel.sandboxConfig.collectAsStateWithLifecycle()
+    val sandboxAuditLog by viewModel.sandboxAuditLog.collectAsStateWithLifecycle()
+    val lastSandboxInspection by viewModel.lastSandboxInspection.collectAsStateWithLifecycle()
+    val lastDynamicTrace by viewModel.lastDynamicTrace.collectAsStateWithLifecycle()
+    val updateSettings by viewModel.updateSettings.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val updateHistory by viewModel.updateHistory.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -225,6 +237,7 @@ private fun ByteLabRoot(
     var pendingCrashReport by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
     var showRuntimeDialog by remember { mutableStateOf(false) }
     var pendingSaveApp by remember { mutableStateOf<Pair<InstalledAppEntry, Boolean>?>(null) }
+    var pendingExportUpdatePath by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -266,6 +279,16 @@ private fun ByteLabRoot(
         pendingSaveApp = null
         if (uri != null && pending != null) {
             viewModel.exportInstalledAppToUri(pending.first, uri, forceBaseOnly = pending.second)
+        }
+    }
+
+    val exportUpdateApkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        val stagedPath = pendingExportUpdatePath
+        pendingExportUpdatePath = null
+        if (uri != null && stagedPath != null) {
+            viewModel.exportVerifiedUpdateToUri(stagedPath, uri)
         }
     }
 
@@ -389,73 +412,164 @@ private fun ByteLabRoot(
                 }
             ) {
                 composable<RouteWorkbench> {
-                    WorkbenchScreen(
-                        projects = projects,
-                        activeProjectId = activeProjectId,
-                        memorySnapshot = memorySnapshot,
-                        progress = progress,
-                        runtimeReport = runtimeReport,
-                        shizukuStatus = shizukuStatus,
-                        fileSizeUnit = fileSizeUnit,
-                        onOpenDocumentClick = { openDocLauncher.launch(arrayOf("*/*")) },
-                        onInspectSelfClick = { viewModel.inspectSelfApk() },
-                        onSelectProject = { pid ->
-                            viewModel.selectProject(pid)
-                            navController.navigate(RouteExplorer) { launchSingleTop = true }
-                        },
-                        onDeleteProject = { viewModel.deleteProject(it) },
-                        onDismissProgress = { viewModel.dismissProgress() },
-                        onRefreshAll = {
-                            viewModel.refreshMemory()
-                            viewModel.refreshRuntimeStatus()
-                        },
-                        onOpenRuntimeDialog = { showRuntimeDialog = true },
-                        onRequestShizuku = { viewModel.requestShizukuPermission() },
-                        onOpenExplorer = { filter -> openExplorerWith(filter) },
-                        onOpenSearch = {
-                            ensureProjectSelected()
-                            navController.navigate(RouteSearch) { launchSingleTop = true }
-                        },
-                        onOpenCorpusMemory = {
-                            viewModel.refreshMemory()
-                            navController.navigate(RouteCorpus) { launchSingleTop = true }
-                        },
-                        onOpenSettings = {
-                            navController.navigate(RouteSettings) { launchSingleTop = true }
-                        },
-                        onClearCaches = { viewModel.clearCaches() },
-                        onSimulateTrim = { viewModel.simulateTrimMemory() },
-                        onExportActiveZip = {
-                            ensureProjectSelected()
-                            val targetName = (activeProject ?: projects.firstOrNull())?.displayName
-                                ?.replace(Regex("[^A-Za-z0-9._-]"), "_") ?: "bytelab"
-                            createZipLauncher.launch("${targetName}_reconstructed.zip")
-                        },
-                        onOpenDeviceExplorer = {
-                            viewModel.openDeviceRoot()
-                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
-                        },
-                        onOpenDownloads = {
-                            viewModel.openDownloadsFolder()
-                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
-                        },
-                        onOpenDeviceCategory = { category ->
-                            viewModel.openDeviceCategory(category)
-                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
-                        },
-                        onOpenInstalledApps = {
-                            viewModel.loadInstalledApps()
-                            navController.navigate(RouteInstalledApps) { launchSingleTop = true }
-                        },
-                        onOpenLibrarySection = { section ->
-                            viewModel.openLibrarySection(section)
-                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
-                        },
-                        onOpenStorageAnalyzer = {
-                            viewModel.analyzeDeviceStorage()
-                            navController.navigate(RouteStorageAnalyzer) { launchSingleTop = true }
+                    val onOpenReleasePage: (GitHubReleaseInfo) -> Unit = { rel ->
+                        viewModel.buildOpenReleasePageIntent(rel)?.let { intent ->
+                            runCatching { context.startActivity(intent) }
                         }
-                    )
+                    }
+                    val onExportApk: (String, GitHubReleaseInfo) -> Unit = { path, rel ->
+                        pendingExportUpdatePath = path
+                        exportUpdateApkLauncher.launch(rel.apkAsset?.name ?: "ByteLab-${rel.normalizedVersion}.apk")
+                    }
+                    if (uiConfig.interfaceMode == UiInterfaceMode.EXPERIMENTAL) {
+                        ExperimentalWorkbenchScreen(
+                            projects = projects,
+                            activeProjectId = activeProjectId,
+                            memorySnapshot = memorySnapshot,
+                            progress = progress,
+                            runtimeReport = runtimeReport,
+                            shizukuStatus = shizukuStatus,
+                            activeScanReport = activeScanReport,
+                            updateState = updateState,
+                            fileSizeUnit = fileSizeUnit,
+                            onOpenDocumentClick = { openDocLauncher.launch(arrayOf("*/*")) },
+                            onInspectSelfClick = { viewModel.inspectSelfApk() },
+                            onSelectProject = { pid ->
+                                viewModel.selectProject(pid)
+                                navController.navigate(RouteExplorer) { launchSingleTop = true }
+                            },
+                            onDeleteProject = { viewModel.deleteProject(it) },
+                            onDismissProgress = { viewModel.dismissProgress() },
+                            onRefreshAll = {
+                                viewModel.refreshMemory()
+                                viewModel.refreshRuntimeStatus()
+                            },
+                            onOpenRuntimeDialog = { showRuntimeDialog = true },
+                            onOpenExplorer = { filter -> openExplorerWith(filter) },
+                            onOpenSearch = {
+                                ensureProjectSelected()
+                                navController.navigate(RouteSearch) { launchSingleTop = true }
+                            },
+                            onOpenCorpusMemory = {
+                                viewModel.refreshMemory()
+                                navController.navigate(RouteCorpus) { launchSingleTop = true }
+                            },
+                            onOpenSettings = {
+                                navController.navigate(RouteSettings) { launchSingleTop = true }
+                            },
+                            onClearCaches = { viewModel.clearCaches() },
+                            onOpenDeviceExplorer = {
+                                viewModel.openDeviceRoot()
+                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                            },
+                            onOpenDeviceCategory = { category ->
+                                viewModel.openDeviceCategory(category)
+                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                            },
+                            onOpenInstalledApps = {
+                                viewModel.loadInstalledApps()
+                                navController.navigate(RouteInstalledApps) { launchSingleTop = true }
+                            },
+                            onOpenStorageAnalyzer = {
+                                viewModel.analyzeDeviceStorage()
+                                navController.navigate(RouteStorageAnalyzer) { launchSingleTop = true }
+                            },
+                            onOpenMalwareAnalysis = {
+                                navController.navigate(RouteMalwareAnalysis()) { launchSingleTop = true }
+                            },
+                            onOpenSandboxSecurity = {
+                                navController.navigate(RouteSandboxSecurity) { launchSingleTop = true }
+                            },
+                            onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                            onDownloadUpdate = { viewModel.downloadAndVerifyUpdate(it) },
+                            onCancelDownload = { viewModel.cancelUpdateDownload() },
+                            onDismissUpdateBanner = { viewModel.dismissUpdateBanner(it) },
+                            onOpenReleasePage = onOpenReleasePage,
+                            onExportVerifiedApk = onExportApk
+                        )
+                    } else {
+                        WorkbenchScreen(
+                            projects = projects,
+                            activeProjectId = activeProjectId,
+                            memorySnapshot = memorySnapshot,
+                            progress = progress,
+                            runtimeReport = runtimeReport,
+                            shizukuStatus = shizukuStatus,
+                            fileSizeUnit = fileSizeUnit,
+                            onOpenDocumentClick = { openDocLauncher.launch(arrayOf("*/*")) },
+                            onInspectSelfClick = { viewModel.inspectSelfApk() },
+                            onSelectProject = { pid ->
+                                viewModel.selectProject(pid)
+                                navController.navigate(RouteExplorer) { launchSingleTop = true }
+                            },
+                            onDeleteProject = { viewModel.deleteProject(it) },
+                            onDismissProgress = { viewModel.dismissProgress() },
+                            onRefreshAll = {
+                                viewModel.refreshMemory()
+                                viewModel.refreshRuntimeStatus()
+                            },
+                            onOpenRuntimeDialog = { showRuntimeDialog = true },
+                            onRequestShizuku = { viewModel.requestShizukuPermission() },
+                            onOpenExplorer = { filter -> openExplorerWith(filter) },
+                            onOpenSearch = {
+                                ensureProjectSelected()
+                                navController.navigate(RouteSearch) { launchSingleTop = true }
+                            },
+                            onOpenCorpusMemory = {
+                                viewModel.refreshMemory()
+                                navController.navigate(RouteCorpus) { launchSingleTop = true }
+                            },
+                            onOpenSettings = {
+                                navController.navigate(RouteSettings) { launchSingleTop = true }
+                            },
+                            onClearCaches = { viewModel.clearCaches() },
+                            onSimulateTrim = { viewModel.simulateTrimMemory() },
+                            onExportActiveZip = {
+                                ensureProjectSelected()
+                                val targetName = (activeProject ?: projects.firstOrNull())?.displayName
+                                    ?.replace(Regex("[^A-Za-z0-9._-]"), "_") ?: "bytelab"
+                                createZipLauncher.launch("${targetName}_reconstructed.zip")
+                            },
+                            onOpenDeviceExplorer = {
+                                viewModel.openDeviceRoot()
+                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                            },
+                            onOpenDownloads = {
+                                viewModel.openDownloadsFolder()
+                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                            },
+                            onOpenDeviceCategory = { category ->
+                                viewModel.openDeviceCategory(category)
+                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                            },
+                            onOpenInstalledApps = {
+                                viewModel.loadInstalledApps()
+                                navController.navigate(RouteInstalledApps) { launchSingleTop = true }
+                            },
+                            onOpenLibrarySection = { section ->
+                                viewModel.openLibrarySection(section)
+                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                            },
+                            onOpenStorageAnalyzer = {
+                                viewModel.analyzeDeviceStorage()
+                                navController.navigate(RouteStorageAnalyzer) { launchSingleTop = true }
+                            },
+                            activeScanReport = activeScanReport,
+                            updateState = updateState,
+                            onOpenMalwareAnalysis = {
+                                navController.navigate(RouteMalwareAnalysis()) { launchSingleTop = true }
+                            },
+                            onOpenSandboxSecurity = {
+                                navController.navigate(RouteSandboxSecurity) { launchSingleTop = true }
+                            },
+                            onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                            onDownloadUpdate = { viewModel.downloadAndVerifyUpdate(it) },
+                            onCancelDownload = { viewModel.cancelUpdateDownload() },
+                            onDismissUpdateBanner = { viewModel.dismissUpdateBanner(it) },
+                            onOpenReleasePage = onOpenReleasePage,
+                            onExportVerifiedApk = onExportApk
+                        )
+                    }
                 }
 
                 composable<RouteDeviceFiles> {
@@ -725,17 +839,39 @@ private fun ByteLabRoot(
 
                 composable<RouteSettings> {
                     SettingsScreen(
-                        isDarkTheme = isDarkTheme,
-                        fileSizeUnit = fileSizeUnit,
+                        uiConfig = uiConfig,
+                        isDarkThemeResolved = isDarkTheme,
                         runtimeReport = runtimeReport,
                         shizukuStatus = shizukuStatus,
                         hasLastCrashLog = CrashReporter.readLastCrash(context) != null,
+                        sandboxConfig = sandboxConfig,
+                        sandboxAuditCount = sandboxAuditLog.size,
+                        threatDbModules = threatDbModules,
+                        threatDbRuleCount = threatDbSummaries.size,
+                        updateSettings = updateSettings,
+                        updateState = updateState,
+                        updateHistory = updateHistory,
+                        editorSettings = codeEditorSettings,
                         onBack = { navController.popBackStack() },
-                        onToggleDarkTheme = onToggleDarkTheme,
-                        onCycleFileSizeUnit = onCycleFileSizeUnit,
+                        onUpdateUiConfig = { viewModel.updateAppUiConfig(it) },
+                        onSelectInterfaceMode = { viewModel.setInterfaceMode(it) },
+                        onCycleFileSizeUnit = { viewModel.cycleFileSizeUnit() },
+                        onUpdateEditorSettings = { viewModel.updateCodeEditorSettings(it) },
+                        onUpdateSandboxConfig = { viewModel.updateSandboxConfig(it) },
+                        onOpenMalwareAnalysis = { tab ->
+                            navController.navigate(RouteMalwareAnalysis(initialTab = tab)) { launchSingleTop = true }
+                        },
+                        onOpenSandboxSecurity = {
+                            navController.navigate(RouteSandboxSecurity) { launchSingleTop = true }
+                        },
                         onOpenRuntimeDialog = { showRuntimeDialog = true },
                         onRequestShizuku = { viewModel.requestShizukuPermission() },
                         onClearCaches = { viewModel.clearCaches() },
+                        onOpenStorageAnalyzer = {
+                            viewModel.analyzeDeviceStorage()
+                            navController.navigate(RouteStorageAnalyzer) { launchSingleTop = true }
+                        },
+                        onReloadThreatDb = { viewModel.reloadThreatDatabase() },
                         onViewCrashLog = {
                             val saved = CrashReporter.readLastCrash(context)
                             if (saved != null) {
@@ -744,8 +880,66 @@ private fun ByteLabRoot(
                                 scope.launch { snackbarHostState.showSnackbar("No crashes recorded") }
                             }
                         },
-                        editorSettings = codeEditorSettings,
-                        onUpdateEditorSettings = { viewModel.updateCodeEditorSettings(it) },
+                        onUpdateUpdateSettings = { viewModel.updateUpdateSettings(it) },
+                        onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                        onDownloadUpdate = { viewModel.downloadAndVerifyUpdate(it) },
+                        onCancelUpdateDownload = { viewModel.cancelUpdateDownload() },
+                        onDismissUpdateBanner = { viewModel.dismissUpdateBanner(it) },
+                        onOpenReleasePage = { rel ->
+                            viewModel.buildOpenReleasePageIntent(rel)?.let { intent ->
+                                runCatching { context.startActivity(intent) }
+                            }
+                        },
+                        onExportVerifiedApk = { path, rel ->
+                            pendingExportUpdatePath = path
+                            exportUpdateApkLauncher.launch(rel.apkAsset?.name ?: "ByteLab-${rel.normalizedVersion}.apk")
+                        },
+                        onOpenRepositoryUrl = {
+                            val intent = android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse(GitHubUpdateManager.REPO_URL)
+                            )
+                            runCatching { context.startActivity(intent) }
+                        },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteMalwareAnalysis> { entry ->
+                    val args = entry.toRoute<RouteMalwareAnalysis>()
+                    MalwareAnalysisScreen(
+                        activeReport = activeScanReport,
+                        scanHistory = malwareScans,
+                        isScanning = isScanningMalware,
+                        hasActiveProject = activeProjectId != null,
+                        threatDbModules = threatDbModules,
+                        threatDbSummaries = threatDbSummaries,
+                        selectedThreatDetail = selectedThreatDetail,
+                        initialTab = args.initialTab,
+                        onBack = { navController.popBackStack() },
+                        onRescanActiveProject = { viewModel.scanActiveProjectForMalware() },
+                        onSelectHistoryReport = { viewModel.selectScanReport(it) },
+                        onDeleteHistoryReport = { viewModel.deleteScanReport(it) },
+                        onClearHistory = { viewModel.clearAllScanHistory() },
+                        onInspectRuleDetail = { viewModel.loadThreatDetail(it) },
+                        onDismissRuleDetail = { viewModel.clearSelectedThreatDetail() },
+                        onReloadDatabase = { viewModel.reloadThreatDatabase() },
+                        onOpenSandbox = { navController.navigate(RouteSandboxSecurity) { launchSingleTop = true } },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteSandboxSecurity> {
+                    SandboxSecurityScreen(
+                        config = sandboxConfig,
+                        auditLog = sandboxAuditLog,
+                        lastInspection = lastSandboxInspection,
+                        lastDynamicTrace = lastDynamicTrace,
+                        onBack = { navController.popBackStack() },
+                        onUpdateConfig = { viewModel.updateSandboxConfig(it) },
+                        onInspectActiveSample = { viewModel.inspectActiveWorkspaceInSandbox() },
+                        onRunDisposableTrace = { viewModel.runDisposableDynamicTrace() },
+                        onClearAuditLog = { viewModel.clearSandboxAuditLog() },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
@@ -773,7 +967,7 @@ private fun RuntimeInfoDialog(
     onDismiss: () -> Unit,
     onRecheck: () -> Unit
 ) {
-    val accent = if (report.nativeCoreLoaded) ProvenanceEmerald else CxIndigo
+    val accent = if (report.nativeCoreLoaded) ProvenanceEmerald else MaterialTheme.colorScheme.primary
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {

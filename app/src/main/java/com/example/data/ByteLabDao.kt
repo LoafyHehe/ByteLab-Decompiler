@@ -126,4 +126,19 @@ interface ByteLabDao {
 
     @Query("SELECT COUNT(*) FROM symbols WHERE projectId = :projectId")
     suspend fun countSymbolsForProject(projectId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMalwareScan(scan: MalwareScanEntity)
+
+    @Query("SELECT * FROM malware_scans ORDER BY scannedAtMs DESC LIMIT :limit")
+    fun observeMalwareScans(limit: Int = 50): Flow<List<MalwareScanEntity>>
+
+    @Query("SELECT * FROM malware_scans WHERE projectId = :projectId ORDER BY scannedAtMs DESC LIMIT 1")
+    suspend fun getLatestScanForProject(projectId: String): MalwareScanEntity?
+
+    @Query("DELETE FROM malware_scans WHERE scanId = :scanId")
+    suspend fun deleteMalwareScan(scanId: String)
+
+    @Query("DELETE FROM malware_scans")
+    suspend fun clearMalwareScans()
 }

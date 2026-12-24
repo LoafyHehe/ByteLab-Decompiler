@@ -108,15 +108,34 @@ data class DexClassEntity(
     val isFrameworkCode: Boolean
 )
 
+@Entity(
+    tableName = "malware_scans",
+    indices = [Index(value = ["projectId", "scannedAtMs"])]
+)
+data class MalwareScanEntity(
+    @PrimaryKey val scanId: String,
+    val projectId: String,
+    val targetName: String,
+    val targetSha256: String,
+    val scannedAtMs: Long,
+    val overallRiskLevel: String,
+    val overallScore: Int,
+    val confirmedCount: Int,
+    val suspiciousCount: Int,
+    val benignCount: Int,
+    val reportJson: String
+)
+
 @Database(
     entities = [
         ProjectEntity::class,
         ProjectNodeEntity::class,
         SymbolEntity::class,
         SymbolFtsEntity::class,
-        DexClassEntity::class
+        DexClassEntity::class,
+        MalwareScanEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class ByteLabDatabase : RoomDatabase() {

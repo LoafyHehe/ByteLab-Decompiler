@@ -2,7 +2,7 @@
 ; Uses PrivilegesRequired=lowest for clean installation on standard Windows accounts and Winlator/Wine.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "0.0.1"
 #endif
 
 #ifndef AppImageDir
