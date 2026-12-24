@@ -211,6 +211,7 @@ private fun revealFileInDesktopExplorer(path: String): Boolean {
 fun main(args: Array<String>) {
     // Essential for Winlator / Wine and older Windows GPUs:
     // default Skiko to software rendering unless the user explicitly opts into "--gpu".
+    StartupDiagnostics.install()
     if (!args.contains("--gpu") && System.getProperty("skiko.renderApi").isNullOrBlank()) {
         System.setProperty("skiko.renderApi", "SOFTWARE")
     }
