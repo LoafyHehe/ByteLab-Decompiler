@@ -111,6 +111,11 @@ android {
         if (!reqNative.isNullOrBlank()) {
           it.systemProperty("bytelab.requireNativeJni", reqNative)
         }
+        val robolectricOfflineDir = project.findProperty("bytelab.robolectricOfflineDir")?.toString()
+        if (!robolectricOfflineDir.isNullOrBlank()) {
+          it.systemProperty("robolectric.offline", "true")
+          it.systemProperty("robolectric.dependency.dir", robolectricOfflineDir)
+        }
       }
     }
   }

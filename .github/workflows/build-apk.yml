@@ -240,11 +240,79 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x ./gradlew || true
 
+      - name: Cache Robolectric SDK 36 runtime JAR
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7
+          key: robolectric-android-all-16-robolectric-13921718-i7-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Pre-fetch & verify Robolectric SDK 36 runtime JAR
+        run: |
+          set -euo pipefail
+          COORD="org/robolectric/android-all-instrumented/16-robolectric-13921718-i7"
+          BASE="android-all-instrumented-16-robolectric-13921718-i7"
+          DEST_DIR="${HOME}/.m2/repository/${COORD}"
+          EXPECTED_JAR_SHA512="0576318b89abb0a1c9a760a61bb68ccd2d509b33164b8265d6b1fb587a4b7629e1e805b6c7f8fbefab94fc03c8db8100b1d4856a32728803c242d2677aa7ec76"
+          EXPECTED_POM_SHA512="1638998c677480fb21c074cc66ce286123f581b6c6a9c7b82fdc13f2b1f3ae806bcadb790c8fb73c2606e63bcef71ef9e26c75e874bf94a02caf028a098333d6"
+
+          verify_sha512() {
+            local file="$1"
+            local expected="$2"
+            [ -f "$file" ] || return 1
+            local actual
+            actual="$(sha512sum "$file" | awk '{print $1}')"
+            [ "$actual" = "$expected" ]
+          }
+
+          mkdir -p "$DEST_DIR"
+          if verify_sha512 "${DEST_DIR}/${BASE}.jar" "$EXPECTED_JAR_SHA512" && \
+             verify_sha512 "${DEST_DIR}/${BASE}.pom" "$EXPECTED_POM_SHA512"; then
+            echo "Robolectric SDK 36 artifact already cached and SHA-512 verified."
+            exit 0
+          fi
+
+          MIRRORS=(
+            "https://maven-central.storage-download.googleapis.com/maven2"
+            "https://repo.maven.apache.org/maven2"
+            "https://repo1.maven.org/maven2"
+          )
+
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+
+          for mirror in "${MIRRORS[@]}"; do
+            echo "Trying mirror: ${mirror}/${COORD}"
+            rm -rf "${STAGE:?}"/*
+            ok=true
+            for ext in jar jar.sha512 pom pom.sha512; do
+              if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 \
+                --connect-timeout 30 --max-time 300 \
+                -A "ByteLab-CI/1.0" \
+                "${mirror}/${COORD}/${BASE}.${ext}" \
+                -o "${STAGE}/${BASE}.${ext}"; then
+                echo "Warning: failed to fetch ${BASE}.${ext} from ${mirror}"
+                ok=false
+                break
+              fi
+            done
+            if [ "$ok" = true ] && \
+               verify_sha512 "${STAGE}/${BASE}.jar" "$EXPECTED_JAR_SHA512" && \
+               verify_sha512 "${STAGE}/${BASE}.pom" "$EXPECTED_POM_SHA512"; then
+              mv -f "${STAGE}/${BASE}."* "${DEST_DIR}/"
+              echo "Verified and cached Robolectric SDK 36 artifact from ${mirror}."
+              exit 0
+            fi
+          done
+
+          echo "::error::Failed to download and verify ${BASE}.jar from all Maven mirrors."
+          exit 1
+
       - name: Run unit, Robolectric, and real JNI tests
         run: |
           bash ./gradlew :app:testDebugUnitTest \
             -Pbytelab.nativeLibDir="${PWD}/build-artifacts/host-jni" \
             -Pbytelab.requireNativeJni=true \
+            -Pbytelab.robolectricOfflineDir="${HOME}/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" \
             --stacktrace
 
       - name: Ensure ephemeral debug.keystore exists for debugConfig signing
