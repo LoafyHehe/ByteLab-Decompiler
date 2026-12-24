@@ -1,467 +1,676 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="ByteLab is a free and open-source reverse-engineering platform powered by Kotlin and a native Rust core. Available for Windows and Android.">
-  <meta name="theme-color" content="#1c2128">
-  <title>ByteLab — Free and Open Source Reverse Engineering Platform</title>
-  <link rel="icon" type="image/png" href="bytelab-logo.png">
+  <meta name="description" content="Free and Open Source RE Platform powered by Kotlin and a native Rust core. Available for Windows and Android.">
+  <meta property="og:site_name" content="ByteLab">
+  <meta property="og:title" content="ByteLab">
+  <meta property="og:type" content="website">
+  <meta property="og:description" content="Free and Open Source RE Platform powered by Kotlin and a native Rust core.">
+  <title>ByteLab</title>
+  <link rel="shortcut icon" href="bytelab-logo.png" type="image/png">
+  <link rel="icon" href="bytelab-logo.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="site-header" id="top">
-    <div class="container header-inner">
-      <a class="brand" href="#top" aria-label="ByteLab home">
-        <img src="bytelab-logo.png" alt="ByteLab logo" width="28" height="28">
-        <span>ByteLab</span>
-      </a>
+  <main class="main-area" id="top">
 
-      <button class="menu-toggle" id="menuToggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="siteNav">
-        <span></span>
-        <span></span>
-        <span></span>
-      </button>
+    <!-- ==================== Header Area (Cutter.re skewed hero) ==================== -->
+    <header class="header-area bg-color2">
+      <div class="container">
+        <div class="header-nav">
+          <div class="nav-row">
+            <div class="header-logo">
+              <a href="#top" aria-label="ByteLab home">
+                <img src="bytelab-logo.png" alt="ByteLab" width="38" height="38">
+                <span>ByteLab</span>
+              </a>
+            </div>
 
-      <nav class="site-nav" id="siteNav" aria-label="Main navigation">
-        <a href="#features">Features</a>
-        <a href="#formats">Formats</a>
-        <a href="#download">Download</a>
-        <a href="#security">Security</a>
-        <a href="https://github.com/LoafyHehe/ByteLab-Decompiler" target="_blank" rel="noopener noreferrer">GitHub</a>
-      </nav>
-    </div>
-  </header>
+            <button class="collapse-button" id="menuToggle" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="mainMenu">
+              <span class="icon-bar"></span>
+              <span class="icon-bar"></span>
+              <span class="icon-bar"></span>
+            </button>
 
-  <main>
-    <!-- Hero: dark flat Cutter-style split header with dense IDE preview -->
-    <section class="hero">
-      <div class="container hero-grid">
-        <div class="hero-copy">
-          <h1>Free and Open Source Reverse Engineering Platform</h1>
-          <p class="hero-lead">
-            Powered by <strong>Kotlin</strong> and a native <strong>Rust</strong> core. ByteLab gives you a fast, static-first workbench to inspect APKs, .NET assemblies, JVM bytecode, scripts, and native binaries on Windows and Android.
-          </p>
-          <div class="hero-actions">
-            <a class="btn btn-primary" href="#download">Download 0.0.0</a>
-            <a class="btn btn-outline" href="https://github.com/LoafyHehe/ByteLab-Decompiler" target="_blank" rel="noopener noreferrer">View on GitHub</a>
+            <nav class="cutter-navbar" aria-label="Primary navigation">
+              <ul class="main-menu" id="mainMenu">
+                <li><a href="#download"><b>Download</b></a></li>
+                <li class="has-submenu" id="linksSubmenu">
+                  <button class="submenu-trigger" type="button" aria-expanded="false">
+                    Links
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </button>
+                  <ul>
+                    <li><a href="#formats"><b>Supported Formats</b></a></li>
+                    <li><a href="#security">Security Model</a></li>
+                    <li><a href="#security">Build from source</a></li>
+                    <li><a href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/tag/v0.0.0" target="_blank" rel="noopener noreferrer">Release v0.0.0</a></li>
+                    <li><a href="https://github.com/LoafyHehe/ByteLab-Decompiler/issues" target="_blank" rel="noopener noreferrer">Report an issue</a></li>
+                  </ul>
+                </li>
+                <li><a href="#features">Features</a></li>
+                <li><a href="#formats">Formats</a></li>
+                <li><a href="#community">Community</a></li>
+                <li><a href="https://github.com/LoafyHehe/ByteLab-Decompiler" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+              </ul>
+            </nav>
           </div>
-          <p class="hero-meta">
-            Latest release: <strong>v0.0.0</strong> (MIT License) &middot; v0.0.1 is currently in development.
-          </p>
         </div>
 
-        <div class="hero-preview">
-          <div class="ide-window" aria-label="ByteLab desktop workbench preview">
-            <div class="ide-menubar">
-              <div class="ide-app-title">
-                <img src="bytelab-logo.png" alt="" width="14" height="14">
-                <span>ByteLab - SampleInspector.apk</span>
-              </div>
-              <div class="ide-menus" aria-hidden="true">
-                <span>File</span>
-                <span>Edit</span>
-                <span>View</span>
-                <span>Analyze</span>
-                <span>Security</span>
-                <span>Help</span>
-              </div>
-            </div>
-
-            <div class="ide-tabs" role="tablist" aria-label="Workbench views">
-              <button class="ide-tab active" type="button" role="tab" aria-selected="true" data-view="decompiler">Decompiler</button>
-              <button class="ide-tab" type="button" role="tab" aria-selected="false" data-view="headers">ELF / Headers</button>
-              <button class="ide-tab" type="button" role="tab" aria-selected="false" data-view="scanner">Threat Scan</button>
-              <button class="ide-tab" type="button" role="tab" aria-selected="false" data-view="hex">Hex Dump</button>
-            </div>
-
-            <div class="ide-body">
-              <aside class="ide-sidebar" aria-label="Sample symbols">
-                <div class="ide-pane-title">Project</div>
-                <button class="ide-item active" type="button" data-file="telemetry">TelemetryClient.kt</button>
-                <button class="ide-item" type="button" data-file="manifest">AndroidManifest.xml</button>
-                <button class="ide-item" type="button" data-file="report">ReportService.cs</button>
-                <div class="ide-pane-title ide-pane-sep">Summary</div>
-                <dl class="ide-kv">
-                  <div><dt>Type</dt><dd>APK / DEX</dd></div>
-                  <div><dt>Arch</dt><dd>arm64-v8a</dd></div>
-                  <div><dt>SHA-256</dt><dd>9f4c...b812</dd></div>
-                  <div><dt>Exec</dt><dd>Disabled</dd></div>
-                </dl>
-              </aside>
-
-              <div class="ide-main">
-                <div class="ide-view active" id="view-decompiler" role="tabpanel">
-                  <div class="ide-subbar">
-                    <span id="ideFilePath">classes.dex / com.example.inspector.TelemetryClient</span>
-                    <span id="ideFileTag">JADX output</span>
-                  </div>
-                  <pre class="ide-code" id="ideCode"><code><span class="ln"> 1</span><span class="kw">package</span> com.example.inspector
-<span class="ln"> 2</span>
-<span class="ln"> 3</span><span class="kw">import</span> java.net.HttpURLConnection
-<span class="ln"> 4</span><span class="kw">import</span> java.net.URL
-<span class="ln"> 5</span>
-<span class="ln"> 6</span><span class="cm">// Static reconstruction only - sample never executed</span>
-<span class="ln"> 7</span><span class="kw">class</span> <span class="ty">TelemetryClient</span>(<span class="kw">private val</span> endpoint: <span class="ty">String</span>) {
-<span class="ln"> 8</span>    <span class="kw">fun</span> <span class="fn">sendCrashSummary</span>(msg: <span class="ty">String</span>): <span class="ty">Int</span> {
-<span class="ln"> 9</span>        <span class="kw">val</span> body = <span class="st">"""{"content":"Crash: $msg"}"""</span>
-<span class="ln">10</span>        <span class="kw">val</span> conn = <span class="ty">URL</span>(endpoint).openConnection() <span class="kw">as</span> <span class="ty">HttpURLConnection</span>
-<span class="ln">11</span>        conn.requestMethod = <span class="st">"POST"</span>
-<span class="ln">12</span>        conn.doOutput = <span class="kw">true</span>
-<span class="ln">13</span>        conn.outputStream.use { it.write(body.toByteArray()) }
-<span class="ln">14</span>        <span class="kw">return</span> conn.responseCode
-<span class="ln">15</span>    }
-<span class="ln">16</span>}</code></pre>
-                </div>
-
-                <div class="ide-view" id="view-headers" role="tabpanel">
-                  <div class="ide-subbar">
-                    <span>lib/arm64-v8a/libbytelab_core.so</span>
-                    <span>Rust native inspector</span>
-                  </div>
-                  <pre class="ide-code"><code><span class="ln"> 1</span><span class="cm">; ELF64 Header (Little Endian, AArch64)</span>
-<span class="ln"> 2</span><span class="kw">e_ident</span>     : 7f 45 4c 46 02 01 01 00
-<span class="ln"> 3</span><span class="kw">e_type</span>      : ET_DYN (Shared object file)
-<span class="ln"> 4</span><span class="kw">e_machine</span>   : EM_AARCH64 (0xb7)
-<span class="ln"> 5</span><span class="kw">e_entry</span>     : 0x0000000000000000
-<span class="ln"> 6</span><span class="cm">; Selected JNI exports</span>
-<span class="ln"> 7</span><span class="nm">0001a420</span>  <span class="fn">nativeDiagnosticsJson</span>
-<span class="ln"> 8</span><span class="nm">0001a8c0</span>  <span class="fn">nativeSha256File</span>
-<span class="ln"> 9</span><span class="nm">0001b110</span>  <span class="fn">nativeInspectArchiveEntries</span>
-<span class="ln">10</span><span class="nm">0001b9a0</span>  <span class="fn">nativeInspectDexHeader</span>
-<span class="ln">11</span><span class="nm">0001c040</span>  <span class="fn">nativeInspectAxmlHeader</span></code></pre>
-                </div>
-
-                <div class="ide-view" id="view-scanner" role="tabpanel">
-                  <div class="ide-subbar">
-                    <span>Contextual Analysis Report</span>
-                    <span>2 correlated entries</span>
-                  </div>
-                  <table class="ide-table">
-                    <thead>
-                      <tr>
-                        <th>Severity</th>
-                        <th>Finding</th>
-                        <th>Data Flow</th>
-                        <th>Conf.</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td><span class="sev sev-info">INFO</span></td>
-                        <td>Crash webhook POST</td>
-                        <td><code>CrashLog -&gt; JSON -&gt; HTTP</code></td>
-                        <td>86%</td>
-                      </tr>
-                      <tr>
-                        <td><span class="sev sev-high">HIGH</span></td>
-                        <td>Token exfil chain (example)</td>
-                        <td><code>AuthStore -&gt; Base64 -&gt; Webhook</code></td>
-                        <td>93%</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <p class="ide-note">
-                    Single API hits like HTTP POST are not flagged on their own. Severity escalates only when sensitive sources connect to outbound or persistence sinks.
-                  </p>
-                </div>
-
-                <div class="ide-view" id="view-hex" role="tabpanel">
-                  <div class="ide-subbar">
-                    <span>classes.dex</span>
-                    <span>Offset 0x00000000</span>
-                  </div>
-                  <pre class="ide-code"><code><span class="nm">00000000</span>  64 65 78 0a 30 33 35 00  a1 4d 82 19 04 c0 e7 51  <span class="cm">|dex.035..M.....Q|</span>
-<span class="nm">00000010</span>  3b 78 90 12 f4 01 aa 62  45 09 22 7c 91 33 0e d8  <span class="cm">|;x.....bE."|.3..|</span>
-<span class="nm">00000020</span>  10 8c 01 00 70 00 00 00  78 56 34 12 00 00 00 00  <span class="cm">|....p...xV4.....|</span>
-<span class="nm">00000030</span>  00 00 00 00 40 24 00 00  12 03 00 00 70 00 00 00  <span class="cm">|....@$......p...|</span>
-<span class="nm">00000040</span>  58 01 00 00 b8 0c 00 00  2a 00 00 00 18 12 00 00  <span class="cm">|X.......*.......|</span>
-<span class="nm">00000050</span>  44 00 00 00 60 15 00 00  1c 02 00 00 f0 18 00 00  <span class="cm">|D...`...........|</span>
-<span class="nm">00000060</span>  08 00 00 00 84 22 00 00  00 00 00 00 00 00 00 00  <span class="cm">|....."..........|</span></code></pre>
-                </div>
+        <div class="header-banner">
+          <div class="banner-row">
+            <div class="banner-col-left">
+              <div class="banner-content">
+                <h1 class="big-font1 white-text m-b-30">ByteLab</h1>
+                <h5 class="white-text m-b-40">
+                  Free and Open Source RE Platform powered by <a href="https://github.com/LoafyHehe/ByteLab-Decompiler" target="_blank" rel="noopener noreferrer">Kotlin &amp; Rust</a>
+                </h5>
+                <ul class="banner-btn list-inline">
+                  <li>
+                    <a href="#download" class="dwn-btn1 btn">
+                      <span>Download</span>
+                    </a>
+                  </li>
+                  <li>
+                    <a href="https://github.com/LoafyHehe/ByteLab-Decompiler" target="_blank" rel="noopener noreferrer" class="dwn-btn2 btn">
+                      <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+                        <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55 0-.27-.01-1.17-.02-2.12-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.34.96.1-.74.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.19-1.49 3.15-1.18 3.15-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+                      </svg>
+                      <span>Source</span>
+                    </a>
+                  </li>
+                </ul>
               </div>
             </div>
 
-            <div class="ide-statusbar">
-              <span>Static mode &middot; Read-only</span>
-              <span>Rust core ready</span>
-              <span>ByteLab 0.0.0</span>
+            <div class="banner-col-right">
+              <div class="banner-mockup">
+                <!-- Light-theme ByteLab workbench mockup hanging across the skewed curve like cutter_head_light_theme.png -->
+                <div class="mockup-window" aria-label="ByteLab workbench preview">
+                  <div class="mockup-titlebar">
+                    <img src="bytelab-logo.png" alt="" width="16" height="16">
+                    <span>ByteLab &mdash; SampleInspector.apk</span>
+                    <span class="mockup-mode">Static Mode</span>
+                  </div>
+                  <div class="mockup-toolbar">
+                    <span>File</span>
+                    <span>View</span>
+                    <span>Analyze</span>
+                    <span>Scanner</span>
+                    <span>Sandbox</span>
+                  </div>
+                  <div class="mockup-body">
+                    <div class="mockup-tree">
+                      <div class="mt-head">Functions</div>
+                      <button type="button" class="mt-item active" data-sample="telemetry">TelemetryClient.kt</button>
+                      <button type="button" class="mt-item" data-sample="manifest">AndroidManifest.xml</button>
+                      <button type="button" class="mt-item" data-sample="elf">libbytelab_core.so</button>
+                      <div class="mt-head mt-sep">Info</div>
+                      <div class="mt-meta"><span>Format</span><strong>APK / DEX</strong></div>
+                      <div class="mt-meta"><span>Arch</span><strong>arm64-v8a</strong></div>
+                      <div class="mt-meta"><span>Exec</span><strong>Blocked</strong></div>
+                    </div>
+                    <div class="mockup-editor">
+                      <div class="me-tabs">
+                        <span class="me-tab active" id="mockupTabName">TelemetryClient.kt</span>
+                        <span class="me-tab-sub" id="mockupTabTag">JADX</span>
+                      </div>
+                      <pre class="me-code" id="mockupCode"><code><span class="ln">1</span><span class="kw">package</span> com.example.inspector
+<span class="ln">2</span><span class="kw">import</span> java.net.HttpURLConnection
+<span class="ln">3</span>
+<span class="ln">4</span><span class="cm">// Reconstructed statically</span>
+<span class="ln">5</span><span class="kw">class</span> <span class="ty">TelemetryClient</span>(<span class="kw">val</span> url: <span class="ty">String</span>) {
+<span class="ln">6</span>  <span class="kw">fun</span> <span class="fn">sendCrash</span>(msg: <span class="ty">String</span>): <span class="ty">Int</span> {
+<span class="ln">7</span>    <span class="kw">val</span> body = <span class="st">"{\"crash\":\"$msg\"}"</span>
+<span class="ln">8</span>    <span class="kw">val</span> c = <span class="ty">URL</span>(url).openConnection()
+<span class="ln">9</span>    c.requestMethod = <span class="st">"POST"</span>
+<span class="ln">10</span>    c.outputStream.write(body.toByteArray())
+<span class="ln">11</span>    <span class="kw">return</span> c.responseCode
+<span class="ln">12</span>  }
+<span class="ln">13</span>}</code></pre>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </section>
 
-    <!-- White Band: Features (Cutter-style clean flat icon + text layout, no SaaS boxes) -->
-    <section class="band band-light" id="features">
+        <div class="header-shape" aria-hidden="true">
+          <div class="shape-blob left"></div>
+          <div class="shape-blob right"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ==================== Feature Area (Cutter.re 2x2 crosshair cards) ==================== -->
+    <section class="feature-area bg-color1 p-b-100" id="feature">
       <div class="container">
-        <div class="section-heading">
-          <h2>Features</h2>
-          <p>A straightforward reverse-engineering environment designed for clarity and static safety across PC and mobile.</p>
-        </div>
-
-        <div class="feature-list">
-          <div class="feature-item">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
-            <div>
-              <h3>Multi-Format Decompilation</h3>
-              <p>Inspect Java, Kotlin, Smali, Python, Lua, and managed .NET assemblies using JADX, CFR, dexlib2, and dedicated ByteLab parsers.</p>
+        <div class="feature-wrapper">
+          <div class="section-title-wrap">
+            <div class="section-title m-b-70">
+              <h2 class="big-font2">We built a powerful multi-platform reverse engineering tool.</h2>
+              <p>ByteLab's goal is to be an advanced FREE and open-source reverse-engineering platform while keeping safety and user experience in mind. Built for Windows and Android.</p>
             </div>
           </div>
 
-          <div class="feature-item">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="m9 12 2 2 4-4"></path></svg>
-            <div>
-              <h3>Contextual Malware Analysis</h3>
-              <p>Correlates indicators and traces source-to-sink data flows so ordinary crash logging is separated from credential or token theft.</p>
-            </div>
-          </div>
+          <div class="feature-grid">
+            <article class="feature-box">
+              <div class="feature-logo">
+                <div class="mini-visual mini-rust" aria-hidden="true">
+                  <div class="mini-badge">libbytelab_core</div>
+                  <div class="mini-lines">
+                    <div><span>SHA-256</span><strong>nativeSha256File</strong></div>
+                    <div><span>DEX / AXML</span><strong>nativeInspectHeader</strong></div>
+                    <div><span>Archive</span><strong>nativeInspectEntries</strong></div>
+                  </div>
+                </div>
+              </div>
+              <div class="feature-content">
+                <h4 class="heading-4">Powered by Rust Core</h4>
+                <p>ByteLab uses a shared native Rust core for fast hashing, archive inspection, and header parsing across Android, Windows GUI, and CLI.</p>
+              </div>
+            </article>
 
-          <div class="feature-item">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="7" y1="9" x2="17" y2="9"></line><line x1="7" y1="13" x2="14" y2="13"></line><line x1="7" y1="17" x2="11" y2="17"></line></svg>
-            <div>
-              <h3>Native Rust Core &amp; CLI</h3>
-              <p>Shared Rust library accelerates hashing, archive entry checks, and DEX/AXML/ELF header inspection, alongside a standalone Windows CLI.</p>
-            </div>
-          </div>
+            <article class="feature-box">
+              <div class="feature-logo">
+                <div class="mini-visual mini-hex" aria-hidden="true">
+                  <code>00000000  64 65 78 0a 30 33 35 00  |dex.035.|
+00000008  a1 4d 82 19 04 c0 e7 51  |.M.....Q|
+00000010  3b 78 90 12 f4 01 aa 62  |;x.....b|
+00000018  45 09 22 7c 91 33 0e d8  |E."|.3..|</code>
+                </div>
+              </div>
+              <div class="feature-content">
+                <h4 class="heading-4">Interactive Code Viewer</h4>
+                <p>Custom Kotlin Compose editor with syntax highlighting, toggleable line numbers, word wrap, font scaling, and provenance badges.</p>
+              </div>
+            </article>
 
-          <div class="feature-item">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
-            <div>
-              <h3>Modular Threat Database</h3>
-              <p>Expandable, inert reference files covering RATs, trojans, keyloggers, stealers, persistence, and obfuscation, streamed with bounded memory.</p>
-            </div>
-          </div>
+            <article class="feature-box">
+              <div class="feature-logo">
+                <div class="mini-visual mini-scan" aria-hidden="true">
+                  <div class="scan-row scan-ok"><span>INFO</span> Crash webhook POST &rarr; 86%</div>
+                  <div class="scan-row scan-warn"><span>HIGH</span> AuthStore &rarr; Base64 &rarr; Sink</div>
+                  <div class="scan-row scan-ok"><span>SAFE</span> Static mode &middot; No execution</div>
+                </div>
+              </div>
+              <div class="feature-content">
+                <h4 class="heading-4">Contextual Malware Scanner</h4>
+                <p>Traces source-to-sink data flows and correlates indicators instead of flagging every single keyword or ordinary crash logger.</p>
+              </div>
+            </article>
 
-          <div class="feature-item">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-            <div>
-              <h3>Static by Default</h3>
-              <p>Imported samples are never executed automatically. Archive extraction enforces path-traversal blocking and zip-bomb compression limits.</p>
-            </div>
-          </div>
-
-          <div class="feature-item">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
-            <div>
-              <h3>Custom Kotlin Code Viewer</h3>
-              <p>Lightweight syntax-highlighted viewer built directly in Kotlin Compose with line numbers, word wrap, font sizing, and provenance labels.</p>
-            </div>
+            <article class="feature-box">
+              <div class="feature-logo">
+                <div class="mini-visual mini-decomp" aria-hidden="true">
+                  <div class="decomp-pills">
+                    <span>APK</span><span>DEX</span><span>JAR</span><span>DLL</span>
+                    <span>PYC</span><span>LUA</span><span>ELF</span><span>PE</span>
+                    <span>IPA</span><span>ASAR</span>
+                  </div>
+                  <div class="decomp-bar">JADX &middot; CFR &middot; dexlib2 &middot; ByteLab</div>
+                </div>
+              </div>
+              <div class="feature-content">
+                <h4 class="heading-4">Multi-Format Decompiler</h4>
+                <p>Inspect Android packages, JVM bytecode, managed .NET assemblies, Python/Lua scripts, native binaries, and modern app frameworks.</p>
+              </div>
+            </article>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Subtle Gray Band: Supported Formats -->
-    <section class="band band-muted" id="formats">
+    <!-- ==================== Service Area (Cutter.re 3-column crimson grid) ==================== -->
+    <section class="service-area p-b-100 p-t-100 bg-color2 white-text" id="features">
+      <div class="cutter-ani" aria-hidden="true">
+        <span class="shape-one"></span>
+        <span class="shape-two"></span>
+        <span class="shape-tree"></span>
+      </div>
+
       <div class="container">
-        <div class="section-heading">
-          <h2>Supported Formats</h2>
-          <p>Output depth depends on the target format: managed bytecode supports reconstruction, while native binaries expose headers, symbols, and heuristic pseudocode.</p>
-        </div>
+        <div class="service-wrapper">
+          <div class="service-grid">
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Open Source</h4>
+                <p class="font-color5">Completely FREE and licensed under MIT</p>
+                <div class="service-line line-color1"></div>
+              </div>
+            </div>
 
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Ecosystem</th>
-                <th>Formats</th>
-                <th>What ByteLab Inspects</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>Android</strong></td>
-                <td><code>APK, AAB, XAPK, APKS, APKM, AAR, DEX</code></td>
-                <td>Manifest, resources, Smali, Java/Kotlin reconstruction</td>
-              </tr>
-              <tr>
-                <td><strong>Java &amp; Kotlin</strong></td>
-                <td><code>CLASS, JAR, WAR, EAR, DEX</code></td>
-                <td>Bytecode decompilation and Kotlin metadata</td>
-              </tr>
-              <tr>
-                <td><strong>.NET</strong></td>
-                <td><code>DLL, EXE</code></td>
-                <td>Managed assembly IL metadata and class reconstruction</td>
-              </tr>
-              <tr>
-                <td><strong>Python &amp; Lua</strong></td>
-                <td><code>PY, PYC, PYO, LUA, LUAC, LUB</code></td>
-                <td>Script source viewing and bytecode overview</td>
-              </tr>
-              <tr>
-                <td><strong>Native Binaries</strong></td>
-                <td><code>PE, ELF, SO, C/C++, Go, Rust</code></td>
-                <td>Headers, sections, imports/exports, and pseudocode</td>
-              </tr>
-              <tr>
-                <td><strong>Frameworks</strong></td>
-                <td><code>ASAR, SWF</code> (Flutter, Unity, React Native, Godot)</td>
-                <td>Bundled assets, layout, and framework detection</td>
-              </tr>
-              <tr>
-                <td><strong>iOS</strong></td>
-                <td><code>IPA, Mach-O, PLIST</code></td>
-                <td>Package contents, plists, and binary metadata</td>
-              </tr>
-            </tbody>
-          </table>
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Decompiler</h4>
+                <p class="font-color5">JADX, CFR, and dexlib2 integration for bytecode</p>
+                <div class="service-line line-color3"></div>
+              </div>
+            </div>
+
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="m9 12 2 2 4-4"></path></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Contextual Scanning</h4>
+                <p class="font-color5">Correlates data flows with confidence scores</p>
+                <div class="service-line line-color2"></div>
+              </div>
+            </div>
+
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Threat Database</h4>
+                <p class="font-color5">Modular, inert indicator files streamed on demand</p>
+                <div class="service-line line-color3"></div>
+              </div>
+            </div>
+
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Static Sandbox</h4>
+                <p class="font-color5">Untrusted files are never executed on import</p>
+                <div class="service-line line-color1"></div>
+              </div>
+            </div>
+
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line><line x1="15" y1="3" x2="15" y2="21"></line></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Header &amp; Hex View</h4>
+                <p class="font-color5">Inspect raw ELF, DEX, PE, and AXML structures</p>
+                <div class="service-line line-color2"></div>
+              </div>
+            </div>
+
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Windows CLI</h4>
+                <p class="font-color5">Standalone Rust CLI for fast terminal checks</p>
+                <div class="service-line line-color1"></div>
+              </div>
+            </div>
+
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"></path><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Archive Guardrails</h4>
+                <p class="font-color5">Path-traversal and zip-bomb ratio protection</p>
+                <div class="service-line line-color3"></div>
+              </div>
+            </div>
+
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Fast Search</h4>
+                <p class="font-color5">Indexed lookups across decoded project trees</p>
+                <div class="service-line line-color2"></div>
+              </div>
+            </div>
+
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Provenance Badges</h4>
+                <p class="font-color5">Distinguishes source, metadata, and pseudocode</p>
+                <div class="service-line line-color3"></div>
+              </div>
+            </div>
+
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Android &amp; Windows</h4>
+                <p class="font-color5">Inspect packages on mobile or desktop x64</p>
+                <div class="service-line line-color1"></div>
+              </div>
+            </div>
+
+            <div class="service-box">
+              <div class="service-logo">
+                <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"></path></svg>
+              </div>
+              <div class="service-content">
+                <h4 class="heading-4 white-text">Modern Compose UI</h4>
+                <p class="font-color5">Built with Kotlin, Jetpack Compose, and M3</p>
+                <div class="service-line line-color2"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="service-more">
+            APK / DEX &bull; AAB &amp; Split APKs &bull; .NET Assemblies &bull; Python &amp; Lua &bull; ELF &amp; PE &bull; Smali &bull; Syntax Highlighting &bull; Scan History &bull; And more...
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- Dark Band: Download v0.0.0 (STRICTLY Windows and Android only) -->
-    <section class="band band-dark" id="download">
+    <!-- ==================== Supported Formats & Security (Cutter Blog-area clean white band) ==================== -->
+    <section class="blog-area bg-color1 p-t-130 p-b-100" id="formats">
       <div class="container">
-        <div class="section-heading section-heading-dark">
-          <h2>Getting ByteLab</h2>
-          <p>Current release is <strong>v0.0.0</strong>, available for <strong>Windows</strong> and <strong>Android</strong> only. Version 0.0.1 is not released yet.</p>
-        </div>
-
-        <div class="download-grid">
-          <div class="download-box">
-            <div class="download-box-head">
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
-                <path d="M2 4.5 10.5 3.3v8.2H2V4.5zm9.5-1.35L22 1.7v9.8H11.5V3.15zM2 12.5h8.5v8.2L2 19.5v-7zm9.5 0H22v9.8l-10.5-1.45V12.5z"/>
-              </svg>
-              <h3>Windows</h3>
-              <span class="ver-label">v0.0.0 &middot; x64</span>
+        <div class="blog-wrapper">
+          <div class="section-title-row">
+            <div class="section-title m-b-60">
+              <h2 class="big-font2">Supported formats &amp; honest boundaries.</h2>
+              <p>Coverage depends on the target format: managed bytecode supports source reconstruction, while native binaries provide headers, metadata, and heuristic pseudocode.</p>
             </div>
-            <p class="download-box-desc">Compose Desktop GUI (with bundled Java runtime and native Rust core) or standalone Windows CLI.</p>
-
-            <div class="download-rows">
-              <a class="dl-row" href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/download/v0.0.0/bytelab-windows-gui-setup.zip" target="_blank" rel="noopener noreferrer">
-                <div>
-                  <strong>Windows Setup</strong>
-                  <span>bytelab-windows-gui-setup.zip</span>
-                </div>
-                <span class="dl-action">Download</span>
-              </a>
-
-              <a class="dl-row" href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/download/v0.0.0/ByteLab-Windows-x64-Portable.zip" target="_blank" rel="noopener noreferrer">
-                <div>
-                  <strong>Windows Portable</strong>
-                  <span>ByteLab-Windows-x64-Portable.zip</span>
-                </div>
-                <span class="dl-action">Download</span>
-              </a>
-
-              <a class="dl-row" href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/download/v0.0.0/bytelab-windows-cli.zip" target="_blank" rel="noopener noreferrer">
-                <div>
-                  <strong>Windows CLI</strong>
-                  <span>bytelab-windows-cli.zip</span>
-                </div>
-                <span class="dl-action">Download</span>
-              </a>
-            </div>
+            <a href="https://github.com/LoafyHehe/ByteLab-Decompiler" target="_blank" rel="noopener noreferrer" class="all-view-btn">View Repository</a>
           </div>
 
-          <div class="download-box">
-            <div class="download-box-head">
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
-                <path d="M17.6 9.48l1.84-3.18a.65.65 0 0 0-.23-.88.64.64 0 0 0-.88.23l-1.87 3.24A11.4 11.4 0 0 0 12 8c-1.57 0-3.07.31-4.46.89L5.67 5.65a.64.64 0 0 0-.88-.23.65.65 0 0 0-.23.88L6.4 9.48A10.7 10.7 0 0 0 1.5 18h21a10.7 10.7 0 0 0-4.9-8.52zM7.5 14.75a1.15 1.15 0 1 1 0-2.3 1.15 1.15 0 0 1 0 2.3zm9 0a1.15 1.15 0 1 1 0-2.3 1.15 1.15 0 0 1 0 2.3z"/>
-              </svg>
-              <h3>Android</h3>
-              <span class="ver-label">v0.0.0 &middot; APK</span>
-            </div>
-            <p class="download-box-desc">On-device Jetpack Compose reverse-engineering workbench with bundled native Rust core libraries.</p>
+          <div class="info-cards-grid">
+            <article class="info-card">
+              <div class="post-date-badge">7<span>Types</span></div>
+              <h4 class="heading-4 m-b-20">Format Coverage</h4>
+              <div class="table-scroll">
+                <table class="formats-table">
+                  <thead>
+                    <tr>
+                      <th>Ecosystem</th>
+                      <th>Formats</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>Android</strong></td>
+                      <td>APK, AAB, XAPK, APKS, APKM, AAR, DEX</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Java &amp; Kotlin</strong></td>
+                      <td>CLASS, JAR, WAR, EAR, DEX</td>
+                    </tr>
+                    <tr>
+                      <td><strong>.NET</strong></td>
+                      <td>DLL, EXE (managed assemblies)</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Python &amp; Lua</strong></td>
+                      <td>PY, PYC, PYO, LUA, LUAC, LUB</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Native</strong></td>
+                      <td>PE, ELF, SO, C/C++, Go, Rust</td>
+                    </tr>
+                    <tr>
+                      <td><strong>Frameworks</strong></td>
+                      <td>ASAR, SWF, Flutter, Unity, RN, Godot</td>
+                    </tr>
+                    <tr>
+                      <td><strong>iOS</strong></td>
+                      <td>IPA, Mach-O, PLIST</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
 
-            <div class="download-rows">
-              <a class="dl-row" href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/download/v0.0.0/bytelab-android-apk.zip" target="_blank" rel="noopener noreferrer">
-                <div>
-                  <strong>Android</strong>
-                  <span>bytelab-android-apk.zip</span>
+            <article class="info-card" id="security">
+              <div class="post-date-badge">MIT<span>Safe</span></div>
+              <h4 class="heading-4 m-b-20">Security Model &amp; Build</h4>
+              <p class="card-copy"><strong>Enforced inside ByteLab:</strong> Static inspection only by default (never auto-executes samples), path-traversal checks, zip-bomb ratio limits, malformed header validation, and bounded memory usage.</p>
+              <p class="card-copy"><strong>Realistic limits:</strong> Not a hardware hypervisor or kernel syscall firewall. Use a disposable VM for live dynamic detonation.</p>
+              <div class="build-snippet-wrap">
+                <div class="build-head">
+                  <span>Build from source (JDK 21)</span>
+                  <button type="button" class="copy-btn" id="copyBuildBtn">Copy</button>
                 </div>
-                <span class="dl-action">Download</span>
-              </a>
-            </div>
-
-            <p class="download-box-note">
-              Extract the archive and install the contained APK. Includes native libraries for <code>arm64-v8a</code>, <code>armeabi-v7a</code>, and <code>x86_64</code>.
-            </p>
-          </div>
-        </div>
-
-        <p class="release-link">
-          All binaries above come from the <a href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/tag/v0.0.0" target="_blank" rel="noopener noreferrer">v0.0.0 release on GitHub</a>.
-        </p>
-      </div>
-    </section>
-
-    <!-- White Band: Security Model & Build From Source -->
-    <section class="band band-light" id="security">
-      <div class="container split-section">
-        <div class="split-col">
-          <h2>Security Boundaries</h2>
-          <p>ByteLab treats imported files as untrusted and keeps static safety separate from OS-level isolation.</p>
-
-          <h3>What ByteLab enforces</h3>
-          <ul class="plain-list">
-            <li>Static analysis only by default; never auto-executes APKs, EXEs, DLLs, or scripts.</li>
-            <li>Path-traversal checks and zip-bomb compression-ratio limits during archive reads.</li>
-            <li>Truncated and malformed header validation for ELF, DEX, and PE files.</li>
-            <li>Bounded memory usage with streaming threat-database indexing.</li>
-          </ul>
-
-          <h3>Known limitations</h3>
-          <ul class="plain-list">
-            <li>ByteLab is not a hypervisor or kernel-level syscall sandbox.</li>
-            <li>Heavily obfuscated reflective chains still benefit from manual review.</li>
-            <li>Run live dynamic malware testing inside a dedicated VM or disposable device.</li>
-          </ul>
-        </div>
-
-        <div class="split-col">
-          <h2>Build from Source</h2>
-          <p>ByteLab is open source under the MIT License. Building requires JDK 21, the Android SDK, and optionally Rust stable for the native core.</p>
-
-          <div class="terminal-box">
-            <div class="terminal-head">
-              <span>build</span>
-              <button type="button" class="copy-btn" id="copyBuildBtn">Copy</button>
-            </div>
-            <pre id="buildSnippet"><code>git clone https://github.com/LoafyHehe/ByteLab-Decompiler.git
+                <pre id="buildSnippet"><code>git clone https://github.com/LoafyHehe/ByteLab-Decompiler.git
 cd ByteLab-Decompiler
 ./gradlew :app:assembleDebug
 ./gradlew :desktop:test</code></pre>
+              </div>
+            </article>
           </div>
-
-          <p class="source-note">
-            Explore the codebase, open issues, or track upcoming v0.0.1 work on <a href="https://github.com/LoafyHehe/ByteLab-Decompiler" target="_blank" rel="noopener noreferrer">GitHub</a>.
-          </p>
         </div>
       </div>
     </section>
-  </main>
 
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <div class="footer-left">
-        <div class="footer-brand">
-          <img src="bytelab-logo.png" alt="ByteLab logo" width="22" height="22">
-          <span>ByteLab</span>
+    <!-- ==================== Watch / Coming Soon Band (Cutter.re exact two-tone overlay section) ==================== -->
+    <section class="watch-video-area bg-image1 bg-overlay p-t-130 p-b-130">
+      <div class="container">
+        <div class="watch-video-wrapper">
+          <div class="watch-grid">
+            <div class="watch-video-play">
+              <img src="bytelab-banner.png" alt="ByteLab banner preview">
+            </div>
+            <div class="watch-video-content">
+              <div class="watch-video-top">
+                <h2 class="heading-1 white-text">Coming Soon!</h2>
+              </div>
+              <div class="watch-video-bottom">
+                <h5 class="m-b-20 heading-5">ByteLab v0.0.1 is still in development</h5>
+                <p>More improvements and features are planned before v0.0.1 ships. For now, all public downloads below are strictly for the official <strong>v0.0.0</strong> release on Windows and Android.</p>
+              </div>
+            </div>
+          </div>
         </div>
-        <p>Free and open-source software maintained by <strong>LoafyHehe</strong> under the MIT License.</p>
       </div>
+    </section>
 
-      <nav class="footer-links" aria-label="Footer links">
-        <a href="https://github.com/LoafyHehe/ByteLab-Decompiler" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/tag/v0.0.0" target="_blank" rel="noopener noreferrer">Releases (v0.0.0)</a>
-        <a href="https://github.com/LoafyHehe/ByteLab-Decompiler/issues" target="_blank" rel="noopener noreferrer">Issues</a>
-        <a href="https://github.com/LoafyHehe/ByteLab-Decompiler/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
-        <a href="https://github.com/LoafyHehe/ByteLab-Decompiler/blob/main/NOTICE.md" target="_blank" rel="noopener noreferrer">NOTICE.md</a>
-        <a href="https://github.com/LoafyHehe/ByteLab-Decompiler/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
-      </nav>
+    <!-- ==================== Download Area (Cutter.re white download band, ONLY v0.0.0: Windows & Android) ==================== -->
+    <section class="download-area bg-color1 p-b-130 p-t-100" id="download">
+      <div class="container">
+        <div class="download-wrapper">
+          <div class="download-grid">
+            <div class="download-content">
+              <div class="section-title m-b-40">
+                <h2 class="big-font2">ByteLab is available for Windows and Android</h2>
+                <p>Pick your platform below. All links point directly to the official <strong>v0.0.0</strong> GitHub release.</p>
+              </div>
+
+              <div class="version-inline m-b-30">
+                <h3>Download ByteLab version</h3>
+                <span class="version-badge">0.0.0</span>
+              </div>
+
+              <!-- Platform 1: Windows -->
+              <div class="platform-group">
+                <h4 class="platform-label">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                    <path d="M2 4.5 10.5 3.3v8.2H2V4.5zm9.5-1.35L22 1.7v9.8H11.5V3.15zM2 12.5h8.5v8.2L2 19.5v-7zm9.5 0H22v9.8l-10.5-1.45V12.5z"/>
+                  </svg>
+                  Windows (PC)
+                </h4>
+                <ul class="banner-btn list-inline dl-group-btns">
+                  <li>
+                    <a href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/download/v0.0.0/bytelab-windows-gui-setup.zip" target="_blank" rel="noopener noreferrer" class="dwn-btn3 btn btn-primary">
+                      Windows Setup
+                    </a>
+                  </li>
+                  <li>
+                    <a href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/download/v0.0.0/ByteLab-Windows-x64-Portable.zip" target="_blank" rel="noopener noreferrer" class="dwn-btn3 btn btn-primary">
+                      Windows Portable
+                    </a>
+                  </li>
+                  <li>
+                    <a href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/download/v0.0.0/bytelab-windows-cli.zip" target="_blank" rel="noopener noreferrer" class="dwn-btn3 btn btn-primary">
+                      Windows CLI
+                    </a>
+                  </li>
+                </ul>
+              </div>
+
+              <!-- Platform 2: Android -->
+              <div class="platform-group">
+                <h4 class="platform-label">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                    <path d="M17.6 9.48l1.84-3.18a.65.65 0 0 0-.23-.88.64.64 0 0 0-.88.23l-1.87 3.24A11.4 11.4 0 0 0 12 8c-1.57 0-3.07.31-4.46.89L5.67 5.65a.64.64 0 0 0-.88-.23.65.65 0 0 0-.23.88L6.4 9.48A10.7 10.7 0 0 0 1.5 18h21a10.7 10.7 0 0 0-4.9-8.52zM7.5 14.75a1.15 1.15 0 1 1 0-2.3 1.15 1.15 0 0 1 0 2.3zm9 0a1.15 1.15 0 1 1 0-2.3 1.15 1.15 0 0 1 0 2.3z"/>
+                  </svg>
+                  Android (Mobile)
+                </h4>
+                <ul class="banner-btn list-inline dl-group-btns">
+                  <li>
+                    <a href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/download/v0.0.0/bytelab-android-apk.zip" target="_blank" rel="noopener noreferrer" class="dwn-btn3 btn btn-primary">
+                      Android APK Archive
+                    </a>
+                  </li>
+                </ul>
+              </div>
+
+              <p class="release-notes-toggle-wrap">
+                <button class="btn-outline-secondary" id="releaseNotesToggle" type="button" aria-expanded="false" aria-controls="release-notes">
+                  Release Notes (v0.0.0)
+                </button>
+              </p>
+              <div class="release-notes-panel" id="release-notes" hidden>
+                <div class="release-notes-card">
+                  <h5>ByteLab v0.0.0 Archives</h5>
+                  <ul>
+                    <li><strong>Windows Setup:</strong> <code>bytelab-windows-gui-setup.zip</code> &mdash; Installer package</li>
+                    <li><strong>Windows Portable:</strong> <code>ByteLab-Windows-x64-Portable.zip</code> &mdash; Extract and run</li>
+                    <li><strong>Windows CLI:</strong> <code>bytelab-windows-cli.zip</code> &mdash; Standalone command-line binary</li>
+                    <li><strong>Android:</strong> <code>bytelab-android-apk.zip</code> &mdash; Extract archive to install the APK (<code>arm64-v8a</code>, <code>armeabi-v7a</code>, <code>x86_64</code>)</li>
+                  </ul>
+                  <p><a href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/tag/v0.0.0" target="_blank" rel="noopener noreferrer">Open v0.0.0 on GitHub Releases &rarr;</a></p>
+                </div>
+              </div>
+            </div>
+
+            <div class="download-side-visual">
+              <div class="graph-preview-card">
+                <img src="bytelab-logo.png" alt="ByteLab emblem" width="120" height="120">
+                <div class="gp-meta">
+                  <strong>ByteLab 0.0.0</strong>
+                  <span>Windows x64 &middot; Android APK</span>
+                  <small>v0.0.1 in development</small>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== Community Area (Cutter.re exact icon list + emblem) ==================== -->
+    <section class="community-area bg-color1 p-b-130" id="community">
+      <div class="container">
+        <div class="community-wrapper">
+          <div class="section-title-wrap">
+            <div class="section-title m-b-60">
+              <h2 class="big-font2">Follow ByteLab</h2>
+              <p>Have a question, found a bug, or want to inspect the source code? Everything is developed openly on GitHub.</p>
+            </div>
+          </div>
+
+          <div class="community-grid">
+            <ul class="community-list">
+              <li>
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55 0-.27-.01-1.17-.02-2.12-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.34.96.1-.74.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.19-1.49 3.15-1.18 3.15-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+                <a target="_blank" rel="noopener noreferrer" href="https://github.com/LoafyHehe/ByteLab-Decompiler">GitHub Repository</a>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <a target="_blank" rel="noopener noreferrer" href="https://github.com/LoafyHehe/ByteLab-Decompiler/releases/tag/v0.0.0">Releases (v0.0.0)</a>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                <a target="_blank" rel="noopener noreferrer" href="https://github.com/LoafyHehe/ByteLab-Decompiler/issues">Issue Tracker</a>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+                <a target="_blank" rel="noopener noreferrer" href="https://github.com/LoafyHehe/ByteLab-Decompiler/actions">GitHub Actions (CI)</a>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+                <a target="_blank" rel="noopener noreferrer" href="https://github.com/LoafyHehe/ByteLab-Decompiler/blob/main/LICENSE">MIT License</a>
+              </li>
+            </ul>
+
+            <div class="community-img">
+              <img src="bytelab-banner.png" alt="ByteLab reverse engineering platform">
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== Footer Area (Cutter.re exact skewed footer) ==================== -->
+    <div class="footer-wrapper">
+      <footer class="footer-area bg-color2">
+        <div class="container">
+          <div class="footer-widget-wrapper">
+            <div class="footer-grid">
+              <div>
+                <a href="#top" class="footer-logo">
+                  <img src="bytelab-logo.png" alt="ByteLab" width="34" height="34">
+                  <span>ByteLab</span>
+                </a>
+                <div class="footer-widget">
+                  <p>ByteLab is a FREE and open-source reverse-engineering platform built for static safety, speed, and clarity on Windows and Android.</p>
+                </div>
+              </div>
+
+              <div class="footer-widget">
+                <div class="widget-title">
+                  <h5 class="heading-5">ByteLab</h5>
+                </div>
+                <ul class="widget-list">
+                  <li><a href="#security">Build From Source</a></li>
+                  <li><a href="#download">Download v0.0.0</a></li>
+                  <li><a href="https://github.com/LoafyHehe/ByteLab-Decompiler/issues" target="_blank" rel="noopener noreferrer">Report an issue</a></li>
+                  <li><a href="https://github.com/LoafyHehe/ByteLab-Decompiler/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License (MIT)</a></li>
+                </ul>
+              </div>
+
+              <div class="footer-widget">
+                <div class="widget-title">
+                  <h5 class="heading-5">Resources</h5>
+                </div>
+                <ul class="widget-list">
+                  <li><a href="#formats">Supported Formats</a></li>
+                  <li><a href="#security">Security Model</a></li>
+                  <li><a href="https://github.com/LoafyHehe/ByteLab-Decompiler/blob/main/NOTICE.md" target="_blank" rel="noopener noreferrer">NOTICE.md</a></li>
+                  <li><a href="https://github.com/LoafyHehe/ByteLab-Decompiler/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="footer-copyright-wrapper">
+            <p>&copy; 2026 ByteLab &bull; Created by <a href="https://github.com/LoafyHehe" target="_blank" rel="noopener noreferrer"><b>LoafyHehe</b></a> &bull; Current Release: <b>v0.0.0</b></p>
+          </div>
+        </div>
+
+        <a href="#top" class="scrollToTop" id="scrollToTop" aria-label="Scroll to top">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"></polyline></svg>
+        </a>
+      </footer>
     </div>
-    <div class="container footer-bottom">
-      <span>&copy; 2026 ByteLab &middot; LoafyHehe</span>
-      <span>Release v0.0.0 &middot; v0.0.1 in development</span>
-    </div>
-  </footer>
+
+  </main>
 
   <script src="script.js"></script>
 </body>

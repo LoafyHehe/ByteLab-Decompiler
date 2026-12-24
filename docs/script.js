@@ -2,128 +2,127 @@
   "use strict";
 
   const menuToggle = document.getElementById("menuToggle");
-  const siteNav = document.getElementById("siteNav");
+  const mainMenu = document.getElementById("mainMenu");
+  const linksSubmenu = document.getElementById("linksSubmenu");
+  const submenuTrigger = linksSubmenu?.querySelector(".submenu-trigger");
+  const releaseNotesToggle = document.getElementById("releaseNotesToggle");
+  const releaseNotes = document.getElementById("release-notes");
   const copyBuildBtn = document.getElementById("copyBuildBtn");
   const buildSnippet = document.getElementById("buildSnippet");
+  const scrollToTop = document.getElementById("scrollToTop");
 
-  // Mobile nav toggle
+  // Mobile menu toggle
   menuToggle?.addEventListener("click", () => {
-    const open = siteNav.classList.toggle("open");
-    menuToggle.setAttribute("aria-expanded", String(open));
+    const isOpen = mainMenu.classList.toggle("open");
+    menuToggle.setAttribute("aria-expanded", String(isOpen));
   });
 
-  siteNav?.querySelectorAll("a").forEach((link) => {
+  mainMenu?.querySelectorAll("a").forEach((link) => {
     link.addEventListener("click", () => {
-      siteNav.classList.remove("open");
+      mainMenu.classList.remove("open");
       menuToggle?.setAttribute("aria-expanded", "false");
+      linksSubmenu?.classList.remove("open");
+      submenuTrigger?.setAttribute("aria-expanded", "false");
     });
   });
 
-  // IDE tab switcher
-  const tabs = document.querySelectorAll(".ide-tab");
-  const views = document.querySelectorAll(".ide-view");
-
-  tabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const target = tab.getAttribute("data-view");
-      tabs.forEach((t) => {
-        const isActive = t === tab;
-        t.classList.toggle("active", isActive);
-        t.setAttribute("aria-selected", String(isActive));
-      });
-      views.forEach((view) => {
-        view.classList.toggle("active", view.id === "view-" + target);
-      });
-    });
+  // Links dropdown toggle (mobile & keyboard)
+  submenuTrigger?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const isOpen = linksSubmenu.classList.toggle("open");
+    submenuTrigger.setAttribute("aria-expanded", String(isOpen));
   });
 
-  // Sample file switcher inside Decompiler view
+  document.addEventListener("click", () => {
+    linksSubmenu?.classList.remove("open");
+    submenuTrigger?.setAttribute("aria-expanded", "false");
+  });
+
+  // Collapsible Release Notes (matching cutter.re #release-notes collapse)
+  releaseNotesToggle?.addEventListener("click", () => {
+    if (!releaseNotes) return;
+    const isHidden = releaseNotes.hasAttribute("hidden");
+    if (isHidden) {
+      releaseNotes.removeAttribute("hidden");
+    } else {
+      releaseNotes.setAttribute("hidden", "");
+    }
+    releaseNotesToggle.setAttribute("aria-expanded", String(isHidden));
+  });
+
+  // Interactive hero workbench file switcher
   const samples = {
     telemetry: {
-      path: "classes.dex / com.example.inspector.TelemetryClient",
-      tag: "JADX output",
+      tab: "TelemetryClient.kt",
+      tag: "JADX",
       lines: [
-        '<span class="ln"> 1</span><span class="kw">package</span> com.example.inspector',
-        '<span class="ln"> 2</span>',
-        '<span class="ln"> 3</span><span class="kw">import</span> java.net.HttpURLConnection',
-        '<span class="ln"> 4</span><span class="kw">import</span> java.net.URL',
-        '<span class="ln"> 5</span>',
-        '<span class="ln"> 6</span><span class="cm">// Static reconstruction only - sample never executed</span>',
-        '<span class="ln"> 7</span><span class="kw">class</span> <span class="ty">TelemetryClient</span>(<span class="kw">private val</span> endpoint: <span class="ty">String</span>) {',
-        '<span class="ln"> 8</span>    <span class="kw">fun</span> <span class="fn">sendCrashSummary</span>(msg: <span class="ty">String</span>): <span class="ty">Int</span> {',
-        '<span class="ln"> 9</span>        <span class="kw">val</span> body = <span class="st">"""{"content":"Crash: $msg"}"""</span>',
-        '<span class="ln">10</span>        <span class="kw">val</span> conn = <span class="ty">URL</span>(endpoint).openConnection() <span class="kw">as</span> <span class="ty">HttpURLConnection</span>',
-        '<span class="ln">11</span>        conn.requestMethod = <span class="st">"POST"</span>',
-        '<span class="ln">12</span>        conn.doOutput = <span class="kw">true</span>',
-        '<span class="ln">13</span>        conn.outputStream.use { it.write(body.toByteArray()) }',
-        '<span class="ln">14</span>        <span class="kw">return</span> conn.responseCode',
-        '<span class="ln">15</span>    }',
-        '<span class="ln">16</span>}'
+        '<span class="ln">1</span><span class="kw">package</span> com.example.inspector',
+        '<span class="ln">2</span><span class="kw">import</span> java.net.HttpURLConnection',
+        '<span class="ln">3</span>',
+        '<span class="ln">4</span><span class="cm">// Reconstructed statically</span>',
+        '<span class="ln">5</span><span class="kw">class</span> <span class="ty">TelemetryClient</span>(<span class="kw">val</span> url: <span class="ty">String</span>) {',
+        '<span class="ln">6</span>  <span class="kw">fun</span> <span class="fn">sendCrash</span>(msg: <span class="ty">String</span>): <span class="ty">Int</span> {',
+        '<span class="ln">7</span>    <span class="kw">val</span> body = <span class="st">"{\\"crash\\":\\"$msg\\"}"</span>',
+        '<span class="ln">8</span>    <span class="kw">val</span> c = <span class="ty">URL</span>(url).openConnection()',
+        '<span class="ln">9</span>    c.requestMethod = <span class="st">"POST"</span>',
+        '<span class="ln">10</span>    c.outputStream.write(body.toByteArray())',
+        '<span class="ln">11</span>    <span class="kw">return</span> c.responseCode',
+        '<span class="ln">12</span>  }',
+        '<span class="ln">13</span>}'
       ]
     },
     manifest: {
-      path: "AndroidManifest.xml",
-      tag: "AXML decoded",
+      tab: "AndroidManifest.xml",
+      tag: "AXML",
       lines: [
-        '<span class="ln"> 1</span><span class="cm">&lt;!-- Decoded statically from binary AXML --&gt;</span>',
-        '<span class="ln"> 2</span>&lt;<span class="kw">manifest</span> <span class="fn">package</span>=<span class="st">"com.example.inspector"</span>&gt;',
-        '<span class="ln"> 3</span>  &lt;<span class="kw">uses-permission</span> <span class="fn">android:name</span>=<span class="st">"android.permission.INTERNET"</span> /&gt;',
-        '<span class="ln"> 4</span>',
-        '<span class="ln"> 5</span>  &lt;<span class="kw">application</span> <span class="fn">android:allowBackup</span>=<span class="st">"false"</span>&gt;',
-        '<span class="ln"> 6</span>    &lt;<span class="kw">activity</span> <span class="fn">android:name</span>=<span class="st">".MainActivity"</span> <span class="fn">android:exported</span>=<span class="st">"true"</span>&gt;',
-        '<span class="ln"> 7</span>      &lt;<span class="kw">intent-filter</span>&gt;',
-        '<span class="ln"> 8</span>        &lt;<span class="kw">action</span> <span class="fn">android:name</span>=<span class="st">"android.intent.action.MAIN"</span> /&gt;',
-        '<span class="ln"> 9</span>        &lt;<span class="kw">category</span> <span class="fn">android:name</span>=<span class="st">"android.intent.category.LAUNCHER"</span> /&gt;',
+        '<span class="ln">1</span><span class="cm">&lt;!-- Binary AXML decoded --&gt;</span>',
+        '<span class="ln">2</span>&lt;<span class="kw">manifest</span> <span class="fn">package</span>=<span class="st">"com.example.app"</span>&gt;',
+        '<span class="ln">3</span>  &lt;<span class="kw">uses-permission</span>',
+        '<span class="ln">4</span>    <span class="fn">android:name</span>=<span class="st">"android.permission.INTERNET"</span>/&gt;',
+        '<span class="ln">5</span>  &lt;<span class="kw">application</span> <span class="fn">allowBackup</span>=<span class="st">"false"</span>&gt;',
+        '<span class="ln">6</span>    &lt;<span class="kw">activity</span> <span class="fn">name</span>=<span class="st">".MainActivity"</span>&gt;',
+        '<span class="ln">7</span>      &lt;<span class="kw">intent-filter</span>&gt;',
+        '<span class="ln">8</span>        &lt;<span class="kw">action</span> <span class="fn">name</span>=<span class="st">"MAIN"</span>/&gt;',
+        '<span class="ln">9</span>        &lt;<span class="kw">category</span> <span class="fn">name</span>=<span class="st">"LAUNCHER"</span>/&gt;',
         '<span class="ln">10</span>      &lt;/<span class="kw">intent-filter</span>&gt;',
         '<span class="ln">11</span>    &lt;/<span class="kw">activity</span>&gt;',
         '<span class="ln">12</span>  &lt;/<span class="kw">application</span>&gt;',
         '<span class="ln">13</span>&lt;/<span class="kw">manifest</span>&gt;'
       ]
     },
-    report: {
-      path: "bin/Release/ReportService.dll",
-      tag: ".NET metadata",
+    elf: {
+      tab: "libbytelab_core.so",
+      tag: "ELF64",
       lines: [
-        '<span class="ln"> 1</span><span class="kw">namespace</span> SampleApp.Services;',
-        '<span class="ln"> 2</span>',
-        '<span class="ln"> 3</span><span class="cm">// Managed assembly inspected without execution</span>',
-        '<span class="ln"> 4</span><span class="kw">public sealed class</span> <span class="ty">ReportService</span> {',
-        '<span class="ln"> 5</span>    <span class="kw">public string</span> <span class="fn">BuildSummary</span>(<span class="ty">Exception</span> error) {',
-        '<span class="ln"> 6</span>        <span class="kw">return</span> <span class="st">$"[{error.GetType().Name}] {error.Message}"</span>;',
-        '<span class="ln"> 7</span>    }',
-        '<span class="ln"> 8</span>',
-        '<span class="ln"> 9</span>    <span class="cm">// No credential or token sources linked to sink</span>',
-        '<span class="ln">10</span>    <span class="kw">public bool</span> <span class="fn">IsTelemetryEnabled</span>() =&gt; <span class="kw">true</span>;',
-        '<span class="ln">11</span>}'
+        '<span class="ln">1</span><span class="cm">// Rust native core (AArch64)</span>',
+        '<span class="ln">2</span><span class="kw">e_ident</span> : 7f 45 4c 46 02 01',
+        '<span class="ln">3</span><span class="kw">e_type</span>  : ET_DYN (Shared)',
+        '<span class="ln">4</span><span class="kw">e_mach</span>  : EM_AARCH64',
+        '<span class="ln">5</span>',
+        '<span class="ln">6</span><span class="cm">// Exported JNI symbols</span>',
+        '<span class="ln">7</span><span class="nm">01a420</span>  <span class="fn">nativeDiagnosticsJson</span>',
+        '<span class="ln">8</span><span class="nm">01a8c0</span>  <span class="fn">nativeSha256File</span>',
+        '<span class="ln">9</span><span class="nm">01b110</span>  <span class="fn">nativeInspectArchiveEntries</span>',
+        '<span class="ln">10</span><span class="nm">01b9a0</span>  <span class="fn">nativeInspectDexHeader</span>',
+        '<span class="ln">11</span><span class="nm">01c040</span>  <span class="fn">nativeInspectAxmlHeader</span>'
       ]
     }
   };
 
-  const fileButtons = document.querySelectorAll(".ide-item");
-  const ideFilePath = document.getElementById("ideFilePath");
-  const ideFileTag = document.getElementById("ideFileTag");
-  const ideCode = document.getElementById("ideCode");
+  const mtItems = document.querySelectorAll(".mt-item");
+  const mockupTabName = document.getElementById("mockupTabName");
+  const mockupTabTag = document.getElementById("mockupTabTag");
+  const mockupCode = document.getElementById("mockupCode");
 
-  fileButtons.forEach((btn) => {
+  mtItems.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const key = btn.getAttribute("data-file");
+      const key = btn.getAttribute("data-sample");
       const sample = key ? samples[key] : null;
-      if (!sample || !ideFilePath || !ideFileTag || !ideCode) return;
-
-      // Always switch back to Decompiler tab when picking a project file
-      tabs.forEach((t) => {
-        const isDecomp = t.getAttribute("data-view") === "decompiler";
-        t.classList.toggle("active", isDecomp);
-        t.setAttribute("aria-selected", String(isDecomp));
-      });
-      views.forEach((view) => {
-        view.classList.toggle("active", view.id === "view-decompiler");
-      });
-
-      fileButtons.forEach((b) => b.classList.toggle("active", b === btn));
-      ideFilePath.textContent = sample.path;
-      ideFileTag.textContent = sample.tag;
-      ideCode.innerHTML = "<code>" + sample.lines.join("\n") + "</code>";
+      if (!sample || !mockupTabName || !mockupTabTag || !mockupCode) return;
+      mtItems.forEach((b) => b.classList.toggle("active", b === btn));
+      mockupTabName.textContent = sample.tab;
+      mockupTabTag.textContent = sample.tag;
+      mockupCode.innerHTML = "<code>" + sample.lines.join("\n") + "</code>";
     });
   });
 
@@ -134,7 +133,7 @@
     try {
       await navigator.clipboard.writeText(text);
       const prev = copyBuildBtn.textContent;
-      copyBuildBtn.textContent = "Copied";
+      copyBuildBtn.textContent = "Copied!";
       setTimeout(() => {
         copyBuildBtn.textContent = prev || "Copy";
       }, 1500);
@@ -142,4 +141,10 @@
       copyBuildBtn.textContent = "Copy manually";
     }
   });
+
+  // Floating scroll-to-top button visibility
+  window.addEventListener("scroll", () => {
+    if (!scrollToTop) return;
+    scrollToTop.classList.toggle("visible", window.scrollY > 360);
+  }, { passive: true });
 })();
