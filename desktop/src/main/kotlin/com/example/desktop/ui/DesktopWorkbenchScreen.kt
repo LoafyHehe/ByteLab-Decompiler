@@ -42,6 +42,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
@@ -58,7 +60,11 @@ import androidx.compose.material.icons.rounded.PhoneIphone
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
@@ -93,13 +99,15 @@ import androidx.compose.ui.unit.sp
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.MemorySnapshot
 import com.example.core.engine.SourceReconstructionEngine
+import com.example.core.updater.GitHubReleaseInfo
+import com.example.core.updater.UpdateCheckState
 import kotlinx.coroutines.launch
 
 /**
- * Desktop mirror of Android's CX-inspired WorkbenchScreen:
- * Sky-cyan hero header + 3-page storage/workspace/runtime ring pager + wave cutout,
+ * Desktop mirror of Android's CX-inspired Classic WorkbenchScreen:
+ * Accent hero header + 3-page storage/workspace/runtime ring pager + wave cutout,
  * LOCAL / INSPECT / TOOLS animated tab strip, 3-column circular colored action grid,
- * Drag & Drop banner, and flat CX recent workspaces list.
+ * GitHub updater banner, Drag & Drop banner, and flat recent workspaces list.
  */
 @Composable
 fun DesktopWorkbenchScreen(
@@ -109,12 +117,24 @@ fun DesktopWorkbenchScreen(
     progress: AnalysisProgress,
     nativeCoreAvailable: Boolean,
     darkTheme: Boolean,
+    updateState: UpdateCheckState = UpdateCheckState.Idle,
+    fileSizeUnit: String = "AUTO",
     onToggleTheme: () -> Unit,
     onOpenFileDialog: () -> Unit,
     onOpenDeviceExplorer: (DesktopDeviceCategory?) -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenDecompiler: (ExplorerFilter) -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenMalwareAnalysis: () -> Unit = {},
+    onOpenSandboxSecurity: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onSwitchToExperimentalUi: () -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
+    onDownloadUpdate: (GitHubReleaseInfo) -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onDismissUpdateBanner: (String) -> Unit = {},
+    onOpenVerifiedFolder: (String) -> Unit = {},
+    onOpenReleasePage: (GitHubReleaseInfo) -> Unit = {},
     onSelectRecentProject: (RecentDesktopProject) -> Unit,
     onDeleteRecentProject: (RecentDesktopProject) -> Unit,
     onExportActiveZip: () -> Unit,
@@ -128,13 +148,24 @@ fun DesktopWorkbenchScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
+    var changelogRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
     val pagerState = rememberPagerState(pageCount = { 3 })
     val scope = rememberCoroutineScope()
+    val accent = LocalAccentColor.current
+
+    changelogRelease?.let { rel ->
+        DesktopReleaseChangelogDialog(
+            release = rel,
+            onDismiss = { changelogRelease = null },
+            onDownload = onDownloadUpdate,
+            onOpenReleasePage = onOpenReleasePage
+        )
+    }
 
     val heroBrush = if (darkTheme) {
-        Brush.verticalGradient(listOf(Color(0xFF42080D), Color(0xFF8C1018)))
+        Brush.verticalGradient(listOf(Color(accent.heroStartDark), Color(accent.heroEndDark)))
     } else {
-        Brush.verticalGradient(listOf(Color(0xFFB91015), Color(0xFFE1272C)))
+        Brush.verticalGradient(listOf(Color(accent.heroStartLight), Color(accent.heroEndLight)))
     }
     val tabLabels = listOf("LOCAL", "INSPECT", "TOOLS")
 
@@ -151,26 +182,48 @@ fun DesktopWorkbenchScreen(
                     .background(heroBrush)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Header top bar inside cyan hero
+                    // Header top bar inside accent hero
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp)
-                            .padding(start = 20.dp, end = 10.dp),
+                            .padding(start = 18.dp, end = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        ByteLabLogoMark(size = 28.dp)
+                        Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = "ByteLab",
                             color = Color.White,
-                            fontSize = 21.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
                         Surface(
                             shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.40f)),
+                            modifier = Modifier.padding(end = 6.dp).clickable { onSwitchToExperimentalUi() }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = "New UI",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
                             color = Color.White.copy(alpha = 0.16f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
-                            modifier = Modifier.padding(end = 6.dp).clickable { onOpenRuntimeModal() }
+                            modifier = Modifier.padding(end = 4.dp).clickable { onOpenRuntimeModal() }
                         ) {
                             Text(
                                 text = if (nativeCoreAvailable) "Rust Core: ON" else "JVM Mode",
@@ -180,17 +233,17 @@ fun DesktopWorkbenchScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Settings",
+                                tint = Color.White
+                            )
+                        }
                         IconButton(onClick = onToggleTheme) {
                             Icon(
                                 imageVector = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
                                 contentDescription = "Toggle theme",
-                                tint = Color.White
-                            )
-                        }
-                        IconButton(onClick = onRefreshTelemetry) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Refresh status",
                                 tint = Color.White
                             )
                         }
@@ -207,9 +260,40 @@ fun DesktopWorkbenchScreen(
                                 onDismissRequest = { menuExpanded = false }
                             ) {
                                 DropdownMenuItem(
+                                    text = { Text("Malware Analysis & Threat DB") },
+                                    leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenMalwareAnalysis() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Isolated Security Sandbox") },
+                                    leadingIcon = { Icon(Icons.Rounded.Shield, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenSandboxSecurity() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Settings") },
+                                    leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onOpenSettings() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Switch to New Interface (Experimental)") },
+                                    leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onSwitchToExperimentalUi() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Check for GitHub Updates") },
+                                    leadingIcon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onCheckUpdates() }
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
                                     text = { Text("Runtime & Memory Diagnostics") },
                                     leadingIcon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
                                     onClick = { menuExpanded = false; onOpenRuntimeModal() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Refresh Telemetry") },
+                                    leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                                    onClick = { menuExpanded = false; onRefreshTelemetry() }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Clear LRU Caches") },
@@ -579,6 +663,29 @@ fun DesktopWorkbenchScreen(
                             else -> {
                                 Row(modifier = Modifier.fillMaxWidth()) {
                                     CxCircleActionTile(
+                                        label = "Malware Scan",
+                                        icon = Icons.Rounded.BugReport,
+                                        circleColor = CxTileCrimson,
+                                        onClick = onOpenMalwareAnalysis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CxCircleActionTile(
+                                        label = "Sandbox",
+                                        icon = Icons.Rounded.Shield,
+                                        circleColor = CxTileEmerald,
+                                        onClick = onOpenSandboxSecurity,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CxCircleActionTile(
+                                        label = "Settings",
+                                        icon = Icons.Rounded.Settings,
+                                        circleColor = CxTileIndigo,
+                                        onClick = onOpenSettings,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    CxCircleActionTile(
                                         label = "Runtime Info",
                                         icon = Icons.Rounded.Speed,
                                         circleColor = CxTileOrange,
@@ -593,10 +700,10 @@ fun DesktopWorkbenchScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     CxCircleActionTile(
-                                        label = "Test Trim",
-                                        icon = Icons.Rounded.Tune,
-                                        circleColor = CxTileAmber,
-                                        onClick = onSimulateTrim,
+                                        label = "Check Updates",
+                                        icon = Icons.Rounded.SystemUpdate,
+                                        circleColor = CxTileCobalt,
+                                        onClick = onCheckUpdates,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -613,14 +720,14 @@ fun DesktopWorkbenchScreen(
                                     CxCircleActionTile(
                                         label = "Archives",
                                         icon = Icons.Rounded.Rule,
-                                        circleColor = CxTileIndigo,
+                                        circleColor = CxTileAmber,
                                         onClick = { onOpenDeviceExplorer(DesktopDeviceCategory.ARCHIVES) },
                                         modifier = Modifier.weight(1f)
                                     )
                                     CxCircleActionTile(
                                         label = if (darkTheme) "Light Theme" else "Dark Theme",
                                         icon = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                        circleColor = CxTileCobalt,
+                                        circleColor = CxTilePurple,
                                         onClick = onToggleTheme,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -628,6 +735,22 @@ fun DesktopWorkbenchScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        item(key = "update_banner") {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.widthIn(max = 780.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    DesktopUpdateBanner(
+                        state = updateState,
+                        onOpenChangelog = { changelogRelease = it },
+                        onDownload = onDownloadUpdate,
+                        onCancelDownload = onCancelDownload,
+                        onDismissBanner = onDismissUpdateBanner,
+                        onOpenVerifiedFolder = onOpenVerifiedFolder,
+                        onOpenReleasePage = onOpenReleasePage
+                    )
                 }
             }
         }
@@ -758,7 +881,7 @@ fun DesktopWorkbenchScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${formatBytes(project.fileSizeBytes)} • ${project.primaryLanguage} • ${project.primaryFramework}",
+                                        text = "${formatBytes(project.fileSizeBytes, fileSizeUnit)} • ${project.primaryLanguage} • ${project.primaryFramework}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,

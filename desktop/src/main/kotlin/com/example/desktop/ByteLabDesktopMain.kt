@@ -75,14 +75,29 @@ import com.example.core.engine.ResourceManager
 import com.example.core.engine.SourceReconstructionEngine
 import com.example.core.engine.WorkspacePaths
 import com.example.core.nativecore.NativeBridge
+import com.example.core.sandbox.DynamicSandboxTraceResult
+import com.example.core.sandbox.SandboxInspectionResult
+import com.example.core.security.AndroidAssetThreatModuleSource
+import com.example.core.security.MalwareAnalysisEngine
+import com.example.core.security.MalwareScanReport
+import com.example.core.security.ThreatDatabaseEntryDetail
+import com.example.core.security.ThreatDatabaseEntrySummary
+import com.example.core.security.ThreatDatabaseModuleStats
+import com.example.core.security.ThreatDatabaseRepository
 import com.example.desktop.ui.ByteLabDesktopTheme
 import com.example.desktop.ui.DesktopDecompilerScreen
 import com.example.desktop.ui.DesktopDeviceCategory
 import com.example.desktop.ui.DesktopDeviceExplorerScreen
+import com.example.desktop.ui.DesktopExperimentalWorkbenchScreen
 import com.example.desktop.ui.DesktopInspectorState
+import com.example.desktop.ui.DesktopMalwareAnalysisScreen
 import com.example.desktop.ui.DesktopPreferences
+import com.example.desktop.ui.DesktopSandboxScreen
 import com.example.desktop.ui.DesktopScreen
 import com.example.desktop.ui.DesktopSearchScreen
+import com.example.desktop.ui.DesktopSettingsScreen
+import com.example.desktop.ui.DesktopThemeMode
+import com.example.desktop.ui.DesktopUiMode
 import com.example.desktop.ui.DesktopWorkbenchScreen
 import com.example.desktop.ui.ExplorerFilter
 import com.example.desktop.ui.ProvenanceEmerald
@@ -97,6 +112,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.datatransfer.DataFlavor
@@ -104,10 +120,13 @@ import java.awt.dnd.DnDConstants
 import java.awt.dnd.DropTarget
 import java.awt.dnd.DropTargetDropEvent
 import java.io.File
+import java.net.URI
+import java.util.Locale
 import java.util.UUID
 import javax.imageio.ImageIO
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
+import androidx.compose.runtime.collectAsState
 
 private fun resolveAppDataDir(): File {
     val appData = System.getenv("APPDATA")?.takeIf { it.isNotBlank() }
@@ -130,10 +149,63 @@ private fun resolveInitialBrowseDir(): File {
 
 private fun loadWindowIconPainter(): BitmapPainter? {
     return runCatching {
-        object {}.javaClass.classLoader?.getResourceAsStream("icons/bytelab.png")?.use { inp ->
+        val loader = object {}.javaClass.classLoader
+        val stream = loader?.getResourceAsStream("icons/bytelab_logo_v2.png")
+            ?: loader?.getResourceAsStream("icons/bytelab.png")
+        stream?.use { inp ->
             ImageIO.read(inp)?.toComposeImageBitmap()?.let { BitmapPainter(it) }
         }
     }.getOrNull()
+}
+
+private fun detectOsDarkMode(): Boolean {
+    val os = System.getProperty("os.name", "").lowercase(Locale.ROOT)
+    return runCatching {
+        when {
+            os.contains("win") -> {
+                val proc = ProcessBuilder(
+                    "reg", "query",
+                    "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                    "/v", "AppsUseLightTheme"
+                ).redirectErrorStream(true).start()
+                val out = proc.inputStream.bufferedReader().readText()
+                proc.waitFor()
+                !out.contains("0x1")
+            }
+            os.contains("mac") -> {
+                val proc = ProcessBuilder("defaults", "read", "-g", "AppleInterfaceStyle")
+                    .redirectErrorStream(true).start()
+                val out = proc.inputStream.bufferedReader().readText()
+                proc.waitFor()
+                out.contains("Dark", ignoreCase = true)
+            }
+            else -> true
+        }
+    }.getOrDefault(true)
+}
+
+private fun openUrlInDesktopBrowser(url: String): Boolean {
+    return runCatching {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+            Desktop.getDesktop().browse(URI(url))
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
+}
+
+private fun revealFileInDesktopExplorer(path: String): Boolean {
+    val target = File(path)
+    val folder = if (target.isDirectory) target else target.parentFile ?: return false
+    return runCatching {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+            Desktop.getDesktop().open(folder)
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
 }
 
 fun main(args: Array<String>) {
@@ -179,6 +251,13 @@ fun main(args: Array<String>) {
         } else emptyList()
     }.getOrDefault(emptyList())
 
+    val threatDbRepo = ThreatDatabaseRepository(AndroidAssetThreatModuleSource(androidContext))
+    val malwareEngine = MalwareAnalysisEngine(threatDbRepo)
+    val malwareHistoryStore = DesktopMalwareHistoryStore(appDataDir)
+    val sandboxManager = DesktopSandboxManager(appDataDir)
+    val gitHubUpdater = DesktopGitHubUpdater(appDataDir)
+    val initialScanHistory = malwareHistoryStore.loadAll()
+
     val iconPainter = loadWindowIconPainter()
 
     application {
@@ -189,7 +268,13 @@ fun main(args: Array<String>) {
         )
 
         var activeScreen by remember { mutableStateOf(DesktopScreen.WORKBENCH) }
-        var darkTheme by remember { mutableStateOf(initialPrefs.darkTheme) }
+        var prefs by remember { mutableStateOf(initialPrefs) }
+        val systemDarkDefault = remember { detectOsDarkMode() }
+        val isDarkResolved = when (prefs.themeMode) {
+            DesktopThemeMode.DARK -> true
+            DesktopThemeMode.LIGHT -> false
+            DesktopThemeMode.SYSTEM -> systemDarkDefault
+        }
         var recentProjects by remember { mutableStateOf(initialRecent) }
         var activeBundle by remember { mutableStateOf<SourceReconstructionEngine.AnalysisBundle?>(null) }
         var activeArchiveFile by remember { mutableStateOf<File?>(null) }
@@ -204,14 +289,77 @@ fun main(args: Array<String>) {
         var runtimeModalOpen by remember { mutableStateOf(false) }
         var statusMessage by remember { mutableStateOf<String?>(null) }
 
+        var scanHistory by remember { mutableStateOf(initialScanHistory) }
+        var activeScanReport by remember { mutableStateOf<MalwareScanReport?>(initialScanHistory.firstOrNull()) }
+        var isMalwareScanning by remember { mutableStateOf(false) }
+        var malwareInitialTab by remember { mutableStateOf(0) }
+        var threatDbModules by remember { mutableStateOf<List<ThreatDatabaseModuleStats>>(emptyList()) }
+        var threatDbSummaries by remember { mutableStateOf<List<ThreatDatabaseEntrySummary>>(emptyList()) }
+        var selectedThreatDetail by remember { mutableStateOf<ThreatDatabaseEntryDetail?>(null) }
+
+        val sandboxConfig by sandboxManager.config.collectAsState()
+        val sandboxAuditLog by sandboxManager.auditLog.collectAsState()
+        var lastSandboxInspection by remember { mutableStateOf<SandboxInspectionResult?>(null) }
+        var lastDynamicTrace by remember { mutableStateOf<DynamicSandboxTraceResult?>(null) }
+
+        val updateSettings by gitHubUpdater.settings.collectAsState()
+        val updateState by gitHubUpdater.state.collectAsState()
+        val updateHistory by gitHubUpdater.history.collectAsState()
+
         val scope = rememberCoroutineScope()
         var activeAnalysisJob by remember { mutableStateOf<Job?>(null) }
         var activeNodeJob by remember { mutableStateOf<Job?>(null) }
+        var activeScanJob by remember { mutableStateOf<Job?>(null) }
 
-        fun persistPrefs(dark: Boolean) {
+        fun persistPrefs(updated: DesktopPreferences) {
+            prefs = updated
             runCatching {
                 prefsFile.parentFile?.mkdirs()
-                prefsFile.writeText(json.encodeToString(DesktopPreferences(darkTheme = dark)), Charsets.UTF_8)
+                prefsFile.writeText(json.encodeToString(updated), Charsets.UTF_8)
+            }
+        }
+
+        fun reloadThreatDatabase(force: Boolean = false) {
+            scope.launch(Dispatchers.IO) {
+                threatDbRepo.ensureIndexed(forceRebuild = force)
+                val mods = threatDbRepo.getModuleStats()
+                val sums = threatDbRepo.getIndexedSummaries()
+                withContext(Dispatchers.Main) {
+                    threatDbModules = mods
+                    threatDbSummaries = sums
+                    if (force) statusMessage = "Threat DB re-indexed (${mods.size} modules, ${sums.size} rules)."
+                }
+            }
+        }
+
+        fun runMalwareScan(bundle: SourceReconstructionEngine.AnalysisBundle, announceToast: Boolean = true) {
+            activeScanJob?.cancel()
+            isMalwareScanning = true
+            activeScanJob = scope.launch(Dispatchers.IO) {
+                val res = runCatching {
+                    malwareEngine.scanWorkspaceBundle(
+                        bundle = bundle,
+                        sensitivity = prefs.scanSensitivity,
+                        scannedInSandbox = true,
+                        sandboxProcessIsolated = false
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    isMalwareScanning = false
+                    res.onSuccess { report ->
+                        activeScanReport = report
+                        val updated = (listOf(report) + scanHistory.filterNot { it.scanId == report.scanId }).take(50)
+                        scanHistory = updated
+                        malwareHistoryStore.saveAll(updated)
+                        if (announceToast) {
+                            statusMessage = "Security Scan: ${report.overallRiskLevel.label} (${report.findings.size} indicator(s))"
+                        }
+                    }.onFailure { err ->
+                        if (err !is CancellationException) {
+                            statusMessage = "Malware scan error: ${err.message}"
+                        }
+                    }
+                }
             }
         }
 
@@ -229,12 +377,19 @@ fun main(args: Array<String>) {
             val archiveFile = File(bundle.workspacePath)
             val tempDexDir = WorkspacePaths.tempDexDir(androidContext.filesDir, bundle.projectId)
 
+            val effectiveRequested = requestedBackend ?: when {
+                node.kind in setOf(NodeKind.DEX_CLASS, NodeKind.JVM_CLASS) &&
+                    prefs.preferredDecompiler in setOf(BackendType.JAVA, BackendType.KOTLIN, BackendType.SMALI) ->
+                    prefs.preferredDecompiler
+                else -> null
+            }
+
             activeNodeJob?.cancel()
             val isImage = ExplorerOrganizer.isImageNode(node)
             inspectorState = DesktopInspectorState(
                 node = node,
                 output = null,
-                activeBackend = requestedBackend ?: node.recommendedBackend,
+                activeBackend = effectiveRequested ?: node.recommendedBackend,
                 isLoading = true,
                 error = null,
                 extractedMediaFile = null,
@@ -277,7 +432,7 @@ fun main(args: Array<String>) {
                         tempDexDir = tempDexDir,
                         node = node,
                         classSummary = summary,
-                        requestedBackend = requestedBackend,
+                        requestedBackend = effectiveRequested,
                         projectMetaJson = bundle.metadataJson
                     )
                 }
@@ -335,9 +490,22 @@ fun main(args: Array<String>) {
             activeAnalysisJob?.cancel()
             activeNodeJob?.cancel()
             inspectorState = DesktopInspectorState()
-            progress = AnalysisProgress.Working("Preparing", "Streaming ${file.name}…", 0.05f)
+            progress = AnalysisProgress.Working("Sandbox Pre-Flight", "Inspecting container & bounds for ${file.name}…", 0.04f)
 
             activeAnalysisJob = scope.launch(Dispatchers.IO) {
+                val sbResult = sandboxManager.inspectFileBounded(file)
+                withContext(Dispatchers.Main) {
+                    lastSandboxInspection = sbResult
+                }
+                if (sandboxConfig.strictResourceLimits && sbResult.blockedOperations.isNotEmpty()) {
+                    val reason = sbResult.blockedOperations.joinToString("; ")
+                    withContext(Dispatchers.Main) {
+                        progress = AnalysisProgress.Error("Sandbox blocked ${file.name}: $reason")
+                        statusMessage = "Blocked by sandbox policy: $reason"
+                    }
+                    return@launch
+                }
+
                 val projectId = UUID.randomUUID().toString().take(12)
                 val projectDir = File(workspacesDir, projectId).apply { mkdirs() }
                 val timestamps = ExplorerOrganizer.readZipEntryTimestamps(file)
@@ -383,6 +551,9 @@ fun main(args: Array<String>) {
 
                         pickInitialInspectorNode(bundle)?.let { initialNode ->
                             selectNode(initialNode)
+                        }
+                        if (prefs.autoMalwareScan) {
+                            runMalwareScan(bundle, announceToast = true)
                         }
                     }.onFailure { err ->
                         if (err is CancellationException) {
@@ -529,6 +700,14 @@ fun main(args: Array<String>) {
             }
         }
 
+        // Index Threat DB & check GitHub updates at startup
+        LaunchedEffect(Unit) {
+            reloadThreatDatabase(force = false)
+            if (updateSettings.autoCheckOnLaunch) {
+                gitHubUpdater.checkForUpdates(manual = false)
+            }
+        }
+
         // Launch CLI file arg if provided
         LaunchedEffect(initialFile) {
             if (initialFile != null) {
@@ -555,7 +734,7 @@ fun main(args: Array<String>) {
         Window(
             onCloseRequest = ::exitApplication,
             state = windowState,
-            title = "ByteLab — File Explorer & Reverse Engineering Suite",
+            title = "ByteLab — Reverse Engineering & Malware Workbench",
             icon = iconPainter,
             onPreviewKeyEvent = { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape) {
@@ -564,7 +743,11 @@ fun main(args: Array<String>) {
                             activeScreen = DesktopScreen.DECOMPILER
                             true
                         }
-                        DesktopScreen.DECOMPILER, DesktopScreen.DEVICE_EXPLORER -> {
+                        DesktopScreen.DECOMPILER,
+                        DesktopScreen.DEVICE_EXPLORER,
+                        DesktopScreen.MALWARE_ANALYSIS,
+                        DesktopScreen.SANDBOX_SECURITY,
+                        DesktopScreen.SETTINGS -> {
                             activeScreen = DesktopScreen.WORKBENCH
                             true
                         }
@@ -606,98 +789,236 @@ fun main(args: Array<String>) {
                 }
             }
 
-            ByteLabDesktopTheme(darkTheme = darkTheme) {
+            ByteLabDesktopTheme(
+                darkTheme = isDarkResolved,
+                accentColor = prefs.accentColor
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
                 ) {
+                    val onOpenReleaseUrlAction: (com.example.core.updater.GitHubReleaseInfo) -> Unit = { rel ->
+                        val url = rel.htmlUrl.ifBlank { DesktopGitHubUpdater.REPO_URL + "/releases" }
+                        if (!openUrlInDesktopBrowser(url)) {
+                            statusMessage = "Release page: $url"
+                        }
+                    }
+                    val onClearAllCachesAction: () -> Unit = {
+                        cacheManager.clearAll()
+                        threatDbRepo.releaseCache()
+                        androidContext.cacheDir.listFiles()?.forEach { child ->
+                            if (child.name == "decompiled_media") child.deleteRecursively()
+                        }
+                        memorySnapshot = resourceManager.refreshMemoryState()
+                        statusMessage = "LRU, extracted media, and Threat DB caches cleared."
+                    }
+
                     when (activeScreen) {
                         DesktopScreen.WORKBENCH -> {
-                            DesktopWorkbenchScreen(
-                                recentProjects = recentProjects,
-                                activeBundle = activeBundle,
-                                memorySnapshot = memorySnapshot,
-                                progress = progress,
-                                nativeCoreAvailable = NativeBridge.isAvailable,
-                                darkTheme = darkTheme,
-                                onToggleTheme = {
-                                    val next = !darkTheme
-                                    darkTheme = next
-                                    persistPrefs(next)
-                                },
-                                onOpenFileDialog = { chooseAndAnalyzeFile(window) },
-                                onOpenDeviceExplorer = { category ->
-                                    deviceExplorerCategory = category ?: DesktopDeviceCategory.ALL
-                                    activeScreen = DesktopScreen.DEVICE_EXPLORER
-                                },
-                                onOpenDownloads = {
-                                    val home = File(System.getProperty("user.home", "."))
-                                    val dl = File(home, "Downloads")
-                                    deviceExplorerDir = if (dl.exists() && dl.isDirectory) dl else home
-                                    deviceExplorerCategory = DesktopDeviceCategory.ALL
-                                    activeScreen = DesktopScreen.DEVICE_EXPLORER
-                                },
-                                onOpenDecompiler = { filter ->
-                                    if (activeBundle == null) {
-                                        statusMessage = "Open or drop a file first to inspect it in the Decompiler."
-                                        chooseAndAnalyzeFile(window)
-                                    } else {
-                                        decompilerFilter = filter
-                                        activeScreen = DesktopScreen.DECOMPILER
+                            if (prefs.uiMode == DesktopUiMode.EXPERIMENTAL) {
+                                DesktopExperimentalWorkbenchScreen(
+                                    recentProjects = recentProjects,
+                                    activeBundle = activeBundle,
+                                    memorySnapshot = memorySnapshot,
+                                    progress = progress,
+                                    nativeCoreAvailable = NativeBridge.isAvailable,
+                                    activeScanReport = activeScanReport,
+                                    updateState = updateState,
+                                    fileSizeUnit = prefs.fileSizeUnit,
+                                    onOpenFileDialog = { chooseAndAnalyzeFile(window) },
+                                    onOpenDeviceExplorer = { category ->
+                                        deviceExplorerCategory = category ?: DesktopDeviceCategory.ALL
+                                        activeScreen = DesktopScreen.DEVICE_EXPLORER
+                                    },
+                                    onOpenDownloads = {
+                                        val home = File(System.getProperty("user.home", "."))
+                                        val dl = File(home, "Downloads")
+                                        deviceExplorerDir = if (dl.exists() && dl.isDirectory) dl else home
+                                        deviceExplorerCategory = DesktopDeviceCategory.ALL
+                                        activeScreen = DesktopScreen.DEVICE_EXPLORER
+                                    },
+                                    onOpenDecompiler = { filter ->
+                                        if (activeBundle == null) {
+                                            statusMessage = "Open or drop a file first to inspect it in the Decompiler."
+                                            chooseAndAnalyzeFile(window)
+                                        } else {
+                                            decompilerFilter = filter
+                                            activeScreen = DesktopScreen.DECOMPILER
+                                        }
+                                    },
+                                    onOpenSearch = {
+                                        if (activeBundle == null) {
+                                            statusMessage = "Open a file first to search its symbols."
+                                        } else {
+                                            searchInitialQuery = ""
+                                            activeScreen = DesktopScreen.SEARCH
+                                        }
+                                    },
+                                    onOpenMalwareAnalysis = {
+                                        malwareInitialTab = 0
+                                        activeScreen = DesktopScreen.MALWARE_ANALYSIS
+                                    },
+                                    onOpenSandboxSecurity = {
+                                        activeScreen = DesktopScreen.SANDBOX_SECURITY
+                                    },
+                                    onOpenSettings = {
+                                        activeScreen = DesktopScreen.SETTINGS
+                                    },
+                                    onSwitchClassicUi = {
+                                        persistPrefs(prefs.copy(uiMode = DesktopUiMode.CLASSIC))
+                                    },
+                                    onSelectRecentProject = { recent ->
+                                        val f = File(recent.archivePath)
+                                        if (f.exists() && f.isFile) {
+                                            analyzeFile(f)
+                                        } else {
+                                            statusMessage = "File missing: ${recent.archivePath}"
+                                        }
+                                    },
+                                    onDeleteRecentProject = { recent ->
+                                        saveRecentList(recentProjects.filterNot { it.projectId == recent.projectId })
+                                        statusMessage = "Removed ${recent.displayName} from recent workspaces."
+                                    },
+                                    onClearCaches = onClearAllCachesAction,
+                                    onRefreshTelemetry = {
+                                        memorySnapshot = resourceManager.refreshMemoryState()
+                                        statusMessage = "Memory telemetry refreshed."
+                                    },
+                                    onOpenRuntimeModal = {
+                                        memorySnapshot = resourceManager.refreshMemoryState()
+                                        runtimeModalOpen = true
+                                    },
+                                    onCancelAnalysis = {
+                                        activeAnalysisJob?.cancel()
+                                        activeAnalysisJob = null
+                                        progress = AnalysisProgress.Idle
+                                    },
+                                    onDismissProgress = {
+                                        progress = AnalysisProgress.Idle
+                                    },
+                                    onCheckUpdates = {
+                                        scope.launch { gitHubUpdater.checkForUpdates(manual = true) }
+                                    },
+                                    onDownloadUpdate = { rel ->
+                                        scope.launch { gitHubUpdater.downloadAndVerifyRelease(rel) }
+                                    },
+                                    onCancelDownload = { gitHubUpdater.cancelDownload() },
+                                    onDismissUpdateBanner = { tag -> gitHubUpdater.dismissBanner(tag) },
+                                    onOpenVerifiedFolder = { path ->
+                                        if (!revealFileInDesktopExplorer(path)) {
+                                            statusMessage = "Verified package saved at: $path"
+                                        }
+                                    },
+                                    onOpenReleasePage = onOpenReleaseUrlAction
+                                )
+                            } else {
+                                DesktopWorkbenchScreen(
+                                    recentProjects = recentProjects,
+                                    activeBundle = activeBundle,
+                                    memorySnapshot = memorySnapshot,
+                                    progress = progress,
+                                    nativeCoreAvailable = NativeBridge.isAvailable,
+                                    darkTheme = isDarkResolved,
+                                    updateState = updateState,
+                                    fileSizeUnit = prefs.fileSizeUnit,
+                                    onToggleTheme = {
+                                        val nextMode = if (isDarkResolved) DesktopThemeMode.LIGHT else DesktopThemeMode.DARK
+                                        persistPrefs(prefs.copy(themeMode = nextMode, darkTheme = nextMode == DesktopThemeMode.DARK))
+                                    },
+                                    onOpenFileDialog = { chooseAndAnalyzeFile(window) },
+                                    onOpenDeviceExplorer = { category ->
+                                        deviceExplorerCategory = category ?: DesktopDeviceCategory.ALL
+                                        activeScreen = DesktopScreen.DEVICE_EXPLORER
+                                    },
+                                    onOpenDownloads = {
+                                        val home = File(System.getProperty("user.home", "."))
+                                        val dl = File(home, "Downloads")
+                                        deviceExplorerDir = if (dl.exists() && dl.isDirectory) dl else home
+                                        deviceExplorerCategory = DesktopDeviceCategory.ALL
+                                        activeScreen = DesktopScreen.DEVICE_EXPLORER
+                                    },
+                                    onOpenDecompiler = { filter ->
+                                        if (activeBundle == null) {
+                                            statusMessage = "Open or drop a file first to inspect it in the Decompiler."
+                                            chooseAndAnalyzeFile(window)
+                                        } else {
+                                            decompilerFilter = filter
+                                            activeScreen = DesktopScreen.DECOMPILER
+                                        }
+                                    },
+                                    onOpenSearch = {
+                                        if (activeBundle == null) {
+                                            statusMessage = "Open a file first to search its symbols."
+                                        } else {
+                                            searchInitialQuery = ""
+                                            activeScreen = DesktopScreen.SEARCH
+                                        }
+                                    },
+                                    onOpenMalwareAnalysis = {
+                                        malwareInitialTab = 0
+                                        activeScreen = DesktopScreen.MALWARE_ANALYSIS
+                                    },
+                                    onOpenSandboxSecurity = {
+                                        activeScreen = DesktopScreen.SANDBOX_SECURITY
+                                    },
+                                    onOpenSettings = {
+                                        activeScreen = DesktopScreen.SETTINGS
+                                    },
+                                    onSwitchToExperimentalUi = {
+                                        persistPrefs(prefs.copy(uiMode = DesktopUiMode.EXPERIMENTAL))
+                                    },
+                                    onCheckUpdates = {
+                                        scope.launch { gitHubUpdater.checkForUpdates(manual = true) }
+                                    },
+                                    onDownloadUpdate = { rel ->
+                                        scope.launch { gitHubUpdater.downloadAndVerifyRelease(rel) }
+                                    },
+                                    onCancelDownload = { gitHubUpdater.cancelDownload() },
+                                    onDismissUpdateBanner = { tag -> gitHubUpdater.dismissBanner(tag) },
+                                    onOpenVerifiedFolder = { path ->
+                                        if (!revealFileInDesktopExplorer(path)) {
+                                            statusMessage = "Verified package saved at: $path"
+                                        }
+                                    },
+                                    onOpenReleasePage = onOpenReleaseUrlAction,
+                                    onSelectRecentProject = { recent ->
+                                        val f = File(recent.archivePath)
+                                        if (f.exists() && f.isFile) {
+                                            analyzeFile(f)
+                                        } else {
+                                            statusMessage = "File missing: ${recent.archivePath}"
+                                        }
+                                    },
+                                    onDeleteRecentProject = { recent ->
+                                        saveRecentList(recentProjects.filterNot { it.projectId == recent.projectId })
+                                        statusMessage = "Removed ${recent.displayName} from recent workspaces."
+                                    },
+                                    onExportActiveZip = { exportActiveWorkspaceZip(window) },
+                                    onClearCaches = onClearAllCachesAction,
+                                    onSimulateTrim = {
+                                        resourceManager.onTrimMemory(80)
+                                        memorySnapshot = resourceManager.refreshMemoryState()
+                                        statusMessage = "Trimmed caches to low-memory profile."
+                                    },
+                                    onRefreshTelemetry = {
+                                        memorySnapshot = resourceManager.refreshMemoryState()
+                                        statusMessage = "Memory telemetry refreshed."
+                                    },
+                                    onOpenRuntimeModal = {
+                                        memorySnapshot = resourceManager.refreshMemoryState()
+                                        runtimeModalOpen = true
+                                    },
+                                    onCancelAnalysis = {
+                                        activeAnalysisJob?.cancel()
+                                        activeAnalysisJob = null
+                                        progress = AnalysisProgress.Idle
+                                    },
+                                    onDismissProgress = {
+                                        progress = AnalysisProgress.Idle
                                     }
-                                },
-                                onOpenSearch = {
-                                    if (activeBundle == null) {
-                                        statusMessage = "Open a file first to search its symbols."
-                                    } else {
-                                        searchInitialQuery = ""
-                                        activeScreen = DesktopScreen.SEARCH
-                                    }
-                                },
-                                onSelectRecentProject = { recent ->
-                                    val f = File(recent.archivePath)
-                                    if (f.exists() && f.isFile) {
-                                        analyzeFile(f)
-                                    } else {
-                                        statusMessage = "File missing: ${recent.archivePath}"
-                                    }
-                                },
-                                onDeleteRecentProject = { recent ->
-                                    saveRecentList(recentProjects.filterNot { it.projectId == recent.projectId })
-                                    statusMessage = "Removed ${recent.displayName} from recent workspaces."
-                                },
-                                onExportActiveZip = { exportActiveWorkspaceZip(window) },
-                                onClearCaches = {
-                                    cacheManager.clearAll()
-                                    androidContext.cacheDir.listFiles()?.forEach { child ->
-                                        if (child.name == "decompiled_media") child.deleteRecursively()
-                                    }
-                                    memorySnapshot = resourceManager.refreshMemoryState()
-                                    statusMessage = "LRU & extracted media caches cleared."
-                                },
-                                onSimulateTrim = {
-                                    resourceManager.onTrimMemory(80)
-                                    memorySnapshot = resourceManager.refreshMemoryState()
-                                    statusMessage = "Trimmed caches to low-memory profile."
-                                },
-                                onRefreshTelemetry = {
-                                    memorySnapshot = resourceManager.refreshMemoryState()
-                                    statusMessage = "Memory telemetry refreshed."
-                                },
-                                onOpenRuntimeModal = {
-                                    memorySnapshot = resourceManager.refreshMemoryState()
-                                    runtimeModalOpen = true
-                                },
-                                onCancelAnalysis = {
-                                    activeAnalysisJob?.cancel()
-                                    activeAnalysisJob = null
-                                    progress = AnalysisProgress.Idle
-                                },
-                                onDismissProgress = {
-                                    progress = AnalysisProgress.Idle
-                                }
-                            )
+                                )
+                            }
                         }
 
                         DesktopScreen.DEVICE_EXPLORER -> {
@@ -718,10 +1039,18 @@ fun main(args: Array<String>) {
                                 initialFilter = decompilerFilter,
                                 inspectorState = inspectorState,
                                 entryTimestampsMs = entryTimestampsMs,
+                                editorSettings = prefs.editorSettings,
                                 onBackHome = { activeScreen = DesktopScreen.WORKBENCH },
                                 onOpenSearch = { q ->
                                     searchInitialQuery = q
                                     activeScreen = DesktopScreen.SEARCH
+                                },
+                                onOpenMalwareAnalysis = {
+                                    malwareInitialTab = 0
+                                    activeScreen = DesktopScreen.MALWARE_ANALYSIS
+                                },
+                                onOpenSettings = {
+                                    activeScreen = DesktopScreen.SETTINGS
                                 },
                                 onExportZip = { exportActiveWorkspaceZip(window) },
                                 onSelectNode = { node -> selectNode(node) },
@@ -745,6 +1074,140 @@ fun main(args: Array<String>) {
                                 onOpenNode = { node ->
                                     activeScreen = DesktopScreen.DECOMPILER
                                     selectNode(node)
+                                }
+                            )
+                        }
+
+                        DesktopScreen.MALWARE_ANALYSIS -> {
+                            DesktopMalwareAnalysisScreen(
+                                activeReport = activeScanReport,
+                                scanHistory = scanHistory,
+                                isScanning = isMalwareScanning,
+                                hasActiveProject = activeBundle != null,
+                                threatDbModules = threatDbModules,
+                                threatDbSummaries = threatDbSummaries,
+                                selectedThreatDetail = selectedThreatDetail,
+                                initialTab = malwareInitialTab,
+                                onBack = { activeScreen = DesktopScreen.WORKBENCH },
+                                onRescanActiveProject = {
+                                    val b = activeBundle
+                                    if (b == null) statusMessage = "Open a file first to scan."
+                                    else runMalwareScan(b, announceToast = true)
+                                },
+                                onSelectHistoryReport = { r -> activeScanReport = r },
+                                onDeleteHistoryReport = { id ->
+                                    val next = scanHistory.filterNot { it.scanId == id }
+                                    scanHistory = next
+                                    malwareHistoryStore.saveAll(next)
+                                    if (activeScanReport?.scanId == id) {
+                                        activeScanReport = next.firstOrNull()
+                                    }
+                                },
+                                onClearHistory = {
+                                    scanHistory = emptyList()
+                                    malwareHistoryStore.saveAll(emptyList())
+                                    activeScanReport = null
+                                },
+                                onInspectRuleDetail = { summary ->
+                                    scope.launch(Dispatchers.IO) {
+                                        val detail = threatDbRepo.loadEntryDetail(summary)
+                                        withContext(Dispatchers.Main) {
+                                            selectedThreatDetail = detail
+                                        }
+                                    }
+                                },
+                                onDismissRuleDetail = { selectedThreatDetail = null },
+                                onReloadDatabase = { reloadThreatDatabase(force = true) },
+                                onOpenSandbox = { activeScreen = DesktopScreen.SANDBOX_SECURITY }
+                            )
+                        }
+
+                        DesktopScreen.SANDBOX_SECURITY -> {
+                            DesktopSandboxScreen(
+                                config = sandboxConfig,
+                                auditLog = sandboxAuditLog,
+                                lastInspection = lastSandboxInspection,
+                                lastDynamicTrace = lastDynamicTrace,
+                                onBack = { activeScreen = DesktopScreen.WORKBENCH },
+                                onUpdateConfig = { cfg -> sandboxManager.updateConfig(cfg) },
+                                onInspectActiveSample = {
+                                    val target = activeArchiveFile
+                                    if (target == null || !target.exists()) {
+                                        statusMessage = "Open a binary or archive first to re-inspect."
+                                    } else {
+                                        scope.launch {
+                                            lastSandboxInspection = sandboxManager.inspectFileBounded(target)
+                                            statusMessage = "Bounded sandbox inspection completed for ${target.name}."
+                                        }
+                                    }
+                                },
+                                onRunDisposableTrace = {
+                                    val target = activeArchiveFile
+                                    if (target == null || !target.exists()) {
+                                        statusMessage = "Open a binary or archive first to run a dry-trace."
+                                    } else {
+                                        scope.launch {
+                                            val res = sandboxManager.runDisposableTraceIfAuthorized(target)
+                                            res.onSuccess { tr ->
+                                                lastDynamicTrace = tr
+                                                statusMessage = "Dry-trace complete (${tr.observedBehaviorEvents.size} observation(s))."
+                                            }.onFailure { ex ->
+                                                statusMessage = ex.message ?: "Dry-trace blocked by policy."
+                                            }
+                                        }
+                                    }
+                                },
+                                onClearAuditLog = {
+                                    sandboxManager.clearAuditLog()
+                                    statusMessage = "Sandbox audit log cleared."
+                                }
+                            )
+                        }
+
+                        DesktopScreen.SETTINGS -> {
+                            DesktopSettingsScreen(
+                                prefs = prefs,
+                                isDarkResolved = isDarkResolved,
+                                sandboxConfig = sandboxConfig,
+                                sandboxAuditCount = sandboxAuditLog.size,
+                                threatDbModules = threatDbModules,
+                                threatDbRuleCount = threatDbSummaries.size,
+                                updateSettings = updateSettings,
+                                updateState = updateState,
+                                updateHistory = updateHistory,
+                                onBack = { activeScreen = DesktopScreen.WORKBENCH },
+                                onUpdatePrefs = { updated -> persistPrefs(updated) },
+                                onUpdateSandboxConfig = { cfg -> sandboxManager.updateConfig(cfg) },
+                                onOpenMalwareAnalysis = { tab ->
+                                    malwareInitialTab = tab
+                                    activeScreen = DesktopScreen.MALWARE_ANALYSIS
+                                },
+                                onOpenSandboxSecurity = { activeScreen = DesktopScreen.SANDBOX_SECURITY },
+                                onOpenRuntimeModal = {
+                                    memorySnapshot = resourceManager.refreshMemoryState()
+                                    runtimeModalOpen = true
+                                },
+                                onClearCaches = onClearAllCachesAction,
+                                onReloadThreatDb = { reloadThreatDatabase(force = true) },
+                                onUpdateUpdateSettings = { s -> gitHubUpdater.updateSettings(s) },
+                                onCheckUpdates = {
+                                    scope.launch { gitHubUpdater.checkForUpdates(manual = true) }
+                                },
+                                onDownloadUpdate = { rel ->
+                                    scope.launch { gitHubUpdater.downloadAndVerifyRelease(rel) }
+                                },
+                                onCancelUpdateDownload = { gitHubUpdater.cancelDownload() },
+                                onDismissUpdateBanner = { tag -> gitHubUpdater.dismissBanner(tag) },
+                                onOpenVerifiedFolder = { path ->
+                                    if (!revealFileInDesktopExplorer(path)) {
+                                        statusMessage = "Verified package saved at: $path"
+                                    }
+                                },
+                                onOpenReleasePage = onOpenReleaseUrlAction,
+                                onOpenRepositoryUrl = {
+                                    if (!openUrlInDesktopBrowser(DesktopGitHubUpdater.REPO_URL)) {
+                                        statusMessage = "GitHub: ${DesktopGitHubUpdater.REPO_URL}"
+                                    }
                                 }
                             )
                         }

@@ -37,6 +37,9 @@ sourceSets {
       include("com/example/desktop/**")
       include("com/example/core/engine/**")
       include("com/example/core/nativecore/**")
+      include("com/example/core/security/**")
+      include("com/example/core/sandbox/SandboxModels.kt")
+      include("com/example/core/updater/UpdateModels.kt")
       exclude("com/example/core/engine/apps/**")
       exclude("com/example/core/engine/DeviceFileBrowser.kt")
       exclude("com/example/core/engine/DeviceFileTools.kt")
@@ -54,9 +57,19 @@ tasks.named<ProcessResources>("processResources") {
   from("../app/src/main/assets/reference-corpus/corpus-index.json") {
     into("reference-corpus")
   }
+  from("../app/src/main/assets/threat_database") {
+    include("*.txt")
+    into("threat_database")
+  }
   from("../app/src/main/res/mipmap-xxxhdpi/ic_launcher.png") {
     into("icons")
     rename { "bytelab.png" }
+  }
+  from("../app/src/main/res/drawable/bytelab_logo_v2.png") {
+    into("icons")
+  }
+  from("../app/src/main/res/drawable/bytelab_banner_v2.png") {
+    into("icons")
   }
   from("../app/src/main/res/font") {
     include("*.ttf")

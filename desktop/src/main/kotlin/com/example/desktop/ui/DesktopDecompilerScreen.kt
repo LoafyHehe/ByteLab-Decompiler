@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneIphone
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Terminal
@@ -102,8 +103,11 @@ fun DesktopDecompilerScreen(
     initialFilter: ExplorerFilter,
     inspectorState: DesktopInspectorState,
     entryTimestampsMs: Map<String, Long>,
+    editorSettings: DesktopCodeEditorSettings = DesktopCodeEditorSettings(),
     onBackHome: () -> Unit,
     onOpenSearch: (String) -> Unit,
+    onOpenMalwareAnalysis: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
     onExportZip: () -> Unit,
     onSelectNode: (ReconstructedNode) -> Unit,
     onSelectBackend: (BackendType) -> Unit,
@@ -202,6 +206,24 @@ fun DesktopDecompilerScreen(
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                    if (onOpenMalwareAnalysis != null) {
+                        IconButton(onClick = onOpenMalwareAnalysis) {
+                            Icon(
+                                imageVector = Icons.Rounded.Security,
+                                contentDescription = "Malware Scan Report",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    if (onOpenSettings != null) {
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Settings",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
             }
         )
@@ -287,6 +309,7 @@ fun DesktopDecompilerScreen(
                         onSelectBackend = onSelectBackend,
                         onSaveOutputAs = onSaveOutputAs,
                         onStatusMessage = onStatusMessage,
+                        editorSettings = editorSettings,
                         onBackMobile = null,
                         modifier = Modifier
                             .weight(0.58f)
@@ -300,6 +323,7 @@ fun DesktopDecompilerScreen(
                         onSelectBackend = onSelectBackend,
                         onSaveOutputAs = onSaveOutputAs,
                         onStatusMessage = onStatusMessage,
+                        editorSettings = editorSettings,
                         onBackMobile = { mobileShowInspector = false },
                         modifier = Modifier.fillMaxSize()
                     )

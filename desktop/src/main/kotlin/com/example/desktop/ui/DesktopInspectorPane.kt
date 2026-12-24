@@ -111,6 +111,7 @@ fun DesktopInspectorPane(
     onSelectBackend: (BackendType) -> Unit,
     onSaveOutputAs: (ReconstructionOutput) -> Unit,
     onStatusMessage: (String) -> Unit,
+    editorSettings: DesktopCodeEditorSettings = DesktopCodeEditorSettings(),
     onBackMobile: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -121,14 +122,19 @@ fun DesktopInspectorPane(
     var showImageView by remember(state.node?.virtualPath, hasImageFile, state.isImagePreview) {
         mutableStateOf(hasImageFile && state.isImagePreview)
     }
-    var wordWrap by remember { mutableStateOf(false) }
-    var fontSizeSp by remember { mutableFloatStateOf(12.5f) }
+    var wordWrap by remember(editorSettings.wordWrap) { mutableStateOf(editorSettings.wordWrap) }
+    var fontSizeSp by remember(editorSettings.fontSizeSp) { mutableFloatStateOf(editorSettings.fontSizeSp.toFloat()) }
     var findOpen by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var activeMatchIndex by remember { mutableIntStateOf(0) }
 
-    val lines = remember(output?.content) {
-        output?.content?.lines()?.take(MAX_RENDERED_LINES).orEmpty()
+    val tabSpaces = remember(editorSettings.tabSize) {
+        " ".repeat(editorSettings.tabSize.coerceIn(1, 8))
+    }
+    val lines = remember(output?.content, tabSpaces) {
+        output?.content?.lines()?.take(MAX_RENDERED_LINES)?.map { line ->
+            if ('\t' in line) line.replace("\t", tabSpaces) else line
+        }.orEmpty()
     }
     val matchingLineIndices = remember(lines, findQuery) {
         val q = findQuery.trim()
@@ -501,24 +507,36 @@ fun DesktopInspectorPane(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     itemsIndexed(lines, key = { idx, _ -> idx }) { idx, rawLine ->
-                        val styled = remember(rawLine, isSmali, dark, q) {
-                            val base = DesktopSyntaxHighlighter.highlightLine(rawLine, isSmali, darkTheme = dark)
+                        val styled = remember(rawLine, isSmali, dark, q, editorSettings.syntaxHighlighting) {
+                            val base = if (editorSettings.syntaxHighlighting) {
+                                DesktopSyntaxHighlighter.highlightLine(rawLine, isSmali, darkTheme = dark)
+                            } else {
+                                AnnotatedString(rawLine)
+                            }
                             if (q.isEmpty()) base else applyFindHighlight(base, rawLine, q)
                         }
                         Row(
                             modifier = Modifier
                                 .then(if (wordWrap) Modifier.fillMaxWidth() else Modifier)
-                                .background(if (activeLine == idx) SignalAmber.copy(alpha = 0.22f) else Color.Transparent)
+                                .background(
+                                    if (activeLine == idx && editorSettings.highlightCurrentLine) {
+                                        SignalAmber.copy(alpha = 0.22f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
                                 .padding(vertical = 1.dp)
                         ) {
-                            Text(
-                                text = (idx + 1).toString().padStart(4, ' '),
-                                fontFamily = JetBrainsMonoFamily,
-                                fontSize = (fontSizeSp - 1f).coerceAtLeast(8.5f).sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.width(40.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            if (editorSettings.showLineNumbers) {
+                                Text(
+                                    text = (idx + 1).toString().padStart(4, ' '),
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = (fontSizeSp - 1f).coerceAtLeast(8.5f).sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.width(40.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
                             Text(
                                 text = styled,
                                 fontFamily = JetBrainsMonoFamily,

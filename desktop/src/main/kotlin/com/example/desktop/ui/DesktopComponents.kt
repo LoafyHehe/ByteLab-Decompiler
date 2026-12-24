@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -428,4 +429,236 @@ fun formatBytes(bytes: Long, preferredUnit: String = "AUTO"): String {
             else -> "%.2f MB".format(bytes / (1024.0 * 1024.0))
         }
     }
+}
+
+@Composable
+fun loadDesktopResourceBitmap(resourcePath: String): androidx.compose.ui.graphics.ImageBitmap? {
+    return remember(resourcePath) {
+        runCatching<androidx.compose.ui.graphics.ImageBitmap?> {
+            val stream = Thread.currentThread().contextClassLoader?.getResourceAsStream(resourcePath)
+                ?: object {}.javaClass.classLoader?.getResourceAsStream(resourcePath)
+            stream?.use { javax.imageio.ImageIO.read(it)?.toComposeImageBitmap() }
+        }.getOrNull()
+    }
+}
+
+@Composable
+fun ByteLabLogoMark(
+    size: Dp = 32.dp,
+    modifier: Modifier = Modifier
+) {
+    val bmp = loadDesktopResourceBitmap("icons/bytelab_logo_v2.png")
+    Surface(
+        modifier = modifier.size(size),
+        shape = RoundedCornerShape((size.value * 0.28f).dp),
+        color = Color(0xFF140709),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+    ) {
+        if (bmp != null) {
+            androidx.compose.foundation.Image(
+                bitmap = bmp,
+                contentDescription = "ByteLab logo",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape((size.value * 0.26f).dp))
+            )
+        } else {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Text("BL", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun MetricPill(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    accentColor: Color = MaterialTheme.colorScheme.primary
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                color = accentColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun DesktopUpdateBanner(
+    state: com.example.core.updater.UpdateCheckState,
+    onOpenChangelog: (com.example.core.updater.GitHubReleaseInfo) -> Unit,
+    onDownload: (com.example.core.updater.GitHubReleaseInfo) -> Unit,
+    onCancelDownload: () -> Unit,
+    onDismissBanner: (String) -> Unit,
+    onOpenVerifiedFolder: (String) -> Unit,
+    onOpenReleasePage: (com.example.core.updater.GitHubReleaseInfo) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    when (state) {
+        is com.example.core.updater.UpdateCheckState.UpdateAvailable -> {
+            if (!state.isNewerThanDismissed) return
+            Surface(
+                modifier = modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Update Available • ${state.release.tagName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "${state.release.title} (current v$DESKTOP_APP_VERSION)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        androidx.compose.material3.TextButton(onClick = { onDismissBanner(state.release.tagName) }) {
+                            Text("Dismiss")
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.OutlinedButton(onClick = { onOpenChangelog(state.release) }) {
+                            Text("Release Notes")
+                        }
+                        if (state.release.apkAsset != null) {
+                            androidx.compose.material3.Button(onClick = { onDownload(state.release) }) {
+                                Text("Download & Verify")
+                            }
+                        } else {
+                            androidx.compose.material3.Button(onClick = { onOpenReleasePage(state.release) }) {
+                                Text("Open GitHub")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        is com.example.core.updater.UpdateCheckState.Downloading -> {
+            Surface(
+                modifier = modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Downloading ${state.release.tagName} (${(state.fraction * 100).toInt()}%)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        androidx.compose.material3.TextButton(onClick = onCancelDownload) {
+                            Text("Cancel")
+                        }
+                    }
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { state.fraction },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+        is com.example.core.updater.UpdateCheckState.VerifiedReady -> {
+            Surface(
+                modifier = modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = ProvenanceEmerald.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, ProvenanceEmerald.copy(alpha = 0.45f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Verified Update Ready • ${state.release.tagName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = ProvenanceEmerald
+                    )
+                    Text(
+                        text = "SHA-256 verified: ${state.verification.sha256Computed.take(24)}…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.Button(onClick = { onOpenVerifiedFolder(state.stagedFilePath) }) {
+                            Text("Show in Explorer / Folder")
+                        }
+                        androidx.compose.material3.OutlinedButton(onClick = { onOpenReleasePage(state.release) }) {
+                            Text("Release Page")
+                        }
+                    }
+                }
+            }
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+fun DesktopReleaseChangelogDialog(
+    release: com.example.core.updater.GitHubReleaseInfo,
+    onDismiss: () -> Unit,
+    onDownload: (com.example.core.updater.GitHubReleaseInfo) -> Unit,
+    onOpenReleasePage: (com.example.core.updater.GitHubReleaseInfo) -> Unit
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${release.title} (${release.tagName})", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (release.publishedAt.isNotBlank()) {
+                    Text("Published: ${release.publishedAt.take(10)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                if (release.expectedSha256 != null) {
+                    Text("SHA-256: ${release.expectedSha256!!.take(28)}…", style = MaterialTheme.typography.labelSmall)
+                }
+                Text(
+                    text = release.changelogBody.ifBlank { "No release notes provided." }.take(1200),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            if (release.apkAsset != null) {
+                androidx.compose.material3.Button(onClick = { onDismiss(); onDownload(release) }) {
+                    Text("Download & Verify")
+                }
+            } else {
+                androidx.compose.material3.Button(onClick = { onDismiss(); onOpenReleasePage(release) }) {
+                    Text("Open Release Page")
+                }
+            }
+        },
+        dismissButton = {
+            Row {
+                androidx.compose.material3.TextButton(onClick = { onOpenReleasePage(release) }) { Text("GitHub") }
+                androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close") }
+            }
+        }
+    )
 }

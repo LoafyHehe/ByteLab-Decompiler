@@ -81,7 +81,108 @@ val LightSkyContainer = Color(0xFFE0F2FE)
 val LightRoseContainer = Color(0xFFFFE4E6)
 val LightVioletContainer = Color(0xFFEDE9FE)
 
-val LocalIsDarkTheme = staticCompositionLocalOf { false }
+val LocalIsDarkTheme = staticCompositionLocalOf { true }
+val LocalAccentColor = staticCompositionLocalOf { ByteLabDesktopAccent.CRIMSON_RED }
+
+fun buildDesktopColorScheme(
+    darkTheme: Boolean,
+    accent: ByteLabDesktopAccent
+) = if (darkTheme) {
+    val primary = Color(accent.primaryDark)
+    val primaryContainer = Color(accent.containerDark)
+    darkColorScheme(
+        primary = primary,
+        onPrimary = Color.White,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = primary,
+        secondary = Color(accent.heroEndDark),
+        onSecondary = Color.White,
+        secondaryContainer = primaryContainer,
+        onSecondaryContainer = TextPrimaryDark,
+        tertiary = ProvenanceEmeraldDark,
+        onTertiary = ObsidianCanvas,
+        tertiaryContainer = ProvenanceEmeraldContainer,
+        onTertiaryContainer = ProvenanceEmeraldDark,
+        background = ObsidianCanvas,
+        onBackground = TextPrimaryDark,
+        surface = SlateSurface,
+        onSurface = TextPrimaryDark,
+        surfaceVariant = SlateSurfaceHigh,
+        onSurfaceVariant = TextSecondaryDark,
+        surfaceContainerLowest = ObsidianCanvas,
+        surfaceContainerLow = SlateSurface,
+        surfaceContainer = SlateSurfaceHigh,
+        surfaceContainerHigh = SlateSurfaceHighest,
+        surfaceContainerHighest = Color(0xFF253349),
+        outline = HairlineBorder,
+        outlineVariant = Color(0xFF1D293D),
+        error = AlertRoseDark,
+        onError = ObsidianCanvas,
+        errorContainer = AlertRoseContainer,
+        onErrorContainer = AlertRoseDark
+    )
+} else {
+    val primary = Color(accent.primaryLight)
+    val primaryContainer = Color(accent.containerLight)
+    lightColorScheme(
+        primary = primary,
+        onPrimary = Color.White,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = primary,
+        secondary = Color(accent.heroStartLight),
+        onSecondary = Color.White,
+        secondaryContainer = primaryContainer,
+        onSecondaryContainer = CxTextPrimary,
+        tertiary = CxTileTeal,
+        onTertiary = Color.White,
+        tertiaryContainer = LightEmeraldContainer,
+        onTertiaryContainer = ProvenanceEmerald,
+        background = CxCanvas,
+        onBackground = CxTextPrimary,
+        surface = CxCanvas,
+        onSurface = CxTextPrimary,
+        surfaceVariant = CxTopBarBg,
+        onSurfaceVariant = CxTextSecondary,
+        surfaceContainerLowest = CxCanvas,
+        surfaceContainerLow = CxSurfaceSubtle,
+        surfaceContainer = CxTopBarBg,
+        surfaceContainerHigh = CxSurfaceTint,
+        surfaceContainerHighest = Color(0xFFE6ECF2),
+        outline = CxDivider,
+        outlineVariant = Color(0xFFF0F0F0),
+        error = AlertRose,
+        onError = Color.White,
+        errorContainer = LightRoseContainer,
+        onErrorContainer = AlertRose
+    )
+}
+
+private val ByteLabShapes = Shapes(
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
+)
+
+@Composable
+fun ByteLabDesktopTheme(
+    darkTheme: Boolean = true,
+    accentColor: ByteLabDesktopAccent = ByteLabDesktopAccent.CRIMSON_RED,
+    content: @Composable () -> Unit
+) {
+    val scheme = buildDesktopColorScheme(darkTheme = darkTheme, accent = accentColor)
+    CompositionLocalProvider(
+        LocalIsDarkTheme provides darkTheme,
+        LocalAccentColor provides accentColor
+    ) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = ByteLabTypography,
+            shapes = ByteLabShapes,
+            content = content
+        )
+    }
+}
 
 private fun loadFontFamily(resourcePath: String, fallback: FontFamily, vararg weights: FontWeight): FontFamily {
     val bytes = Thread.currentThread().contextClassLoader?.getResourceAsStream(resourcePath)?.use { it.readBytes() }
@@ -185,91 +286,4 @@ val ByteLabTypography: Typography by lazy {
             letterSpacing = 0.4.sp
         )
     )
-}
-
-private val ByteLabLightScheme = lightColorScheme(
-    primary = Color(0xFFD91418),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE4E6),
-    onPrimaryContainer = Color(0xFFD91418),
-    secondary = Color(0xFFB91015),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFE4E6),
-    onSecondaryContainer = Color(0xFF8C1018),
-    tertiary = CxTileTeal,
-    onTertiary = Color.White,
-    tertiaryContainer = LightEmeraldContainer,
-    onTertiaryContainer = ProvenanceEmerald,
-    background = CxCanvas,
-    onBackground = CxTextPrimary,
-    surface = CxCanvas,
-    onSurface = CxTextPrimary,
-    surfaceVariant = CxTopBarBg,
-    onSurfaceVariant = CxTextSecondary,
-    surfaceContainerLowest = CxCanvas,
-    surfaceContainerLow = CxSurfaceSubtle,
-    surfaceContainer = CxTopBarBg,
-    surfaceContainerHigh = CxSurfaceTint,
-    surfaceContainerHighest = Color(0xFFE6ECF2),
-    outline = CxDivider,
-    outlineVariant = Color(0xFFF0F0F0),
-    error = AlertRose,
-    onError = Color.White,
-    errorContainer = LightRoseContainer,
-    onErrorContainer = AlertRose
-)
-
-private val ByteLabDarkScheme = darkColorScheme(
-    primary = Color(0xFFEF3B3F),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF3A0E13),
-    onPrimaryContainer = Color(0xFFEF3B3F),
-    secondary = Color(0xFF8C1018),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFF3A0E13),
-    onSecondaryContainer = TextPrimaryDark,
-    tertiary = ProvenanceEmeraldDark,
-    onTertiary = ObsidianCanvas,
-    tertiaryContainer = ProvenanceEmeraldContainer,
-    onTertiaryContainer = ProvenanceEmeraldDark,
-    background = ObsidianCanvas,
-    onBackground = TextPrimaryDark,
-    surface = SlateSurface,
-    onSurface = TextPrimaryDark,
-    surfaceVariant = SlateSurfaceHigh,
-    onSurfaceVariant = TextSecondaryDark,
-    surfaceContainerLowest = ObsidianCanvas,
-    surfaceContainerLow = SlateSurface,
-    surfaceContainer = SlateSurfaceHigh,
-    surfaceContainerHigh = SlateSurfaceHighest,
-    surfaceContainerHighest = Color(0xFF253349),
-    outline = HairlineBorder,
-    outlineVariant = Color(0xFF1D293D),
-    error = AlertRoseDark,
-    onError = ObsidianCanvas,
-    errorContainer = AlertRoseContainer,
-    onErrorContainer = AlertRoseDark
-)
-
-private val ByteLabShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(22.dp)
-)
-
-@Composable
-fun ByteLabDesktopTheme(
-    darkTheme: Boolean = false,
-    content: @Composable () -> Unit
-) {
-    val scheme = if (darkTheme) ByteLabDarkScheme else ByteLabLightScheme
-    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
-        MaterialTheme(
-            colorScheme = scheme,
-            typography = ByteLabTypography,
-            shapes = ByteLabShapes,
-            content = content
-        )
-    }
 }
