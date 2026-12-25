@@ -42,15 +42,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.LocalHapticEnabled
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
@@ -67,22 +66,101 @@ private data class SnowflakeParticle(
     val alpha: Float
 )
 
-private data class SnowTapBurst(
+internal data class SnowTapBurst(
     val center: Offset,
     val createdAtMs: Long
 )
 
 /**
+ * Shared state for #16 interactive snow deflection and tap sparkle bursts.
+ * Attach [observeSnowInteractions] to the parent container wrapping screen content
+ * so touch observation runs in the Initial pass without ever intercepting or blocking
+ * clicks/scrolls on children underneath [ChristmasSnowOverlay].
+ */
+class SnowInteractionState {
+    internal val bursts = mutableStateListOf<SnowTapBurst>()
+    internal var activePointer by mutableStateOf<Offset?>(null)
+    internal var clockMs by mutableLongStateOf(System.currentTimeMillis())
+
+    val activeBurstCount: Int
+        get() = bursts.size
+
+    internal fun onPress(position: Offset) {
+        activePointer = position
+        val now = System.currentTimeMillis()
+        clockMs = now
+        bursts.add(SnowTapBurst(position, now))
+        if (bursts.size > 8) bursts.removeAt(0)
+    }
+
+    internal fun onMove(position: Offset) {
+        activePointer = position
+    }
+
+    internal fun onRelease() {
+        activePointer = null
+    }
+
+    internal fun pruneExpired(nowMs: Long = System.currentTimeMillis()) {
+        clockMs = nowMs
+        bursts.removeAll { nowMs - it.createdAtMs > 620L }
+    }
+}
+
+@Composable
+fun rememberSnowInteractionState(): SnowInteractionState = remember { SnowInteractionState() }
+
+/**
+ * Observes press/move/release events in [PointerEventPass.Initial] without consuming them.
+ * Must be placed on an ancestor container (never on a sibling overlay drawn on top of content)
+ * so all buttons, cards, and scroll views receive normal pointer input.
+ */
+fun Modifier.observeSnowInteractions(
+    state: SnowInteractionState,
+    enabled: Boolean,
+    hapticFeedback: HapticFeedback? = null,
+    hapticEnabled: Boolean = false
+): Modifier {
+    if (!enabled) return this
+    return this.pointerInput(state, enabled, hapticFeedback, hapticEnabled) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val pos = event.changes.firstOrNull()?.position
+                when (event.type) {
+                    PointerEventType.Press -> {
+                        if (pos != null) {
+                            state.onPress(pos)
+                            if (hapticEnabled) {
+                                hapticFeedback?.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                    }
+                    PointerEventType.Move -> {
+                        if (pos != null) state.onMove(pos)
+                    }
+                    PointerEventType.Release, PointerEventType.Exit -> {
+                        state.onRelease()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * Full-screen falling snowfall overlay inspired by the user's ByteLab holiday sketches.
- * Supports non-blocking #16 interactive tap sparkle bursts & snow deflection without consuming
- * touch events intended for buttons or scrollable lists below.
+ * Purely visual (no pointerInput modifier) so it can never block touches intended for
+ * buttons or scrollable lists below. Pass [interactionState] wired via
+ * [observeSnowInteractions] on the parent container for #16 tap sparkles & deflection.
  */
 @Composable
 fun ChristmasSnowOverlay(
     enabled: Boolean,
     darkTheme: Boolean,
     modifier: Modifier = Modifier,
-    flakeCount: Int = 58
+    flakeCount: Int = 58,
+    interactionState: SnowInteractionState? = null
 ) {
     if (!enabled) return
     val particles = remember(flakeCount) {
@@ -103,18 +181,12 @@ fun ChristmasSnowOverlay(
         }
     }
 
-    val bursts = remember { mutableStateListOf<SnowTapBurst>() }
-    var activePointer by remember { mutableStateOf<Offset?>(null) }
-    var clockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val haptics = LocalHapticFeedback.current
-    val hapticEnabled = LocalHapticEnabled.current
+    val state = interactionState ?: rememberSnowInteractionState()
 
-    LaunchedEffect(bursts.size) {
-        while (bursts.isNotEmpty()) {
-            val now = System.currentTimeMillis()
-            clockMs = now
-            bursts.removeAll { now - it.createdAtMs > 620L }
-            if (bursts.isEmpty()) break
+    LaunchedEffect(state, state.bursts.size) {
+        while (state.bursts.isNotEmpty()) {
+            state.pruneExpired(System.currentTimeMillis())
+            if (state.bursts.isEmpty()) break
             delay(16L)
         }
     }
@@ -130,38 +202,7 @@ fun ChristmasSnowOverlay(
         label = "snow_tick"
     )
 
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val pos = event.changes.firstOrNull()?.position
-                        when (event.type) {
-                            PointerEventType.Press -> {
-                                if (pos != null) {
-                                    activePointer = pos
-                                    val now = System.currentTimeMillis()
-                                    clockMs = now
-                                    bursts.add(SnowTapBurst(pos, now))
-                                    if (bursts.size > 8) bursts.removeAt(0)
-                                    if (hapticEnabled) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                }
-                            }
-                            PointerEventType.Move -> {
-                                if (pos != null) activePointer = pos
-                            }
-                            PointerEventType.Release -> {
-                                activePointer = null
-                            }
-                        }
-                    }
-                }
-            }
-    ) {
+    Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
         val flakeColor = if (darkTheme) Color.White else Color(0xFFF8FBFF)
@@ -175,7 +216,7 @@ fun ChristmasSnowOverlay(
             var y = yFrac * (h + 24f) - 12f
 
             // #16 Interactive deflection near recent tap/drag or active bursts
-            val ptr = activePointer ?: bursts.lastOrNull()?.center
+            val ptr = state.activePointer ?: state.bursts.lastOrNull()?.center
             if (ptr != null) {
                 val dx = x - ptr.x
                 val dy = y - ptr.y
@@ -199,8 +240,8 @@ fun ChristmasSnowOverlay(
         }
 
         // #16 Tap Sparkle Bursts
-        val now = clockMs
-        for (burst in bursts) {
+        val now = state.clockMs
+        for (burst in state.bursts) {
             val progress = ((now - burst.createdAtMs) / 600f).coerceIn(0f, 1f)
             val fade = (1f - progress)
             val ringRadius = (10.dp.toPx() + 36.dp.toPx() * progress)

@@ -70,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -97,6 +98,8 @@ import com.example.core.updater.GitHubReleaseInfo
 import com.example.core.updater.GitHubUpdateManager
 import com.example.core.ai.configureAppCheck
 import com.example.ui.components.ChristmasSnowOverlay
+import com.example.ui.components.observeSnowInteractions
+import com.example.ui.components.rememberSnowInteractionState
 import com.example.ui.screens.AiVoiceChatScreen
 import com.example.ui.screens.CallGraphAndXrefScreen
 import com.example.ui.screens.CodeConsoleScreen
@@ -502,11 +505,20 @@ private fun ByteLabRoot(
             )
         }
     ) { innerPadding ->
+        val snowEnabled = uiConfig.isChristmasActive() && uiConfig.christmasSnowEnabled
+        val snowState = rememberSnowInteractionState()
+        val hapticFeedback = LocalHapticFeedback.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .windowInsetsPadding(WindowInsets.navigationBars)
+                .observeSnowInteractions(
+                    state = snowState,
+                    enabled = snowEnabled,
+                    hapticFeedback = hapticFeedback,
+                    hapticEnabled = uiConfig.hapticFeedbackEnabled
+                )
         ) {
             NavHost(
                 navController = navController,
@@ -1319,8 +1331,9 @@ private fun ByteLabRoot(
             }
 
             ChristmasSnowOverlay(
-                enabled = uiConfig.isChristmasActive() && uiConfig.christmasSnowEnabled,
-                darkTheme = isDarkTheme
+                enabled = snowEnabled,
+                darkTheme = isDarkTheme,
+                interactionState = snowState
             )
         }
     }

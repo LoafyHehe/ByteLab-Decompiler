@@ -1,8 +1,15 @@
 package com.example
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -11,6 +18,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import com.example.ui.components.ChristmasSnowOverlay
+import com.example.ui.components.SnowInteractionState
+import com.example.ui.components.observeSnowInteractions
 import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.editor.CodeEditorSettings
 import com.example.core.engine.AnalysisProgress
@@ -494,5 +504,41 @@ class UiRedesignAndSettingsTest {
         composeRule.onNodeWithTag("inspector_exit_zen_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("inspector_tab_0").assertIsDisplayed()
+    }
+
+    @Test
+    fun `christmas snow overlay never blocks clicks underneath while keeping tap bursts`() {
+        var clicks = 0
+        val snowState = SnowInteractionState()
+
+        composeRule.setContent {
+            ByteLabTheme(darkTheme = true, accentColor = ByteLabAccentColor.CRIMSON_RED) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .observeSnowInteractions(state = snowState, enabled = true)
+                ) {
+                    Button(
+                        onClick = { clicks++ },
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .testTag("under_snow_button")
+                    ) {
+                        Text("Tap Me")
+                    }
+                    ChristmasSnowOverlay(
+                        enabled = true,
+                        darkTheme = true,
+                        interactionState = snowState
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("under_snow_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, clicks)
+        assertTrue(snowState.activeBurstCount > 0)
     }
 }

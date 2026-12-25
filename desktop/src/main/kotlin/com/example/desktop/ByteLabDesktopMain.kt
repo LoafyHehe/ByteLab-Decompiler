@@ -121,6 +121,8 @@ import com.example.desktop.ui.DesktopBatchAndGameScreen
 import com.example.desktop.ui.DesktopCallGraphXrefScreen
 import com.example.desktop.ui.DesktopChristmasConfig
 import com.example.desktop.ui.DesktopChristmasSnowOverlay
+import com.example.desktop.ui.observeDesktopSnowInteractions
+import com.example.desktop.ui.rememberDesktopSnowInteractionState
 import com.example.desktop.ui.DesktopCodeConsoleScreen
 import com.example.desktop.ui.DesktopCommandPaletteAction
 import com.example.desktop.ui.DesktopCommandPaletteDialog
@@ -1304,10 +1306,16 @@ fun main(args: Array<String>) {
                 compactDensity = prefs.compactDensity,
                 glassmorphismEnabled = prefs.glassmorphismEnabled
             ) {
+                val snowEnabled = prefs.isChristmasActive() && prefs.christmasSnowEnabled
+                val snowState = rememberDesktopSnowInteractionState()
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
+                        .observeDesktopSnowInteractions(
+                            state = snowState,
+                            enabled = snowEnabled
+                        )
                 ) {
                     val onOpenReleaseUrlAction: (com.example.core.updater.GitHubReleaseInfo) -> Unit = { rel ->
                         val url = rel.htmlUrl.ifBlank { DesktopGitHubUpdater.REPO_URL + "/releases" }
@@ -1841,8 +1849,9 @@ fun main(args: Array<String>) {
                     }
 
                     DesktopChristmasSnowOverlay(
-                        enabled = prefs.isChristmasActive() && prefs.christmasSnowEnabled,
-                        darkTheme = isDarkResolved
+                        enabled = snowEnabled,
+                        darkTheme = isDarkResolved,
+                        interactionState = snowState
                     )
 
                     // Floating Toast / Status Pill

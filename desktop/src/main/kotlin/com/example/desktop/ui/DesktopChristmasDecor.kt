@@ -63,17 +63,72 @@ private data class DesktopSnowParticle(
     val alpha: Float
 )
 
-private data class DesktopSnowBurst(
+internal data class DesktopSnowBurst(
     val center: Offset,
     val createdAtMs: Long
 )
+
+class DesktopSnowInteractionState {
+    internal val bursts = mutableStateListOf<DesktopSnowBurst>()
+    internal var cursorPos by mutableStateOf<Offset?>(null)
+    internal var clockMs by mutableLongStateOf(System.currentTimeMillis())
+
+    val activeBurstCount: Int
+        get() = bursts.size
+
+    internal fun onPress(position: Offset) {
+        cursorPos = position
+        val now = System.currentTimeMillis()
+        clockMs = now
+        bursts.add(DesktopSnowBurst(position, now))
+        if (bursts.size > 10) bursts.removeAt(0)
+    }
+
+    internal fun onMove(position: Offset) {
+        cursorPos = position
+    }
+
+    internal fun onExit() {
+        cursorPos = null
+    }
+
+    internal fun pruneExpired(nowMs: Long = System.currentTimeMillis()) {
+        clockMs = nowMs
+        bursts.removeAll { nowMs - it.createdAtMs > 620L }
+    }
+}
+
+@Composable
+fun rememberDesktopSnowInteractionState(): DesktopSnowInteractionState =
+    remember { DesktopSnowInteractionState() }
+
+fun Modifier.observeDesktopSnowInteractions(
+    state: DesktopSnowInteractionState,
+    enabled: Boolean
+): Modifier {
+    if (!enabled) return this
+    return this.pointerInput(state, enabled) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val pos = event.changes.firstOrNull()?.position
+                when (event.type) {
+                    PointerEventType.Press -> if (pos != null) state.onPress(pos)
+                    PointerEventType.Move -> if (pos != null) state.onMove(pos)
+                    PointerEventType.Exit -> state.onExit()
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun DesktopChristmasSnowOverlay(
     enabled: Boolean,
     darkTheme: Boolean,
     modifier: Modifier = Modifier,
-    flakeCount: Int = 72
+    flakeCount: Int = 72,
+    interactionState: DesktopSnowInteractionState? = null
 ) {
     if (!enabled) return
     val particles = remember(flakeCount) {
@@ -94,16 +149,12 @@ fun DesktopChristmasSnowOverlay(
         }
     }
 
-    val bursts = remember { mutableStateListOf<DesktopSnowBurst>() }
-    var cursorPos by remember { mutableStateOf<Offset?>(null) }
-    var clockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val state = interactionState ?: rememberDesktopSnowInteractionState()
 
-    LaunchedEffect(bursts.size) {
-        while (bursts.isNotEmpty()) {
-            val now = System.currentTimeMillis()
-            clockMs = now
-            bursts.removeAll { now - it.createdAtMs > 620L }
-            if (bursts.isEmpty()) break
+    LaunchedEffect(state, state.bursts.size) {
+        while (state.bursts.isNotEmpty()) {
+            state.pruneExpired(System.currentTimeMillis())
+            if (state.bursts.isEmpty()) break
             delay(16L)
         }
     }
@@ -119,31 +170,7 @@ fun DesktopChristmasSnowOverlay(
         label = "desktop_snow_tick"
     )
 
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val pos = event.changes.firstOrNull()?.position
-                        when (event.type) {
-                            PointerEventType.Press -> {
-                                if (pos != null) {
-                                    cursorPos = pos
-                                    val now = System.currentTimeMillis()
-                                    clockMs = now
-                                    bursts.add(DesktopSnowBurst(pos, now))
-                                    if (bursts.size > 10) bursts.removeAt(0)
-                                }
-                            }
-                            PointerEventType.Move -> if (pos != null) cursorPos = pos
-                            PointerEventType.Exit -> cursorPos = null
-                        }
-                    }
-                }
-            }
-    ) {
+    Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
         val flakeColor = if (darkTheme) Color.White else Color(0xFFF8FBFF)
@@ -156,7 +183,7 @@ fun DesktopChristmasSnowOverlay(
             var x = (p.xFraction * w + sway).coerceIn(0f, w)
             var y = yFrac * (h + 24f) - 12f
 
-            val ptr = cursorPos ?: bursts.lastOrNull()?.center
+            val ptr = state.cursorPos ?: state.bursts.lastOrNull()?.center
             if (ptr != null) {
                 val dx = x - ptr.x
                 val dy = y - ptr.y
@@ -175,8 +202,8 @@ fun DesktopChristmasSnowOverlay(
             drawCircle(color = flakeColor.copy(alpha = p.alpha), radius = r, center = Offset(x, y))
         }
 
-        val now = clockMs
-        for (burst in bursts) {
+        val now = state.clockMs
+        for (burst in state.bursts) {
             val progress = ((now - burst.createdAtMs) / 600f).coerceIn(0f, 1f)
             val fade = 1f - progress
             drawCircle(
