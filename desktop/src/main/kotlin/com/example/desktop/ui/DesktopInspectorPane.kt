@@ -1,10 +1,16 @@
 package com.example.desktop.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +40,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
@@ -70,6 +78,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -117,10 +126,20 @@ fun DesktopInspectorPane(
     onSaveOutputAs: (ReconstructionOutput) -> Unit,
     onStatusMessage: (String) -> Unit,
     editorSettings: DesktopCodeEditorSettings = DesktopCodeEditorSettings(),
+    openTabs: List<DesktopInspectorState> = emptyList(),
+    onSelectTab: (String) -> Unit = {},
+    onCloseTab: (String) -> Unit = {},
+    zenMode: Boolean? = null,
+    onZenModeChanged: ((Boolean) -> Unit)? = null,
     onBackMobile: (() -> Unit)? = null,
     onCompareInDiff: ((title: String, content: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    var localZenMode by remember { mutableStateOf(false) }
+    val effectiveZen = zenMode ?: localZenMode
+    fun updateZen(next: Boolean) {
+        if (onZenModeChanged != null) onZenModeChanged(next) else localZenMode = next
+    }
     val dark = LocalIsDarkTheme.current
     val codeFontFamily = remember(editorSettings.fontChoice) { resolveDesktopCodeFontFamily(editorSettings.fontChoice) }
     val output = state.output
@@ -160,15 +179,21 @@ fun DesktopInspectorPane(
         n != null && !hasImageFile && ExplorerOrganizer.isObfuscatedClassName(n.displayName)
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        CxTopBar(
-            title = output?.title ?: state.node?.displayName ?: "Code & Binary Inspector",
-            onBack = onBackMobile,
-            titleContent = {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            AnimatedVisibility(visible = !effectiveZen) {
+                CxTopBar(
+                    title = output?.title ?: state.node?.displayName ?: "Code & Binary Inspector",
+                    onBack = onBackMobile,
+                    titleContent = {
                 Column {
                     Text(
                         text = output?.title ?: state.node?.displayName ?: "Code & Binary Inspector",
@@ -256,8 +281,84 @@ fun DesktopInspectorPane(
                         Icon(Icons.Rounded.SaveAlt, contentDescription = "Save As", modifier = Modifier.size(19.dp))
                     }
                 }
+                IconButton(
+                    enabled = output != null || hasImageFile,
+                    onClick = { updateZen(true) }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fullscreen,
+                        contentDescription = "Focus Zen Mode",
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
-        )
+                )
+            }
+
+            // #13 Multi-Tab Open Files Bar
+            AnimatedVisibility(visible = !effectiveZen && openTabs.isNotEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        openTabs.forEach { tab ->
+                            val node = tab.node ?: return@forEach
+                            val isActive = state.node?.virtualPath == node.virtualPath
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onSelectTab(node.virtualPath) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = node.displayName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable { onCloseTab(node.virtualPath) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Close ${node.displayName}",
+                                            tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
 
         explainDialogText?.let { summary ->
             AlertDialog(
@@ -311,99 +412,104 @@ fun DesktopInspectorPane(
                     )
                 }
             }
-            return
+            return@Column
         }
 
-        if (hasImageFile) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = showImageView,
-                    onClick = { showImageView = true },
-                    leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Image", style = MaterialTheme.typography.labelMedium) }
-                )
-                FilterChip(
-                    selected = !showImageView,
-                    onClick = { showImageView = false },
-                    leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Raw / Hex", style = MaterialTheme.typography.labelMedium) }
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                val dims = if (state.imageWidthPx > 0 && state.imageHeightPx > 0) "${state.imageWidthPx}×${state.imageHeightPx} px • " else ""
-                Text(
-                    text = "$dims${formatBytes(state.extractedMediaFile!!.length())}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        AnimatedVisibility(visible = !effectiveZen && hasImageFile) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = showImageView,
+                        onClick = { showImageView = true },
+                        leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Image", style = MaterialTheme.typography.labelMedium) }
+                    )
+                    FilterChip(
+                        selected = !showImageView,
+                        onClick = { showImageView = false },
+                        leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Raw / Hex", style = MaterialTheme.typography.labelMedium) }
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    val dims = if (state.imageWidthPx > 0 && state.imageHeightPx > 0) "${state.imageWidthPx}×${state.imageHeightPx} px • " else ""
+                    Text(
+                        text = "$dims${formatBytes(state.extractedMediaFile!!.length())}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
 
         val backends = output?.availableBackends.orEmpty()
-        if (!showImageView && backends.size > 1) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                backends.forEach { backend ->
-                    val (interaction, scale) = rememberBounceInteraction(0.93f)
-                    FilterChip(
-                        selected = backend == state.activeBackend,
-                        onClick = { onSelectBackend(backend) },
-                        interactionSource = interaction,
-                        label = { Text(backend.displayName, style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
-                    )
+        AnimatedVisibility(visible = !effectiveZen && !showImageView && backends.size > 1) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    backends.forEach { backend ->
+                        val (interaction, scale) = rememberBounceInteraction(0.93f)
+                        FilterChip(
+                            selected = backend == state.activeBackend,
+                            onClick = { onSelectBackend(backend) },
+                            interactionSource = interaction,
+                            label = { Text(backend.displayName, style = MaterialTheme.typography.labelMedium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+                        )
+                    }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
 
-        if (!showImageView && output != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { wordWrap = !wordWrap }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.WrapText,
-                        contentDescription = "Toggle word wrap",
-                        tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+        AnimatedVisibility(visible = !effectiveZen && !showImageView && output != null) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { wordWrap = !wordWrap }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.WrapText,
+                            contentDescription = "Toggle word wrap",
+                            tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = { fontSizeSp = (fontSizeSp - 1f).coerceAtLeast(9f) }) {
+                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease font size", modifier = Modifier.size(18.dp))
+                    }
+                    Text("${fontSizeSp.toInt()}sp", style = MaterialTheme.typography.labelSmall)
+                    IconButton(onClick = { fontSizeSp = (fontSizeSp + 1f).coerceAtMost(22f) }) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Increase font size", modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "${lines.size} lines${if (wordWrap) " • wrap" else ""}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 8.dp)
                     )
                 }
-                IconButton(onClick = { fontSizeSp = (fontSizeSp - 1f).coerceAtLeast(9f) }) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease font size", modifier = Modifier.size(18.dp))
-                }
-                Text("${fontSizeSp.toInt()}sp", style = MaterialTheme.typography.labelSmall)
-                IconButton(onClick = { fontSizeSp = (fontSizeSp + 1f).coerceAtMost(22f) }) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Increase font size", modifier = Modifier.size(18.dp))
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = "${lines.size} lines${if (wordWrap) " • wrap" else ""}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(end = 8.dp)
-                )
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             AnimatedVisibility(visible = findOpen) {
                 Row(
@@ -456,9 +562,10 @@ fun DesktopInspectorPane(
                     }
                 }
             }
+            }
         }
 
-        if (!showImageView && isObfuscatedNode) {
+        AnimatedVisibility(visible = !effectiveZen && !showImageView && isObfuscatedNode) {
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(8.dp),
@@ -479,75 +586,83 @@ fun DesktopInspectorPane(
             }
         }
 
-        if (!showImageView && output != null) {
-            val (fg, bg) = provenanceAccent(output.provenance)
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = bg.copy(alpha = if (dark) 0.45f else 0.7f),
-                border = BorderStroke(1.dp, fg.copy(alpha = 0.35f))
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ProvenanceBadge(output.provenance)
-                        Text(
-                            text = "${(output.confidence * 100).toInt()}% • ${output.durationMs}ms • +${output.peakDeltaKb}KB",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (output.metadataNotes.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = output.metadataNotes.joinToString(" "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
-                        )
-                    }
-                    if (output.isFallbackStub) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = AlertRose.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, AlertRose.copy(alpha = 0.45f))
+        AnimatedVisibility(visible = !effectiveZen && !showImageView && output != null) {
+            if (output != null) {
+                val (fg, bg) = provenanceAccent(output.provenance)
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    color = bg.copy(alpha = if (dark) 0.45f else 0.7f),
+                    border = BorderStroke(1.dp, fg.copy(alpha = 0.35f))
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            ProvenanceBadge(output.provenance)
                             Text(
-                                text = "STRUCTURAL FALLBACK — FULL DECOMPILATION UNAVAILABLE",
+                                text = "${(output.confidence * 100).toInt()}% • ${output.durationMs}ms • +${output.peakDeltaKb}KB",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = AlertRose,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        if (output.metadataNotes.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = output.metadataNotes.joinToString(" "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f)
+                            )
+                        }
+                        if (output.isFallbackStub) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = AlertRose.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, AlertRose.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "STRUCTURAL FALLBACK — FULL DECOMPILATION UNAVAILABLE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AlertRose,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        when {
-            state.isLoading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = if (showImageView) "Extracting image…" else "Running ${state.activeBackend?.displayName ?: "decompiler"}…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+        AnimatedContent(
+            targetState = Triple(state.isLoading, state.error != null, showImageView),
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+            label = "desktop_inspector_body",
+            modifier = Modifier.fillMaxSize()
+        ) { (loading, hasErr, imageMode) ->
+            when {
+                loading -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = if (imageMode) "Extracting image…" else "Running ${state.activeBackend?.displayName ?: "decompiler"}…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
-            }
-            state.error != null -> {
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(state.error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                hasErr -> {
+                    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(state.error.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    }
                 }
-            }
-            showImageView && state.extractedMediaFile != null -> {
+                imageMode && state.extractedMediaFile != null -> {
                 DesktopImagePreviewer(
                     imageFile = state.extractedMediaFile,
                     displayName = state.node?.displayName ?: state.extractedMediaFile.name,
@@ -611,6 +726,46 @@ fun DesktopInspectorPane(
                             )
                         }
                     }
+                }
+            }
+        }
+        }
+        }
+
+        AnimatedVisibility(
+            visible = effectiveZen,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 12.dp, end = 12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { updateZen(false) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FullscreenExit,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Exit Focus",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         }

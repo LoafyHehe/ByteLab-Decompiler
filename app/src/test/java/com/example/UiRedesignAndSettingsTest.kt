@@ -1,16 +1,26 @@
 package com.example
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.editor.CodeEditorSettings
 import com.example.core.engine.AnalysisProgress
+import com.example.core.engine.BackendType
 import com.example.core.engine.MemorySnapshot
 import com.example.core.engine.MemoryTier
+import com.example.core.engine.NodeKind
+import com.example.core.engine.ReconstructedNode
+import com.example.core.engine.ReconstructionOutput
+import com.example.core.engine.SourceProvenance
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.sandbox.SandboxConfig
 import com.example.core.security.ConfidenceLevel
@@ -23,6 +33,8 @@ import com.example.core.security.ThreatFinding
 import com.example.core.security.ThreatSeverity
 import com.example.core.updater.UpdateCheckState
 import com.example.core.updater.UpdateSettings
+import com.example.data.ProjectEntity
+import com.example.ui.screens.CodeInspectorScreen
 import com.example.ui.screens.ExperimentalWorkbenchScreen
 import com.example.ui.screens.MalwareAnalysisScreen
 import com.example.ui.screens.SandboxSecurityScreen
@@ -32,7 +44,10 @@ import com.example.ui.theme.AppUiPreferences
 import com.example.ui.theme.ByteLabAccentColor
 import com.example.ui.theme.ByteLabTheme
 import com.example.ui.theme.UiInterfaceMode
+import com.example.ui.viewmodel.InspectorState
+import com.example.ui.viewmodel.InspectorTabItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -273,5 +288,211 @@ class UiRedesignAndSettingsTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sandbox_status_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun `settings toggles compact density, glassmorphism, and haptics`() {
+        var latestConfig by mutableStateOf(AppUiConfig())
+        composeRule.setContent {
+            ByteLabTheme(darkTheme = true, accentColor = latestConfig.accentColor) {
+                SettingsScreen(
+                    uiConfig = latestConfig,
+                    isDarkThemeResolved = true,
+                    runtimeReport = RuntimeStatusReport(
+                        isDebugBuild = true,
+                        nativeCoreLoaded = false,
+                        supportedAbis = listOf("arm64-v8a"),
+                        packageName = "com.aistudio.bytelab.kqrmzx"
+                    ),
+                    shizukuStatus = ShizukuAccessManager.Status.NOT_INSTALLED,
+                    hasLastCrashLog = false,
+                    sandboxConfig = SandboxConfig(),
+                    sandboxAuditCount = 0,
+                    threatDbModules = emptyList(),
+                    threatDbRuleCount = 0,
+                    updateSettings = UpdateSettings(),
+                    updateState = UpdateCheckState.Idle,
+                    updateHistory = emptyList(),
+                    editorSettings = CodeEditorSettings(),
+                    onBack = {},
+                    onUpdateUiConfig = { latestConfig = it },
+                    onSelectInterfaceMode = {},
+                    onCycleFileSizeUnit = {},
+                    onUpdateEditorSettings = {},
+                    onUpdateSandboxConfig = {},
+                    onOpenMalwareAnalysis = {},
+                    onOpenSandboxSecurity = {},
+                    onOpenRuntimeDialog = {},
+                    onRequestShizuku = {},
+                    onClearCaches = {},
+                    onOpenStorageAnalyzer = {},
+                    onReloadThreatDb = {},
+                    onViewCrashLog = {},
+                    onUpdateUpdateSettings = {},
+                    onCheckUpdates = {},
+                    onDownloadUpdate = {},
+                    onCancelUpdateDownload = {},
+                    onDismissUpdateBanner = {},
+                    onOpenReleasePage = {},
+                    onExportVerifiedApk = { _, _ -> },
+                    onOpenRepositoryUrl = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_compact_density").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_glassmorphism").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_haptics").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(latestConfig.compactDensity)
+        assertTrue(latestConfig.glassmorphismEnabled)
+        assertEquals(false, latestConfig.hapticFeedbackEnabled)
+    }
+
+    @Test
+    fun `workbench compact glass mode opens quick preview bottom sheet on peek click`() {
+        val sampleProject = ProjectEntity(
+            projectId = "proj_peek_1",
+            displayName = "PeekSample.apk",
+            packageName = "com.example.peek",
+            versionName = "2.1.0",
+            workspacePath = "/tmp/PeekSample.apk",
+            sha256 = "a".repeat(64),
+            fileSizeBytes = 2_048_000L,
+            primaryLanguage = "Kotlin",
+            primaryFramework = "Jetpack Compose",
+            detectedFrameworksCsv = "Compose",
+            dexCount = 2,
+            classCount = 420,
+            kotlinClassCount = 310,
+            composeClassCount = 48,
+            entryCount = 850,
+            assetCount = 30,
+            nativeLibCount = 2,
+            originalCount = 10,
+            decompiledCount = 420,
+            metadataCount = 25,
+            generatedCount = 5,
+            overallConfidence = 0.88f,
+            metadataJson = "{}",
+            analyzedAtMs = 1_700_000_000_000L
+        )
+        composeRule.setContent {
+            ByteLabTheme(
+                darkTheme = true,
+                accentColor = ByteLabAccentColor.CRIMSON_RED,
+                compactDensity = true,
+                glassmorphismEnabled = true,
+                hapticFeedbackEnabled = true
+            ) {
+                ExperimentalWorkbenchScreen(
+                    projects = listOf(sampleProject),
+                    activeProjectId = "proj_peek_1",
+                    memorySnapshot = MemorySnapshot(32, 512, 480, 2048, 4096, false, MemoryTier.NORMAL, 2, 64, 2048),
+                    progress = AnalysisProgress.Idle,
+                    runtimeReport = RuntimeStatusReport(
+                        isDebugBuild = true,
+                        nativeCoreLoaded = false,
+                        supportedAbis = listOf("arm64-v8a"),
+                        packageName = "com.aistudio.bytelab.kqrmzx"
+                    ),
+                    shizukuStatus = ShizukuAccessManager.Status.NOT_INSTALLED,
+                    activeScanReport = null,
+                    updateState = UpdateCheckState.Idle,
+                    fileSizeUnit = "AUTO",
+                    onOpenDocumentClick = {},
+                    onInspectSelfClick = {},
+                    onSelectProject = {},
+                    onDeleteProject = {},
+                    onDismissProgress = {},
+                    onRefreshAll = {},
+                    onOpenRuntimeDialog = {},
+                    onOpenExplorer = {},
+                    onOpenSearch = {},
+                    onOpenCorpusMemory = {},
+                    onOpenSettings = {},
+                    onClearCaches = {},
+                    onOpenDeviceExplorer = {},
+                    onOpenDeviceCategory = {},
+                    onOpenInstalledApps = {},
+                    onOpenStorageAnalyzer = {},
+                    onOpenMalwareAnalysis = {},
+                    onOpenSandboxSecurity = {},
+                    onCheckUpdates = {},
+                    onDownloadUpdate = {},
+                    onCancelDownload = {},
+                    onDismissUpdateBanner = {},
+                    onOpenReleasePage = {},
+                    onExportVerifiedApk = { _, _ -> },
+                    onToggleCompactDensity = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("experimental_workbench_list")
+            .performScrollToNode(hasTestTag("exp_density_toggle"))
+        composeRule.onNodeWithTag("exp_density_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("experimental_workbench_list")
+            .performScrollToNode(hasTestTag("peek_project_proj_peek_1"))
+        composeRule.onNodeWithTag("peek_project_proj_peek_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_preview_bottom_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("peek_open_explorer_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `code inspector renders multi-tabs and toggles focus zen mode`() {
+        val node1 = ReconstructedNode(
+            projectId = "p1",
+            virtualPath = "src/MainActivity.kt",
+            rawArchivePath = null,
+            displayName = "MainActivity.kt",
+            parentPath = "src",
+            kind = NodeKind.DEX_CLASS,
+            provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+            recommendedBackend = BackendType.KOTLIN,
+            sizeBytes = 512L,
+            confidence = 0.92f,
+            isFrameworkGenerated = false
+        )
+        val node2 = node1.copy(virtualPath = "src/Utils.kt", displayName = "Utils.kt")
+        val output1 = ReconstructionOutput(
+            backend = BackendType.KOTLIN,
+            title = "MainActivity.kt",
+            virtualPath = "src/MainActivity.kt",
+            content = "package demo\nclass MainActivity {\n  fun hello() = Unit\n}",
+            provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+            confidence = 0.92f,
+            availableBackends = listOf(BackendType.KOTLIN, BackendType.JAVA)
+        )
+        val tabs = listOf(
+            InspectorTabItem(projectId = "p1", node = node1, output = output1, activeBackend = BackendType.KOTLIN),
+            InspectorTabItem(projectId = "p1", node = node2, output = output1.copy(title = "Utils.kt"), activeBackend = BackendType.KOTLIN)
+        )
+
+        composeRule.setContent {
+            ByteLabTheme(darkTheme = true, accentColor = ByteLabAccentColor.CRIMSON_RED) {
+                CodeInspectorScreen(
+                    state = InspectorState(isLoading = false, node = node1, output = output1, activeBackend = BackendType.KOTLIN),
+                    openTabs = tabs,
+                    onSelectTab = {},
+                    onCloseTab = {},
+                    onSelectBackend = {},
+                    onBack = {},
+                    onCopiedMessage = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inspector_tab_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("inspector_tab_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("inspector_zen_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inspector_exit_zen_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("inspector_exit_zen_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inspector_tab_0").assertIsDisplayed()
     }
 }

@@ -3,9 +3,14 @@ package com.example.desktop
 import android.content.Context
 import androidx.compose.ui.ImageComposeScene
 import com.example.core.engine.AnalysisProgress
+import com.example.core.engine.BackendType
 import com.example.core.engine.CacheManager
+import com.example.core.engine.NodeKind
+import com.example.core.engine.ReconstructedNode
+import com.example.core.engine.ReconstructionOutput
 import com.example.core.engine.ReferenceCorpusManager
 import com.example.core.engine.ResourceManager
+import com.example.core.engine.SourceProvenance
 import com.example.core.engine.SourceReconstructionEngine
 import com.example.core.nativecore.NativeBridge
 import com.example.core.security.AndroidAssetThreatModuleSource
@@ -15,6 +20,8 @@ import com.example.core.updater.UpdateCheckState
 import com.example.desktop.ui.ByteLabDesktopAccent
 import com.example.desktop.ui.ByteLabDesktopTheme
 import com.example.desktop.ui.DesktopExperimentalWorkbenchScreen
+import com.example.desktop.ui.DesktopInspectorPane
+import com.example.desktop.ui.DesktopInspectorState
 import com.example.desktop.ui.DesktopMalwareAnalysisScreen
 import com.example.desktop.ui.DesktopPreferences
 import com.example.desktop.ui.DesktopSandboxScreen
@@ -286,6 +293,101 @@ class DesktopUiStartupProbeTest {
                 println("Rendered Settings: ${img.width}x${img.height}")
             } finally {
                 settingsScene.close()
+            }
+
+            // Render Compact + Glassmorphism Workbench & Inspector Multi-Tab
+            val compactGlassScene = ImageComposeScene(width = 1280, height = 840) {
+                ByteLabDesktopTheme(
+                    darkTheme = true,
+                    accentColor = ByteLabDesktopAccent.CRIMSON_RED,
+                    compactDensity = true,
+                    glassmorphismEnabled = true
+                ) {
+                    DesktopExperimentalWorkbenchScreen(
+                        recentProjects = emptyList(),
+                        activeBundle = null,
+                        memorySnapshot = snap,
+                        progress = AnalysisProgress.Idle,
+                        nativeCoreAvailable = false,
+                        activeScanReport = null,
+                        updateState = UpdateCheckState.Idle,
+                        fileSizeUnit = "AUTO",
+                        onOpenFileDialog = {},
+                        onOpenDeviceExplorer = {},
+                        onOpenDownloads = {},
+                        onOpenDecompiler = {},
+                        onOpenSearch = {},
+                        onOpenMalwareAnalysis = {},
+                        onOpenSandboxSecurity = {},
+                        onOpenSettings = {},
+                        onOpenCommandPalette = {},
+                        onSelectRecentProject = {},
+                        onDeleteRecentProject = {},
+                        onClearCaches = {},
+                        onRefreshTelemetry = {},
+                        onOpenRuntimeModal = {},
+                        onCancelAnalysis = {},
+                        onDismissProgress = {},
+                        onCheckUpdates = {},
+                        onDownloadUpdate = {},
+                        onCancelDownload = {},
+                        onDismissUpdateBanner = {},
+                        onOpenVerifiedFolder = {},
+                        onOpenReleasePage = {},
+                        onToggleCompactDensity = {}
+                    )
+                }
+            }
+            try {
+                val img = compactGlassScene.render(nanoTime = 1_000_000L)
+                println("Rendered Compact Glass Workbench: ${img.width}x${img.height}")
+            } finally {
+                compactGlassScene.close()
+            }
+
+            val tabNode = ReconstructedNode(
+                projectId = "desk1",
+                virtualPath = "src/Sample.kt",
+                rawArchivePath = null,
+                displayName = "Sample.kt",
+                parentPath = "src",
+                kind = NodeKind.DEX_CLASS,
+                provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                recommendedBackend = BackendType.KOTLIN,
+                sizeBytes = 256L,
+                confidence = 0.9f,
+                isFrameworkGenerated = false
+            )
+            val tabOut = ReconstructionOutput(
+                backend = BackendType.KOTLIN,
+                title = "Sample.kt",
+                virtualPath = "src/Sample.kt",
+                content = "fun main() { println(\"ByteLab\") }",
+                provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                confidence = 0.9f,
+                availableBackends = listOf(BackendType.KOTLIN, BackendType.JAVA)
+            )
+            val tabState = DesktopInspectorState(node = tabNode, output = tabOut, activeBackend = BackendType.KOTLIN)
+            val inspectorScene = ImageComposeScene(width = 1024, height = 720) {
+                ByteLabDesktopTheme(darkTheme = true, accentColor = ByteLabDesktopAccent.CRIMSON_RED) {
+                    DesktopInspectorPane(
+                        state = tabState,
+                        openTabs = listOf(tabState),
+                        onSelectTab = {},
+                        onCloseTab = {},
+                        zenMode = false,
+                        onZenModeChanged = {},
+                        onSelectBackend = {},
+                        onSaveOutputAs = {},
+                        onStatusMessage = {}
+                    )
+                }
+            }
+            try {
+                val img = inspectorScene.render(nanoTime = 1_000_000L)
+                println("Rendered Desktop Inspector Multi-Tab: ${img.width}x${img.height}")
+            } finally {
+                inspectorScene.close()
             }
         } finally {
             tempDir.deleteRecursively()

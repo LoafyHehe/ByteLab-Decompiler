@@ -115,6 +115,18 @@ data class InspectorState(
     val imageHeightPx: Int = 0
 )
 
+data class InspectorTabItem(
+    val projectId: String,
+    val node: ReconstructedNode,
+    val output: ReconstructionOutput? = null,
+    val activeBackend: BackendType? = null,
+    val extractedMediaFile: File? = null,
+    val isImagePreview: Boolean = false,
+    val imageWidthPx: Int = 0,
+    val imageHeightPx: Int = 0,
+    val error: String? = null
+)
+
 enum class DeviceBrowseMode {
     LOCAL_DIR,
     MOUNTED_TREE,
@@ -225,6 +237,9 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
 
     private val _inspectorState = MutableStateFlow(InspectorState())
     val inspectorState: StateFlow<InspectorState> = _inspectorState.asStateFlow()
+
+    private val _openInspectorTabs = MutableStateFlow<List<InspectorTabItem>>(emptyList())
+    val openInspectorTabs: StateFlow<List<InspectorTabItem>> = _openInspectorTabs.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -426,6 +441,10 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         val current = _appUiConfig.value.pinnedProjectIds
         val updated = if (projectId in current) current - projectId else current + projectId
         updateAppUiConfig(_appUiConfig.value.copy(pinnedProjectIds = updated))
+    }
+
+    fun toggleCompactDensity() {
+        updateAppUiConfig(_appUiConfig.value.copy(compactDensity = !_appUiConfig.value.compactDensity))
     }
 
     fun recordRecentFile(entryLabel: String) {
@@ -1713,6 +1732,22 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun upsertInspectorTab(item: InspectorTabItem) {
+        val current = _openInspectorTabs.value.toMutableList()
+        val existingIdx = current.indexOfFirst { it.node.virtualPath == item.node.virtualPath && it.projectId == item.projectId }
+        if (existingIdx >= 0) {
+            current[existingIdx] = item
+        } else {
+            if (current.size >= 10) {
+                val activePath = _inspectorState.value.node?.virtualPath
+                val evictIdx = current.indexOfFirst { it.node.virtualPath != activePath }.takeIf { it >= 0 } ?: 0
+                current.removeAt(evictIdx)
+            }
+            current.add(item)
+        }
+        _openInspectorTabs.value = current
+    }
+
     fun openNodeInInspector(node: ReconstructedNode, backendOverride: BackendType? = null) {
         val pid = node.projectId
         recordRecentFile("${node.displayName} (${node.virtualPath})")
@@ -1723,6 +1758,14 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
             node = node,
             activeBackend = targetBackend,
             isImagePreview = isImage && backendOverride == null
+        )
+        upsertInspectorTab(
+            InspectorTabItem(
+                projectId = pid,
+                node = node,
+                activeBackend = targetBackend,
+                isImagePreview = isImage && backendOverride == null
+            )
         )
         viewModelScope.launch {
             val project = repo.getProject(pid)
@@ -1764,7 +1807,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                         projectMetaJson = project.metadataJson
                     )
                 }
-                _inspectorState.value = InspectorState(
+                val finalState = InspectorState(
                     isLoading = false,
                     node = node,
                     output = output,
@@ -1774,15 +1817,70 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                     imageWidthPx = imgW,
                     imageHeightPx = imgH
                 )
+                _inspectorState.value = finalState
+                upsertInspectorTab(
+                    InspectorTabItem(
+                        projectId = pid,
+                        node = node,
+                        output = output,
+                        activeBackend = output.backend,
+                        extractedMediaFile = extractedImage,
+                        isImagePreview = extractedImage != null && backendOverride == null,
+                        imageWidthPx = imgW,
+                        imageHeightPx = imgH
+                    )
+                )
             }.onFailure { ex ->
+                val msg = ex.message ?: "Failed to reconstruct node."
                 _inspectorState.value = InspectorState(
                     isLoading = false,
                     node = node,
                     activeBackend = targetBackend,
-                    error = ex.message ?: "Failed to reconstruct node."
+                    error = msg
+                )
+                upsertInspectorTab(
+                    InspectorTabItem(
+                        projectId = pid,
+                        node = node,
+                        activeBackend = targetBackend,
+                        error = msg
+                    )
                 )
             }
             resourceManager.refreshMemoryState()
+        }
+    }
+
+    fun switchInspectorTab(virtualPath: String) {
+        val tab = _openInspectorTabs.value.firstOrNull { it.node.virtualPath == virtualPath } ?: return
+        if (_inspectorState.value.node?.virtualPath == virtualPath && _inspectorState.value.output != null) return
+        if (tab.output != null || tab.error != null) {
+            _inspectorState.value = InspectorState(
+                isLoading = false,
+                node = tab.node,
+                output = tab.output,
+                activeBackend = tab.activeBackend,
+                error = tab.error,
+                extractedMediaFile = tab.extractedMediaFile,
+                isImagePreview = tab.isImagePreview,
+                imageWidthPx = tab.imageWidthPx,
+                imageHeightPx = tab.imageHeightPx
+            )
+        } else {
+            openNodeInInspector(tab.node, tab.activeBackend)
+        }
+    }
+
+    fun closeInspectorTab(virtualPath: String) {
+        val remaining = _openInspectorTabs.value.filterNot { it.node.virtualPath == virtualPath }
+        _openInspectorTabs.value = remaining
+        if (_inspectorState.value.node?.virtualPath == virtualPath) {
+            val next = remaining.lastOrNull()
+            if (next != null) {
+                switchInspectorTab(next.node.virtualPath)
+            } else {
+                _inspectorState.value = InspectorState()
+            }
         }
     }
 
@@ -2226,6 +2324,13 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     fun deleteProject(projectId: String) {
         viewModelScope.launch {
             repo.deleteProjectAndFiles(projectId, workspacesRoot)
+            val remainingTabs = _openInspectorTabs.value.filterNot { it.projectId == projectId }
+            _openInspectorTabs.value = remainingTabs
+            if (_inspectorState.value.node?.projectId == projectId) {
+                val fallback = remainingTabs.lastOrNull()
+                if (fallback != null) switchInspectorTab(fallback.node.virtualPath)
+                else _inspectorState.value = InspectorState()
+            }
             if (_activeProjectId.value == projectId) {
                 _activeProjectId.value = null
                 _explorerNodes.value = emptyList()

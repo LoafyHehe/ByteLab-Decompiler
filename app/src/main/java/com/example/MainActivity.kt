@@ -186,7 +186,10 @@ class MainActivity : ComponentActivity() {
                 customHeroStartHex = appUiConfig.customHeroStartHex,
                 customHeroEndHex = appUiConfig.customHeroEndHex,
                 christmasConfig = christmasConfig,
-                codeFontChoice = codeEditorSettings.fontChoice
+                codeFontChoice = codeEditorSettings.fontChoice,
+                compactDensity = appUiConfig.compactDensity,
+                glassmorphismEnabled = appUiConfig.glassmorphismEnabled,
+                hapticFeedbackEnabled = appUiConfig.hapticFeedbackEnabled
             ) {
                 ByteLabRoot(
                     viewModel = viewModel,
@@ -243,6 +246,7 @@ private fun ByteLabRoot(
     val explorerEntryTimestamps by viewModel.explorerEntryTimestamps.collectAsStateWithLifecycle()
     val isExplorerLoading by viewModel.isExplorerLoading.collectAsStateWithLifecycle()
     val inspectorState by viewModel.inspectorState.collectAsStateWithLifecycle()
+    val openInspectorTabs by viewModel.openInspectorTabs.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchKind by viewModel.searchKind.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
@@ -643,7 +647,8 @@ private fun ByteLabRoot(
                             ensureProjectSelected()
                             viewModel.onSearchQueryChanged(label.substringBefore(" ("))
                             navController.navigate(RouteSearch) { launchSingleTop = true }
-                        }
+                        },
+                        onToggleCompactDensity = { viewModel.toggleCompactDensity() }
                     )
                 }
 
@@ -1025,6 +1030,9 @@ private fun ByteLabRoot(
                 composable<RouteInspector> {
                     CodeInspectorScreen(
                         state = inspectorState,
+                        openTabs = openInspectorTabs,
+                        onSelectTab = { viewModel.switchInspectorTab(it) },
+                        onCloseTab = { viewModel.closeInspectorTab(it) },
                         onSelectBackend = { viewModel.switchInspectorBackend(it) },
                         onBack = { navController.popBackStack() },
                         onCopiedMessage = { msg ->

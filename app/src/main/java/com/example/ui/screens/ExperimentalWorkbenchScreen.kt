@@ -6,7 +6,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,10 +29,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Compress
@@ -68,23 +70,34 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.ViewCompact
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -95,6 +108,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -110,16 +125,20 @@ import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.MemorySnapshot
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.security.MalwareScanReport
+import com.example.core.security.ThreatSeverity
 import com.example.core.updater.GitHubReleaseInfo
 import com.example.core.updater.UpdateCheckState
 import com.example.data.ProjectEntity
 import com.example.ui.components.ByteLabLogoMark
 import com.example.ui.components.DrawnSnowflakeIcon
+import com.example.ui.components.FestiveCandyCaneProgressBar
+import com.example.ui.components.FestiveRiskBadge
 import com.example.ui.components.HolidayLightsGarland
 import com.example.ui.components.SnowCapOverlay
 import com.example.ui.components.UpdateAvailableBanner
 import com.example.ui.components.bounceClick
 import com.example.ui.components.formatBytes
+import com.example.ui.theme.AlertRose
 import com.example.ui.theme.CxTileAmber
 import com.example.ui.theme.CxTileCobalt
 import com.example.ui.theme.CxTileCrimson
@@ -132,9 +151,13 @@ import com.example.ui.theme.CxTileSlate
 import com.example.ui.theme.CxTileTeal
 import com.example.ui.theme.LocalAccentColor
 import com.example.ui.theme.LocalChristmasConfig
+import com.example.ui.theme.LocalCompactDensity
+import com.example.ui.theme.LocalGlassmorphismEnabled
+import com.example.ui.theme.LocalHapticEnabled
 import com.example.ui.theme.LocalHeroGradientColors
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.ProvenanceEmerald
+import com.example.ui.theme.SignalAmber
 import com.example.ui.viewmodel.ExplorerFilter
 
 private val LightCanvasBase = Color(0xFFF4F7FB)
@@ -219,16 +242,30 @@ fun ExperimentalWorkbenchScreen(
     onOpenProjectTools: (Int) -> Unit = {},
     onOpenThemeStudio: () -> Unit = {},
     onOpenRecentFile: (String) -> Unit = {},
+    onToggleCompactDensity: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
     val accent = LocalAccentColor.current
     val christmas = LocalChristmasConfig.current
+    val compact = LocalCompactDensity.current
+    val glassEnabled = LocalGlassmorphismEnabled.current
+    val hapticsEnabled = LocalHapticEnabled.current
+    val haptic = LocalHapticFeedback.current
     val heroOverride = LocalHeroGradientColors.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val activeProject = remember(projects, activeProjectId) {
         projects.firstOrNull { it.projectId == activeProjectId } ?: projects.firstOrNull()
+    }
+    var peekProject by remember { mutableStateOf<ProjectEntity?>(null) }
+
+    fun tickHaptic(strong: Boolean = false) {
+        if (hapticsEnabled) {
+            haptic.performHapticFeedback(
+                if (strong) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+            )
+        }
     }
 
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -260,6 +297,17 @@ fun ExperimentalWorkbenchScreen(
     }
 
     val subtleBorder = if (dark) DarkSubtleBorder else LightSubtleBorder
+    val glassBorder = remember(dark) {
+        BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (dark) 0.28f else 0.72f),
+                    Color.White.copy(alpha = if (dark) 0.06f else 0.22f)
+                )
+            )
+        )
+    }
     val versionPillColor = remember(dark, primaryColor) {
         primaryColor.copy(alpha = if (dark) 0.22f else 0.12f)
     }
@@ -285,14 +333,16 @@ fun ExperimentalWorkbenchScreen(
             .testTag("experimental_workbench_root")
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("experimental_workbench_list"),
             contentPadding = PaddingValues(
-                start = 18.dp,
-                end = 18.dp,
-                top = statusTop + 14.dp,
-                bottom = 112.dp + navBottom
+                start = if (compact) 14.dp else 18.dp,
+                end = if (compact) 14.dp else 18.dp,
+                top = statusTop + if (compact) 8.dp else 14.dp,
+                bottom = (if (compact) 98.dp else 112.dp) + navBottom
             ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp)
         ) {
             // Clean airy top bar with soft circular action buttons
             item(key = "exp_header") {
@@ -355,7 +405,10 @@ fun ExperimentalWorkbenchScreen(
                         surfaceColor = cardColor,
                         iconTint = MaterialTheme.colorScheme.primary,
                         border = subtleBorder,
-                        onClick = onOpenCommandPalette,
+                        onClick = {
+                            tickHaptic()
+                            onOpenCommandPalette()
+                        },
                         modifier = Modifier.testTag("exp_command_palette_button")
                     )
                     Spacer(modifier = Modifier.width(2.dp))
@@ -365,7 +418,10 @@ fun ExperimentalWorkbenchScreen(
                         surfaceColor = cardColor,
                         iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
                         border = subtleBorder,
-                        onClick = onOpenRuntimeDialog
+                        onClick = {
+                            tickHaptic()
+                            onOpenRuntimeDialog()
+                        }
                     )
                     Spacer(modifier = Modifier.width(2.dp))
                     HeaderCircleAction(
@@ -374,35 +430,63 @@ fun ExperimentalWorkbenchScreen(
                         surfaceColor = cardColor,
                         iconTint = MaterialTheme.colorScheme.onSurface,
                         border = subtleBorder,
-                        onClick = onRefreshAll
+                        onClick = {
+                            tickHaptic()
+                            onRefreshAll()
+                        }
                     )
                 }
             }
 
-            // Soft floating search capsule (no thick boxy outline)
+            // Soft floating search capsule (with optional toggleable frosted glassmorphism #15)
             item(key = "exp_search_pill") {
-                Surface(
+                val searchHeight = if (compact) 44.dp else 50.dp
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .height(searchHeight)
                         .clip(SearchCapsuleShape)
-                        .bounceClick(pressedScale = 0.98f, onClick = onOpenSearch)
-                        .testTag("exp_search_pill"),
-                    shape = SearchCapsuleShape,
-                    color = cardColor,
-                    shadowElevation = if (dark) 0.dp else 3.dp,
-                    border = subtleBorder
+                        .bounceClick(pressedScale = 0.98f) {
+                            tickHaptic()
+                            onOpenSearch()
+                        }
+                        .testTag("exp_search_pill")
                 ) {
+                    if (glassEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(SearchCapsuleShape)
+                                .blur(12.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            cardColor.copy(alpha = if (dark) 0.52f else 0.72f),
+                                            cardColor.copy(alpha = if (dark) 0.36f else 0.54f)
+                                        )
+                                    )
+                                )
+                                .border(glassBorder, SearchCapsuleShape)
+                        )
+                    } else {
+                        Surface(
+                            modifier = Modifier.matchParentSize(),
+                            shape = SearchCapsuleShape,
+                            color = cardColor,
+                            shadowElevation = if (dark) 0.dp else 3.dp,
+                            border = subtleBorder
+                        ) {}
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = if (compact) 12.dp else 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(if (compact) 26.dp else 30.dp)
                                 .clip(CircleShape)
                                 .background(searchBadgeColor),
                             contentAlignment = Alignment.Center
@@ -427,7 +511,10 @@ fun ExperimentalWorkbenchScreen(
                             color = searchBadgeColor,
                             modifier = Modifier
                                 .clip(PillShape)
-                                .clickable(onClick = onOpenCommandPalette)
+                                .clickable {
+                                    tickHaptic()
+                                    onOpenCommandPalette()
+                                }
                         ) {
                             Text(
                                 text = "Palette",
@@ -549,8 +636,8 @@ fun ExperimentalWorkbenchScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                                .padding(if (compact) 14.dp else 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compact) 11.dp else 16.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -560,17 +647,17 @@ fun ExperimentalWorkbenchScreen(
                                     fraction = frac,
                                     percentText = "$pct%",
                                     captionText = "RAM",
-                                    ringSize = 96.dp,
-                                    strokeWidth = 8.dp
+                                    ringSize = if (compact) 80.dp else 96.dp,
+                                    strokeWidth = if (compact) 7.dp else 8.dp
                                 )
-                                Spacer(modifier = Modifier.width(16.dp))
+                                Spacer(modifier = Modifier.width(if (compact) 12.dp else 16.dp))
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)
                                 ) {
                                     Text(
                                         text = activeProject?.displayName ?: "Workbench Ready",
-                                        fontSize = 18.sp,
+                                        fontSize = if (compact) 16.sp else 18.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
                                         maxLines = 1,
@@ -606,21 +693,65 @@ fun ExperimentalWorkbenchScreen(
                                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                             )
                                         }
-                                        if (activeScanReport != null) {
+                                        if (activeProject != null) {
                                             Surface(
                                                 shape = PillShape,
-                                                color = RiskPillBg,
-                                                modifier = Modifier.clickable(onClick = onOpenMalwareAnalysis)
+                                                color = WhiteAlpha18,
+                                                modifier = Modifier
+                                                    .clip(PillShape)
+                                                    .clickable {
+                                                        tickHaptic()
+                                                        peekProject = activeProject
+                                                    }
+                                                    .testTag("hero_peek_project")
                                             ) {
-                                                Text(
-                                                    text = "${activeScanReport.overallRiskLevel.label} (${activeScanReport.confirmedMaliciousCount})",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color.White,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Visibility, contentDescription = "Peek active project", tint = Color.White, modifier = Modifier.size(12.dp))
+                                                    Text("Peek", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                        if (activeScanReport != null) {
+                                            val riskAccent = when (activeScanReport.overallRiskLevel) {
+                                                ThreatSeverity.CRITICAL, ThreatSeverity.HIGH -> AlertRose
+                                                ThreatSeverity.MEDIUM -> SignalAmber
+                                                else -> ProvenanceEmerald
+                                            }
+                                            val riskLabel = "${activeScanReport.overallRiskLevel.label} (${activeScanReport.confirmedMaliciousCount})"
+                                            if (christmas.active) {
+                                                FestiveRiskBadge(
+                                                    label = riskLabel,
+                                                    accentColor = riskAccent,
+                                                    onClick = {
+                                                        tickHaptic()
+                                                        onOpenMalwareAnalysis()
+                                                    }
                                                 )
+                                            } else {
+                                                Surface(
+                                                    shape = PillShape,
+                                                    color = RiskPillBg,
+                                                    modifier = Modifier
+                                                        .clip(PillShape)
+                                                        .clickable {
+                                                            tickHaptic()
+                                                            onOpenMalwareAnalysis()
+                                                        }
+                                                ) {
+                                                    Text(
+                                                        text = riskLabel,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -738,13 +869,20 @@ fun ExperimentalWorkbenchScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    LinearProgressIndicator(
-                                        progress = { progress.fraction.coerceIn(0.04f, 1f) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(6.dp)
-                                            .clip(ProgressShape)
-                                    )
+                                    if (christmas.active) {
+                                        FestiveCandyCaneProgressBar(
+                                            progress = progress.fraction.coerceIn(0.04f, 1f),
+                                            height = 8.dp
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            progress = { progress.fraction.coerceIn(0.04f, 1f) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(ProgressShape)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -802,7 +940,7 @@ fun ExperimentalWorkbenchScreen(
             item(key = "exp_featured_pair") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
                 ) {
                     PastelFeatureCard(
                         title = "Malware Scan",
@@ -811,7 +949,11 @@ fun ExperimentalWorkbenchScreen(
                         icon = Icons.Rounded.Security,
                         tint = MaterialTheme.colorScheme.primary,
                         dark = dark,
-                        onClick = onOpenMalwareAnalysis,
+                        compact = compact,
+                        onClick = {
+                            tickHaptic()
+                            onOpenMalwareAnalysis()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("exp_malware_card")
@@ -822,7 +964,11 @@ fun ExperimentalWorkbenchScreen(
                         icon = Icons.Rounded.Shield,
                         tint = ProvenanceEmerald,
                         dark = dark,
-                        onClick = onOpenSandboxSecurity,
+                        compact = compact,
+                        onClick = {
+                            tickHaptic()
+                            onOpenSandboxSecurity()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("exp_sandbox_card")
@@ -832,7 +978,8 @@ fun ExperimentalWorkbenchScreen(
 
             // Airy 3x3 Workbench & Tools Grid (no harsh borders, zero label truncation)
             item(key = "exp_squircle_grid") {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val gridGap = if (compact) 8.dp else 11.dp
+                Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -844,47 +991,86 @@ fun ExperimentalWorkbenchScreen(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
-                        Text(
-                            text = "21 tools",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (onToggleCompactDensity != null) {
+                                Surface(
+                                    shape = PillShape,
+                                    color = if (compact) MaterialTheme.colorScheme.primaryContainer else cardColor,
+                                    border = subtleBorder,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(PillShape)
+                                        .clickable {
+                                            tickHaptic()
+                                            onToggleCompactDensity()
+                                        }
+                                        .testTag("exp_density_toggle")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (compact) Icons.Rounded.ViewCompact else Icons.Rounded.ViewAgenda,
+                                            contentDescription = "Toggle layout density",
+                                            tint = if (compact) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = if (compact) "Compact" else "Spacious",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (compact) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "21 tools",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        SquircleToolCard("Files", Icons.Rounded.FolderOpen, CxTileOrange, cardColor, dark, subtleBorder, onOpenDeviceExplorer, Modifier.weight(1f).testTag("open_device_files_button"))
-                        SquircleToolCard("Apps", Icons.Rounded.Apps, CxTileAmber, cardColor, dark, subtleBorder, onOpenInstalledApps, Modifier.weight(1f).testTag("open_installed_apps_button"))
-                        SquircleToolCard("Explorer", Icons.Rounded.Memory, MaterialTheme.colorScheme.primary, cardColor, dark, subtleBorder, { onOpenExplorer(ExplorerFilter.ALL) }, Modifier.weight(1f).testTag("nav_explorer"))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        SquircleToolCard("Files", Icons.Rounded.FolderOpen, CxTileOrange, cardColor, dark, subtleBorder, onOpenDeviceExplorer, Modifier.weight(1f).testTag("open_device_files_button"), compact = compact)
+                        SquircleToolCard("Apps", Icons.Rounded.Apps, CxTileAmber, cardColor, dark, subtleBorder, onOpenInstalledApps, Modifier.weight(1f).testTag("open_installed_apps_button"), compact = compact)
+                        SquircleToolCard("Explorer", Icons.Rounded.Memory, MaterialTheme.colorScheme.primary, cardColor, dark, subtleBorder, { onOpenExplorer(ExplorerFilter.ALL) }, Modifier.weight(1f).testTag("nav_explorer"), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        SquircleToolCard("DLL / EXE", Icons.Rounded.Code, CxTileCobalt, cardColor, dark, subtleBorder, { onOpenDeviceCategory(DeviceCategoryFilter.DOTNET_PE) }, Modifier.weight(1f))
-                        SquircleToolCard("iOS IPA", Icons.Rounded.PhoneIphone, CxTilePurple, cardColor, dark, subtleBorder, { onOpenDeviceCategory(DeviceCategoryFilter.IOS_IPA) }, Modifier.weight(1f))
-                        SquircleToolCard("Storage", Icons.Rounded.PieChart, CxTileTeal, cardColor, dark, subtleBorder, onOpenStorageAnalyzer, Modifier.weight(1f))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        SquircleToolCard("DLL / EXE", Icons.Rounded.Code, CxTileCobalt, cardColor, dark, subtleBorder, { onOpenDeviceCategory(DeviceCategoryFilter.DOTNET_PE) }, Modifier.weight(1f), compact = compact)
+                        SquircleToolCard("iOS IPA", Icons.Rounded.PhoneIphone, CxTilePurple, cardColor, dark, subtleBorder, { onOpenDeviceCategory(DeviceCategoryFilter.IOS_IPA) }, Modifier.weight(1f), compact = compact)
+                        SquircleToolCard("Storage", Icons.Rounded.PieChart, CxTileTeal, cardColor, dark, subtleBorder, onOpenStorageAnalyzer, Modifier.weight(1f), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        SquircleToolCard("Diff / APK", Icons.Rounded.CompareArrows, CxTileIndigo, cardColor, dark, subtleBorder, onOpenDiffViewer, Modifier.weight(1f).testTag("exp_diff_tile"))
-                        SquircleToolCard("Call Graph", Icons.Rounded.AccountTree, CxTileSkyBlue, cardColor, dark, subtleBorder, onOpenCallGraph, Modifier.weight(1f).testTag("exp_call_graph_tile"))
-                        SquircleToolCard("Game Assets", Icons.Rounded.SportsEsports, CxTileEmerald, cardColor, dark, subtleBorder, onOpenGameAssets, Modifier.weight(1f).testTag("exp_game_assets_tile"))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        SquircleToolCard("Diff / APK", Icons.Rounded.CompareArrows, CxTileIndigo, cardColor, dark, subtleBorder, onOpenDiffViewer, Modifier.weight(1f).testTag("exp_diff_tile"), compact = compact)
+                        SquircleToolCard("Call Graph", Icons.Rounded.AccountTree, CxTileSkyBlue, cardColor, dark, subtleBorder, onOpenCallGraph, Modifier.weight(1f).testTag("exp_call_graph_tile"), compact = compact)
+                        SquircleToolCard("Game Assets", Icons.Rounded.SportsEsports, CxTileEmerald, cardColor, dark, subtleBorder, onOpenGameAssets, Modifier.weight(1f).testTag("exp_game_assets_tile"), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        SquircleToolCard("Batch Queue", Icons.Rounded.Layers, CxTileAmber, cardColor, dark, subtleBorder, onOpenBatchQueue, Modifier.weight(1f).testTag("exp_batch_queue_tile"))
-                        SquircleToolCard("Tools/Keys", Icons.Rounded.VpnKey, CxTileCrimson, cardColor, dark, subtleBorder, { onOpenProjectTools(0) }, Modifier.weight(1f).testTag("exp_project_tools_tile"))
-                        SquircleToolCard("APK Signer", Icons.Rounded.Build, CxTileTeal, cardColor, dark, subtleBorder, { onOpenProjectTools(3) }, Modifier.weight(1f).testTag("exp_apk_signer_tile"))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        SquircleToolCard("Batch Queue", Icons.Rounded.Layers, CxTileAmber, cardColor, dark, subtleBorder, onOpenBatchQueue, Modifier.weight(1f).testTag("exp_batch_queue_tile"), compact = compact)
+                        SquircleToolCard("Tools/Keys", Icons.Rounded.VpnKey, CxTileCrimson, cardColor, dark, subtleBorder, { onOpenProjectTools(0) }, Modifier.weight(1f).testTag("exp_project_tools_tile"), compact = compact)
+                        SquircleToolCard("APK Signer", Icons.Rounded.Build, CxTileTeal, cardColor, dark, subtleBorder, { onOpenProjectTools(3) }, Modifier.weight(1f).testTag("exp_apk_signer_tile"), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        SquircleToolCard("Self APK", Icons.Rounded.VerifiedUser, CxTileEmerald, cardColor, dark, subtleBorder, onInspectSelfClick, Modifier.weight(1f).testTag("inspect_self_button"))
-                        SquircleToolCard("Cache", Icons.Rounded.CleaningServices, CxTileCrimson, cardColor, dark, subtleBorder, onClearCaches, Modifier.weight(1f))
-                        SquircleToolCard("Updates", Icons.Rounded.SystemUpdate, MaterialTheme.colorScheme.primary, cardColor, dark, subtleBorder, onCheckUpdates, Modifier.weight(1f).testTag("exp_check_updates_tile"))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        SquircleToolCard("Self APK", Icons.Rounded.VerifiedUser, CxTileEmerald, cardColor, dark, subtleBorder, onInspectSelfClick, Modifier.weight(1f).testTag("inspect_self_button"), compact = compact)
+                        SquircleToolCard("Cache", Icons.Rounded.CleaningServices, CxTileCrimson, cardColor, dark, subtleBorder, onClearCaches, Modifier.weight(1f), compact = compact)
+                        SquircleToolCard("Updates", Icons.Rounded.SystemUpdate, MaterialTheme.colorScheme.primary, cardColor, dark, subtleBorder, onCheckUpdates, Modifier.weight(1f).testTag("exp_check_updates_tile"), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        SquircleToolCard("Prompt AI", Icons.Rounded.Compress, CxTileIndigo, cardColor, dark, subtleBorder, onOpenPromptCompactor, Modifier.weight(1f).testTag("exp_prompt_compactor_tile"))
-                        SquircleToolCard("Voice Chat", Icons.Rounded.GraphicEq, CxTileSkyBlue, cardColor, dark, subtleBorder, onOpenAiVoiceChat, Modifier.weight(1f).testTag("exp_voice_chat_tile"))
-                        SquircleToolCard("Console", Icons.Rounded.Terminal, CxTileTeal, cardColor, dark, subtleBorder, onOpenCodeConsole, Modifier.weight(1f).testTag("exp_code_console_tile"))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        SquircleToolCard("Prompt AI", Icons.Rounded.Compress, CxTileIndigo, cardColor, dark, subtleBorder, onOpenPromptCompactor, Modifier.weight(1f).testTag("exp_prompt_compactor_tile"), compact = compact)
+                        SquircleToolCard("Voice Chat", Icons.Rounded.GraphicEq, CxTileSkyBlue, cardColor, dark, subtleBorder, onOpenAiVoiceChat, Modifier.weight(1f).testTag("exp_voice_chat_tile"), compact = compact)
+                        SquircleToolCard("Console", Icons.Rounded.Terminal, CxTileTeal, cardColor, dark, subtleBorder, onOpenCodeConsole, Modifier.weight(1f).testTag("exp_code_console_tile"), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        SquircleToolCard("DevTools", Icons.Rounded.DeveloperMode, CxTilePurple, cardColor, dark, subtleBorder, onOpenDevToolsInspector, Modifier.weight(1f).testTag("exp_devtools_tile"))
-                        SquircleToolCard("VM Lab", Icons.Rounded.Computer, CxTileSlate, cardColor, dark, subtleBorder, onOpenVmManager, Modifier.weight(1f).testTag("exp_vm_lab_tile"))
-                        SquircleToolCard("Themes", Icons.Rounded.Palette, CxTileOrange, cardColor, dark, subtleBorder, onOpenThemeStudio, Modifier.weight(1f).testTag("exp_theme_studio_tile"))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        SquircleToolCard("DevTools", Icons.Rounded.DeveloperMode, CxTilePurple, cardColor, dark, subtleBorder, onOpenDevToolsInspector, Modifier.weight(1f).testTag("exp_devtools_tile"), compact = compact)
+                        SquircleToolCard("VM Lab", Icons.Rounded.Computer, CxTileSlate, cardColor, dark, subtleBorder, onOpenVmManager, Modifier.weight(1f).testTag("exp_vm_lab_tile"), compact = compact)
+                        SquircleToolCard("Themes", Icons.Rounded.Palette, CxTileOrange, cardColor, dark, subtleBorder, onOpenThemeStudio, Modifier.weight(1f).testTag("exp_theme_studio_tile"), compact = compact)
                     }
                 }
             }
@@ -984,23 +1170,23 @@ fun ExperimentalWorkbenchScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = if (compact) 11.dp else 14.dp, vertical = if (compact) 8.dp else 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(if (compact) 40.dp else 46.dp)
                                     .clip(ProjectIconShape)
                                     .background(rowTintBg),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(Icons.Rounded.Code, contentDescription = null, tint = rowTint)
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(if (compact) 10.dp else 12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = project.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1025,9 +1211,25 @@ fun ExperimentalWorkbenchScreen(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
+                            IconButton(
+                                onClick = {
+                                    tickHaptic()
+                                    peekProject = project
+                                },
+                                modifier = Modifier.testTag("peek_project_${project.projectId}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Visibility,
+                                    contentDescription = "Quick preview workspace",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             val isPinned = project.projectId in pinnedProjectIds
                             IconButton(
-                                onClick = { onTogglePinProject(project.projectId) },
+                                onClick = {
+                                    tickHaptic(strong = true)
+                                    onTogglePinProject(project.projectId)
+                                },
                                 modifier = Modifier.testTag("pin_project_${project.projectId}")
                             ) {
                                 Icon(
@@ -1037,7 +1239,10 @@ fun ExperimentalWorkbenchScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { onDeleteProject(project.projectId) },
+                                onClick = {
+                                    tickHaptic(strong = true)
+                                    onDeleteProject(project.projectId)
+                                },
                                 modifier = Modifier.testTag("delete_project_${project.projectId}")
                             ) {
                                 Icon(
@@ -1052,69 +1257,95 @@ fun ExperimentalWorkbenchScreen(
             }
         }
 
-        // Floating Bottom Capsule Dock + Circular Action FAB — properly inset above system navigation bar!
+        // Floating Bottom Capsule Dock + Circular Action FAB (with optional toggleable frosted glassmorphism #15)
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(66.dp)
+                    .height(if (compact) 58.dp else 66.dp)
             ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    shape = DockShape,
-                    color = dockColor,
-                    border = subtleBorder,
-                    shadowElevation = if (dark) 6.dp else 12.dp
-                ) {
-                    Row(
+                if (glassEnabled) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        DockNavItem(
-                            activeIcon = Icons.Rounded.Home,
-                            inactiveIcon = Icons.Rounded.Home,
-                            label = "Home",
-                            active = true,
-                            onClick = {},
-                            modifier = Modifier.weight(1f)
-                        )
-                        DockNavItem(
-                            activeIcon = Icons.Rounded.Shield,
-                            inactiveIcon = Icons.Outlined.Shield,
-                            label = "Security",
-                            active = false,
-                            onClick = onOpenMalwareAnalysis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        DockNavItem(
-                            activeIcon = Icons.Rounded.FolderOpen,
-                            inactiveIcon = Icons.Outlined.FolderOpen,
-                            label = "Files",
-                            active = false,
-                            onClick = onOpenDeviceExplorer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        DockNavItem(
-                            activeIcon = Icons.Outlined.Settings,
-                            inactiveIcon = Icons.Outlined.Settings,
-                            label = "Settings",
-                            active = false,
-                            onClick = onOpenSettings,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("open_settings_tile")
-                        )
-                    }
+                            .matchParentSize()
+                            .clip(DockShape)
+                            .blur(14.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        dockColor.copy(alpha = if (dark) 0.56f else 0.72f),
+                                        dockColor.copy(alpha = if (dark) 0.38f else 0.52f)
+                                    )
+                                )
+                            )
+                            .border(glassBorder, DockShape)
+                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = DockShape,
+                        color = dockColor,
+                        border = subtleBorder,
+                        shadowElevation = if (dark) 6.dp else 12.dp
+                    ) {}
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DockNavItem(
+                        activeIcon = Icons.Rounded.Home,
+                        inactiveIcon = Icons.Rounded.Home,
+                        label = "Home",
+                        active = true,
+                        onClick = { tickHaptic() },
+                        modifier = Modifier.weight(1f)
+                    )
+                    DockNavItem(
+                        activeIcon = Icons.Rounded.Shield,
+                        inactiveIcon = Icons.Outlined.Shield,
+                        label = "Security",
+                        active = false,
+                        onClick = {
+                            tickHaptic()
+                            onOpenMalwareAnalysis()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    DockNavItem(
+                        activeIcon = Icons.Rounded.FolderOpen,
+                        inactiveIcon = Icons.Outlined.FolderOpen,
+                        label = "Files",
+                        active = false,
+                        onClick = {
+                            tickHaptic()
+                            onOpenDeviceExplorer()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    DockNavItem(
+                        activeIcon = Icons.Outlined.Settings,
+                        inactiveIcon = Icons.Outlined.Settings,
+                        label = "Settings",
+                        active = false,
+                        onClick = {
+                            tickHaptic()
+                            onOpenSettings()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("open_settings_tile")
+                    )
                 }
                 if (christmas.active && christmas.snowEnabled) {
                     SnowCapOverlay(
@@ -1125,9 +1356,12 @@ fun ExperimentalWorkbenchScreen(
                 }
             }
 
-            Box(modifier = Modifier.size(60.dp)) {
+            Box(modifier = Modifier.size(if (compact) 54.dp else 60.dp)) {
                 FloatingActionButton(
-                    onClick = onOpenDocumentClick,
+                    onClick = {
+                        tickHaptic(strong = true)
+                        onOpenDocumentClick()
+                    },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = Color.White,
                     shape = CircleShape,
@@ -1153,6 +1387,38 @@ fun ExperimentalWorkbenchScreen(
                     )
                 }
             }
+        }
+
+        // #5 Quick Preview Modal Bottom Sheet
+        val currentPeek = peekProject
+        if (currentPeek != null) {
+            QuickPreviewProjectBottomSheet(
+                project = currentPeek,
+                scanReport = activeScanReport?.takeIf { it.projectId == currentPeek.projectId },
+                fileSizeUnit = fileSizeUnit,
+                christmasActive = christmas.active,
+                onDismiss = { peekProject = null },
+                onOpenExplorer = {
+                    tickHaptic()
+                    peekProject = null
+                    onSelectProject(currentPeek.projectId)
+                },
+                onOpenMalwareScan = {
+                    tickHaptic()
+                    peekProject = null
+                    onOpenMalwareAnalysis()
+                },
+                onOpenCallGraph = {
+                    tickHaptic()
+                    peekProject = null
+                    onOpenCallGraph()
+                },
+                onOpenDependencies = {
+                    tickHaptic()
+                    peekProject = null
+                    onOpenProjectTools(1)
+                }
+            )
         }
     }
 }
@@ -1265,7 +1531,8 @@ private fun PastelFeatureCard(
     tint: Color,
     dark: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val bg = remember(dark, tint) {
         if (dark) {
@@ -1286,17 +1553,17 @@ private fun PastelFeatureCard(
         shadowElevation = if (dark) 0.dp else 2.dp
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(if (compact) 12.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(if (compact) 38.dp else 44.dp)
                     .clip(ProjectIconShape)
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = title, tint = tint, modifier = Modifier.size(23.dp))
+                Icon(icon, contentDescription = title, tint = tint, modifier = Modifier.size(if (compact) 20.dp else 23.dp))
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -1328,37 +1595,43 @@ private fun SquircleToolCard(
     dark: Boolean,
     border: BorderStroke,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val iconBg = remember(tint, dark) {
         tint.copy(alpha = if (dark) 0.22f else 0.13f)
     }
+    val hapticsEnabled = LocalHapticEnabled.current
+    val haptic = LocalHapticFeedback.current
     Surface(
         modifier = modifier
             .clip(ToolCardShape)
-            .bounceClick(pressedScale = 0.94f, onClick = onClick),
+            .bounceClick(pressedScale = 0.94f) {
+                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
         shape = ToolCardShape,
         color = cardColor,
         shadowElevation = if (dark) 0.dp else 2.dp,
         border = border
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 15.dp, horizontal = 6.dp),
+            modifier = Modifier.padding(vertical = if (compact) 10.dp else 15.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 9.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(if (compact) 40.dp else 48.dp)
                     .clip(IconSquircleShape)
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp))
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(if (compact) 21.dp else 24.dp))
             }
             Text(
                 text = label,
-                fontSize = 12.sp,
+                fontSize = if (compact) 11.sp else 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -1408,5 +1681,236 @@ private fun DockNavItem(
             maxLines = 1,
             softWrap = false
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickPreviewProjectBottomSheet(
+    project: ProjectEntity,
+    scanReport: MalwareScanReport?,
+    fileSizeUnit: String,
+    christmasActive: Boolean,
+    onDismiss: () -> Unit,
+    onOpenExplorer: () -> Unit,
+    onOpenMalwareScan: () -> Unit,
+    onOpenCallGraph: () -> Unit,
+    onOpenDependencies: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("quick_preview_bottom_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = project.displayName,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = buildString {
+                            append(project.primaryLanguage)
+                            append(" • ")
+                            append(project.primaryFramework)
+                            if (project.packageName.isNotBlank()) {
+                                append(" • ")
+                                append(project.packageName)
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close preview")
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PeekStatChip(label = "Size", value = formatBytes(project.fileSizeBytes, fileSizeUnit))
+                PeekStatChip(label = "Classes", value = "${project.classCount}")
+                PeekStatChip(label = "Entries", value = "${project.entryCount}")
+                if (project.nativeLibCount > 0) {
+                    PeekStatChip(label = "Native Libs", value = "${project.nativeLibCount}")
+                }
+                if (project.kotlinClassCount > 0) {
+                    PeekStatChip(label = "Kotlin", value = "${project.kotlinClassCount}")
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Reconstruction Confidence",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "${(project.overallConfidence * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (christmasActive) {
+                    FestiveCandyCaneProgressBar(progress = project.overallConfidence.coerceIn(0.05f, 1f), height = 8.dp)
+                } else {
+                    LinearProgressIndicator(
+                        progress = { project.overallConfidence.coerceIn(0.05f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(ProgressShape)
+                    )
+                }
+            }
+
+            if (scanReport != null) {
+                val riskAccent = when (scanReport.overallRiskLevel) {
+                    ThreatSeverity.CRITICAL, ThreatSeverity.HIGH -> AlertRose
+                    ThreatSeverity.MEDIUM -> SignalAmber
+                    else -> ProvenanceEmerald
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = riskAccent.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, riskAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Security Scan: ${scanReport.overallRiskLevel.label}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = riskAccent
+                            )
+                            Text(
+                                text = "${scanReport.findings.size} finding(s) • ${scanReport.confirmedMaliciousCount} confirmed",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (christmasActive) {
+                            FestiveRiskBadge(
+                                label = scanReport.overallRiskLevel.label,
+                                accentColor = riskAccent
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onOpenExplorer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("peek_open_explorer_button")
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open Explorer", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = onOpenMalwareScan,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Threat Scan", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenCallGraph,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Call Graph", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = onOpenDependencies,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Dependencies", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeekStatChip(label: String, value: String) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
     }
 }

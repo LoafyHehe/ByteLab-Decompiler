@@ -62,13 +62,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.ui.theme.LocalHapticEnabled
 import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.editor.CodeEditorSettings
 import com.example.core.engine.BackendType
@@ -339,16 +342,53 @@ fun SettingsScreen(
                         }
                     }
 
+                    val haptics = LocalHapticFeedback.current
+                    val hapticsOn = LocalHapticEnabled.current
+
                     SettingsSwitchItem(
                         title = "Dark workbench theme",
                         subtitle = if (isDarkThemeResolved) "Obsidian dark theme active" else "Crisp light theme active",
                         checked = isDarkThemeResolved,
                         onCheckedChange = { enabled ->
+                            if (hapticsOn) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onUpdateUiConfig(
                                 uiConfig.copy(themeMode = if (enabled) ThemeDisplayMode.DARK else ThemeDisplayMode.LIGHT)
                             )
                         },
                         testTag = "settings_dark_theme"
+                    )
+
+                    SettingsSwitchItem(
+                        title = "Compact Layout Density",
+                        subtitle = "Tighter card padding & spacing across workbench, tool grid, and inspector",
+                        checked = uiConfig.compactDensity,
+                        onCheckedChange = { enabled ->
+                            if (hapticsOn) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onUpdateUiConfig(uiConfig.copy(compactDensity = enabled))
+                        },
+                        testTag = "settings_compact_density"
+                    )
+
+                    SettingsSwitchItem(
+                        title = "Frosted Glass Dock & Search Pill",
+                        subtitle = "Translucent blur glassmorphism on bottom dock & search bar (toggle off if lagging)",
+                        checked = uiConfig.glassmorphismEnabled,
+                        onCheckedChange = { enabled ->
+                            if (hapticsOn) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onUpdateUiConfig(uiConfig.copy(glassmorphismEnabled = enabled))
+                        },
+                        testTag = "settings_glassmorphism"
+                    )
+
+                    SettingsSwitchItem(
+                        title = "Haptic Feedback",
+                        subtitle = "Tactile taps when pinning projects, switching tabs, popping snow & toggling controls",
+                        checked = uiConfig.hapticFeedbackEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onUpdateUiConfig(uiConfig.copy(hapticFeedbackEnabled = enabled))
+                        },
+                        testTag = "settings_haptics"
                     )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

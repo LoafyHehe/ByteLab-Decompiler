@@ -130,6 +130,8 @@ data class AppUiConfig(
     val scanSensitivity: ScanSensitivity = ScanSensitivity.BALANCED,
     val preferredDecompiler: BackendType = BackendType.JAVA,
     val maxAnalysisMemoryMb: Int = 512,
+    val glassmorphismEnabled: Boolean = false,
+    val hapticFeedbackEnabled: Boolean = true,
     val christmasThemeEnabled: Boolean = true,
     val christmasSnowEnabled: Boolean = true,
     val christmasLightsEnabled: Boolean = true,
@@ -187,6 +189,9 @@ val LocalCustomAccentHex = staticCompositionLocalOf<String?> { null }
 val LocalHeroGradientColors = staticCompositionLocalOf<Pair<Color, Color>?> { null }
 val LocalChristmasConfig = staticCompositionLocalOf { ChristmasVisualConfig() }
 val LocalCodeFontChoice = staticCompositionLocalOf { CodeFontChoice.JETBRAINS_MONO }
+val LocalCompactDensity = staticCompositionLocalOf { false }
+val LocalGlassmorphismEnabled = staticCompositionLocalOf { false }
+val LocalHapticEnabled = staticCompositionLocalOf { true }
 
 fun buildByteLabColorScheme(
     darkTheme: Boolean,
@@ -291,6 +296,9 @@ fun ByteLabTheme(
     customHeroEndHex: String? = null,
     christmasConfig: ChristmasVisualConfig = ChristmasVisualConfig(),
     codeFontChoice: CodeFontChoice = CodeFontChoice.JETBRAINS_MONO,
+    compactDensity: Boolean = false,
+    glassmorphismEnabled: Boolean = false,
+    hapticFeedbackEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val scheme = buildByteLabColorScheme(
@@ -314,7 +322,10 @@ fun ByteLabTheme(
         LocalCustomAccentHex provides customPrimaryHex,
         LocalHeroGradientColors provides heroOverride,
         LocalChristmasConfig provides christmasConfig,
-        LocalCodeFontChoice provides codeFontChoice
+        LocalCodeFontChoice provides codeFontChoice,
+        LocalCompactDensity provides compactDensity,
+        LocalGlassmorphismEnabled provides glassmorphismEnabled,
+        LocalHapticEnabled provides hapticFeedbackEnabled
     ) {
         MaterialTheme(
             colorScheme = scheme,

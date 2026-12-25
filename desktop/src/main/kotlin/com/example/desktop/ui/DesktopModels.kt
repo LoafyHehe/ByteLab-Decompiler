@@ -196,6 +196,8 @@ data class DesktopPreferences(
     val scanSensitivity: ScanSensitivity = ScanSensitivity.BALANCED,
     val preferredDecompiler: BackendType = BackendType.JAVA,
     val maxAnalysisMemoryMb: Int = 1024,
+    val compactDensity: Boolean = false,
+    val glassmorphismEnabled: Boolean = false,
     val christmasThemeEnabled: Boolean = true,
     val christmasSnowEnabled: Boolean = true,
     val christmasLightsEnabled: Boolean = true,

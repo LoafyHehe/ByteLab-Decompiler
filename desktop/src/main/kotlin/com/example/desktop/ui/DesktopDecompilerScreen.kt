@@ -1,5 +1,6 @@
 package com.example.desktop.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -104,6 +105,11 @@ fun DesktopDecompilerScreen(
     inspectorState: DesktopInspectorState,
     entryTimestampsMs: Map<String, Long>,
     editorSettings: DesktopCodeEditorSettings = DesktopCodeEditorSettings(),
+    openTabs: List<DesktopInspectorState> = emptyList(),
+    onSelectTab: (String) -> Unit = {},
+    onCloseTab: (String) -> Unit = {},
+    inspectorZenMode: Boolean = false,
+    onInspectorZenModeChange: (Boolean) -> Unit = {},
     onBackHome: () -> Unit,
     onOpenSearch: (String) -> Unit,
     onOpenMalwareAnalysis: (() -> Unit)? = null,
@@ -137,8 +143,9 @@ fun DesktopDecompilerScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         // CX Top Bar
-        CxTopBar(
-            title = bundle?.displayName ?: "Decompiler Workspace",
+        AnimatedVisibility(visible = !inspectorZenMode) {
+            CxTopBar(
+                title = bundle?.displayName ?: "Decompiler Workspace",
             onBack = {
                 if (currentPath.isNotEmpty() && !flatFilesMode && inlineQuery.isBlank() && activeFilter == ExplorerFilter.ALL) {
                     currentPath = if (ExplorerOrganizer.isObfuscatedGroupVirtualPath(currentPath)) {
@@ -227,7 +234,8 @@ fun DesktopDecompilerScreen(
                     }
                 }
             }
-        )
+            )
+        }
 
         if (bundle == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -268,42 +276,44 @@ fun DesktopDecompilerScreen(
 
             if (isWide) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    ExplorerTreePane(
-                        bundle = bundle,
-                        activeFilter = activeFilter,
-                        onFilterChange = { activeFilter = it },
-                        currentPath = currentPath,
-                        onPathChange = { currentPath = it },
-                        inlineQuery = inlineQuery,
-                        onQueryChange = { inlineQuery = it },
-                        sortMode = sortMode,
-                        sizeFilter = sizeFilter,
-                        dateFilter = dateFilter,
-                        groupObfuscated = groupObfuscated,
-                        hideObfuscated = hideObfuscated,
-                        flatFilesMode = flatFilesMode,
-                        onResetFilters = {
-                            sizeFilter = FileSizeFilter.ANY
-                            dateFilter = FileDateFilter.ANY
-                            hideObfuscated = false
-                            flatFilesMode = false
-                            inlineQuery = ""
-                        },
-                        isGridView = isGridView,
-                        entryTimestampsMs = entryTimestampsMs,
-                        dateFormatter = dateFormatter,
-                        selectedVirtualPath = inspectorState.node?.virtualPath,
-                        onOpenSearch = onOpenSearch,
-                        onOpenFilterDialog = { showSortFilterDialog = true },
-                        onSelectNode = { node ->
-                            onSelectNode(node)
-                        },
-                        modifier = Modifier
-                            .weight(0.42f)
-                            .fillMaxHeight()
-                    )
+                    if (!inspectorZenMode) {
+                        ExplorerTreePane(
+                            bundle = bundle,
+                            activeFilter = activeFilter,
+                            onFilterChange = { activeFilter = it },
+                            currentPath = currentPath,
+                            onPathChange = { currentPath = it },
+                            inlineQuery = inlineQuery,
+                            onQueryChange = { inlineQuery = it },
+                            sortMode = sortMode,
+                            sizeFilter = sizeFilter,
+                            dateFilter = dateFilter,
+                            groupObfuscated = groupObfuscated,
+                            hideObfuscated = hideObfuscated,
+                            flatFilesMode = flatFilesMode,
+                            onResetFilters = {
+                                sizeFilter = FileSizeFilter.ANY
+                                dateFilter = FileDateFilter.ANY
+                                hideObfuscated = false
+                                flatFilesMode = false
+                                inlineQuery = ""
+                            },
+                            isGridView = isGridView,
+                            entryTimestampsMs = entryTimestampsMs,
+                            dateFormatter = dateFormatter,
+                            selectedVirtualPath = inspectorState.node?.virtualPath,
+                            onOpenSearch = onOpenSearch,
+                            onOpenFilterDialog = { showSortFilterDialog = true },
+                            onSelectNode = { node ->
+                                onSelectNode(node)
+                            },
+                            modifier = Modifier
+                                .weight(0.42f)
+                                .fillMaxHeight()
+                        )
 
-                    VerticalDivider(color = MaterialTheme.colorScheme.outline)
+                        VerticalDivider(color = MaterialTheme.colorScheme.outline)
+                    }
 
                     DesktopInspectorPane(
                         state = inspectorState,
@@ -311,10 +321,15 @@ fun DesktopDecompilerScreen(
                         onSaveOutputAs = onSaveOutputAs,
                         onStatusMessage = onStatusMessage,
                         editorSettings = editorSettings,
+                        openTabs = openTabs,
+                        onSelectTab = onSelectTab,
+                        onCloseTab = onCloseTab,
+                        zenMode = inspectorZenMode,
+                        onZenModeChanged = onInspectorZenModeChange,
                         onBackMobile = null,
                         onCompareInDiff = onCompareInDiff,
                         modifier = Modifier
-                            .weight(0.58f)
+                            .weight(if (inspectorZenMode) 1f else 0.58f)
                             .fillMaxHeight()
                     )
                 }
@@ -326,7 +341,15 @@ fun DesktopDecompilerScreen(
                         onSaveOutputAs = onSaveOutputAs,
                         onStatusMessage = onStatusMessage,
                         editorSettings = editorSettings,
-                        onBackMobile = { mobileShowInspector = false },
+                        openTabs = openTabs,
+                        onSelectTab = onSelectTab,
+                        onCloseTab = onCloseTab,
+                        zenMode = inspectorZenMode,
+                        onZenModeChanged = onInspectorZenModeChange,
+                        onBackMobile = {
+                            onInspectorZenModeChange(false)
+                            mobileShowInspector = false
+                        },
                         onCompareInDiff = onCompareInDiff,
                         modifier = Modifier.fillMaxSize()
                     )

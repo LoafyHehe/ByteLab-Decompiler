@@ -95,6 +95,8 @@ val LocalDesktopCustomAccentHex = staticCompositionLocalOf<String?> { null }
 val LocalDesktopHeroGradient = staticCompositionLocalOf<Pair<Color, Color>?> { null }
 val LocalDesktopChristmasConfig = staticCompositionLocalOf { DesktopChristmasConfig() }
 val LocalDesktopCodeFontChoice = staticCompositionLocalOf { CodeFontChoice.JETBRAINS_MONO }
+val LocalDesktopCompactDensity = staticCompositionLocalOf { false }
+val LocalDesktopGlassmorphismEnabled = staticCompositionLocalOf { false }
 
 fun buildDesktopColorScheme(
     darkTheme: Boolean,
@@ -192,6 +194,8 @@ fun ByteLabDesktopTheme(
     customHeroEndHex: String? = null,
     christmasConfig: DesktopChristmasConfig = DesktopChristmasConfig(),
     codeFontChoice: CodeFontChoice = CodeFontChoice.JETBRAINS_MONO,
+    compactDensity: Boolean = false,
+    glassmorphismEnabled: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val scheme = buildDesktopColorScheme(darkTheme = darkTheme, accent = accentColor, customPrimaryHex = customPrimaryHex)
@@ -208,7 +212,9 @@ fun ByteLabDesktopTheme(
         LocalDesktopCustomAccentHex provides customPrimaryHex,
         LocalDesktopHeroGradient provides heroOverride,
         LocalDesktopChristmasConfig provides christmasConfig,
-        LocalDesktopCodeFontChoice provides codeFontChoice
+        LocalDesktopCodeFontChoice provides codeFontChoice,
+        LocalDesktopCompactDensity provides compactDensity,
+        LocalDesktopGlassmorphismEnabled provides glassmorphismEnabled
     ) {
         MaterialTheme(
             colorScheme = scheme,

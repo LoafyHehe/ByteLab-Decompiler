@@ -1,9 +1,15 @@
 package com.example.desktop
 
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -358,6 +364,8 @@ fun main(args: Array<String>) {
         var deviceExplorerCategory by remember { mutableStateOf(DesktopDeviceCategory.ALL) }
         var searchInitialQuery by remember { mutableStateOf("") }
         var inspectorState by remember { mutableStateOf(DesktopInspectorState()) }
+        var openInspectorTabs by remember { mutableStateOf<List<DesktopInspectorState>>(emptyList()) }
+        var inspectorZenMode by remember { mutableStateOf(false) }
         var memorySnapshot by remember { mutableStateOf(resourceManager.refreshMemoryState()) }
         var runtimeModalOpen by remember { mutableStateOf(false) }
         var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -488,6 +496,23 @@ fun main(args: Array<String>) {
             }
         }
 
+        fun upsertDesktopTab(tabState: DesktopInspectorState) {
+            val path = tabState.node?.virtualPath ?: return
+            val next = openInspectorTabs.toMutableList()
+            val idx = next.indexOfFirst { it.node?.virtualPath == path }
+            if (idx >= 0) {
+                next[idx] = tabState
+            } else {
+                if (next.size >= 10) {
+                    val activePath = inspectorState.node?.virtualPath
+                    val evictIdx = next.indexOfFirst { it.node?.virtualPath != activePath }.takeIf { it >= 0 } ?: 0
+                    next.removeAt(evictIdx)
+                }
+                next.add(tabState)
+            }
+            openInspectorTabs = next
+        }
+
         fun selectNode(node: ReconstructedNode, requestedBackend: BackendType? = null) {
             val bundle = activeBundle ?: return
             if (node.kind == NodeKind.FOLDER) return
@@ -503,7 +528,7 @@ fun main(args: Array<String>) {
 
             activeNodeJob?.cancel()
             val isImage = ExplorerOrganizer.isImageNode(node)
-            inspectorState = DesktopInspectorState(
+            val loadingState = DesktopInspectorState(
                 node = node,
                 output = null,
                 activeBackend = effectiveRequested ?: node.recommendedBackend,
@@ -512,6 +537,8 @@ fun main(args: Array<String>) {
                 extractedMediaFile = null,
                 isImagePreview = isImage
             )
+            inspectorState = loadingState
+            upsertDesktopTab(loadingState)
 
             activeNodeJob = scope.launch(Dispatchers.IO) {
                 val summary = bundle.dexClasses.firstOrNull {
@@ -556,7 +583,7 @@ fun main(args: Array<String>) {
 
                 withContext(Dispatchers.Main) {
                     outputResult.onSuccess { out ->
-                        inspectorState = DesktopInspectorState(
+                        val readyState = DesktopInspectorState(
                             node = node,
                             output = out,
                             activeBackend = out.backend,
@@ -567,13 +594,15 @@ fun main(args: Array<String>) {
                             imageWidthPx = imgW,
                             imageHeightPx = imgH
                         )
+                        inspectorState = readyState
+                        upsertDesktopTab(readyState)
                         val recLabel = "${node.displayName} (${node.virtualPath})"
                         val nextRecents = (listOf(recLabel) + prefs.recentFilePaths.filterNot { it == recLabel }).take(15)
                         persistPrefs(prefs.copy(recentFilePaths = nextRecents))
                         memorySnapshot = resourceManager.refreshMemoryState()
                     }.onFailure { err ->
                         if (err !is CancellationException) {
-                            inspectorState = DesktopInspectorState(
+                            val errState = DesktopInspectorState(
                                 node = node,
                                 output = null,
                                 activeBackend = requestedBackend ?: node.recommendedBackend,
@@ -584,8 +613,34 @@ fun main(args: Array<String>) {
                                 imageWidthPx = imgW,
                                 imageHeightPx = imgH
                             )
+                            inspectorState = errState
+                            upsertDesktopTab(errState)
                         }
                     }
+                }
+            }
+        }
+
+        fun selectInspectorTab(virtualPath: String) {
+            val tab = openInspectorTabs.firstOrNull { it.node?.virtualPath == virtualPath } ?: return
+            if (inspectorState.node?.virtualPath == virtualPath && inspectorState.output != null) return
+            if (tab.output != null || tab.error != null) {
+                inspectorState = tab.copy(isLoading = false)
+            } else {
+                tab.node?.let { selectNode(it, tab.activeBackend) }
+            }
+        }
+
+        fun closeInspectorTab(virtualPath: String) {
+            val remaining = openInspectorTabs.filterNot { it.node?.virtualPath == virtualPath }
+            openInspectorTabs = remaining
+            if (inspectorState.node?.virtualPath == virtualPath) {
+                val next = remaining.lastOrNull()
+                if (next != null) {
+                    selectInspectorTab(next.node?.virtualPath.orEmpty())
+                } else {
+                    inspectorState = DesktopInspectorState()
+                    inspectorZenMode = false
                 }
             }
         }
@@ -610,6 +665,8 @@ fun main(args: Array<String>) {
             activeAnalysisJob?.cancel()
             activeNodeJob?.cancel()
             inspectorState = DesktopInspectorState()
+            openInspectorTabs = emptyList()
+            inspectorZenMode = false
             progress = AnalysisProgress.Working("Sandbox Pre-Flight", "Inspecting container & bounds for ${file.name}…", 0.04f)
 
             activeAnalysisJob = scope.launch(Dispatchers.IO) {
@@ -1160,6 +1217,9 @@ fun main(args: Array<String>) {
                     if (commandPaletteOpen) {
                         commandPaletteOpen = false
                         true
+                    } else if (activeScreen == DesktopScreen.DECOMPILER && inspectorZenMode) {
+                        inspectorZenMode = false
+                        true
                     } else {
                         when (activeScreen) {
                             DesktopScreen.SEARCH -> {
@@ -1240,7 +1300,9 @@ fun main(args: Array<String>) {
                     snowEnabled = prefs.christmasSnowEnabled,
                     lightsEnabled = prefs.christmasLightsEnabled
                 ),
-                codeFontChoice = prefs.editorSettings.fontChoice
+                codeFontChoice = prefs.editorSettings.fontChoice,
+                compactDensity = prefs.compactDensity,
+                glassmorphismEnabled = prefs.glassmorphismEnabled
             ) {
                 Box(
                     modifier = Modifier
@@ -1263,7 +1325,16 @@ fun main(args: Array<String>) {
                         statusMessage = "LRU, extracted media, and Threat DB caches cleared."
                     }
 
-                    when (activeScreen) {
+                    AnimatedContent(
+                        targetState = activeScreen,
+                        transitionSpec = {
+                            (slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) { it / 16 } + fadeIn(tween(180))) togetherWith
+                                (slideOutHorizontally(tween(160, easing = FastOutSlowInEasing)) { -it / 20 } + fadeOut(tween(140)))
+                        },
+                        label = "desktop_screen_transition",
+                        modifier = Modifier.fillMaxSize()
+                    ) { currentScreen ->
+                    when (currentScreen) {
                         DesktopScreen.WORKBENCH -> {
                             DesktopExperimentalWorkbenchScreen(
                                 recentProjects = recentProjects,
@@ -1384,6 +1455,9 @@ fun main(args: Array<String>) {
                                         searchInitialQuery = label.substringBefore(" (").substringBefore('.')
                                         activeScreen = DesktopScreen.SEARCH
                                     }
+                                },
+                                onToggleCompactDensity = {
+                                    persistPrefs(prefs.copy(compactDensity = !prefs.compactDensity))
                                 }
                             )
                         }
@@ -1407,6 +1481,11 @@ fun main(args: Array<String>) {
                                 inspectorState = inspectorState,
                                 entryTimestampsMs = entryTimestampsMs,
                                 editorSettings = prefs.editorSettings,
+                                openTabs = openInspectorTabs,
+                                onSelectTab = { selectInspectorTab(it) },
+                                onCloseTab = { closeInspectorTab(it) },
+                                inspectorZenMode = inspectorZenMode,
+                                onInspectorZenModeChange = { inspectorZenMode = it },
                                 onBackHome = { activeScreen = DesktopScreen.WORKBENCH },
                                 onOpenSearch = { q ->
                                     searchInitialQuery = q
@@ -1722,6 +1801,7 @@ fun main(args: Array<String>) {
                                 onBack = { activeScreen = DesktopScreen.WORKBENCH }
                             )
                         }
+                    }
                     }
 
                     if (commandPaletteOpen) {

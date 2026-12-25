@@ -272,6 +272,20 @@ fun DesktopSettingsScreen(
                         }
                     }
 
+                    DesktopSettingsSwitch(
+                        title = "Compact Layout Density",
+                        subtitle = "Tighter card padding & spacing across workbench, tools grid, and code inspector",
+                        checked = prefs.compactDensity,
+                        onCheckedChange = { onUpdatePrefs(prefs.copy(compactDensity = it)) }
+                    )
+
+                    DesktopSettingsSwitch(
+                        title = "Frosted Glass Dock & Search Pill",
+                        subtitle = "Translucent blur glassmorphism on bottom dock & search bar (toggle off if lagging)",
+                        checked = prefs.glassmorphismEnabled,
+                        onCheckedChange = { onUpdatePrefs(prefs.copy(glassmorphismEnabled = it)) }
+                    )
+
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("Interface Style", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     Surface(

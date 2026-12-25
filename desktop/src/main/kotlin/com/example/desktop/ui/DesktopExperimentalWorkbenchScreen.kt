@@ -4,10 +4,16 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,10 +30,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -41,6 +46,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Compress
@@ -49,6 +55,7 @@ import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneIphone
@@ -64,11 +71,15 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.ViewCompact
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,6 +95,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -170,14 +182,18 @@ fun DesktopExperimentalWorkbenchScreen(
     onOpenProjectTools: (Int) -> Unit = {},
     onOpenThemeStudio: () -> Unit = {},
     onOpenRecentFile: (String) -> Unit = {},
+    onToggleCompactDensity: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
     val accent = LocalAccentColor.current
     val christmas = LocalDesktopChristmasConfig.current
+    val compact = LocalDesktopCompactDensity.current
+    val glassEnabled = LocalDesktopGlassmorphismEnabled.current
     val heroOverride = LocalDesktopHeroGradient.current
     val colorScheme = MaterialTheme.colorScheme
     var changelogRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+    var peekProject by remember { mutableStateOf<RecentDesktopProject?>(null) }
 
     changelogRelease?.let { rel ->
         DesktopReleaseChangelogDialog(
@@ -195,6 +211,17 @@ fun DesktopExperimentalWorkbenchScreen(
         if (dark) colorScheme.surfaceContainer else Color.White
     }
     val subtleBorder = if (dark) DarkSubtleBorder else LightSubtleBorder
+    val glassBorder = remember(dark) {
+        BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (dark) 0.28f else 0.72f),
+                    Color.White.copy(alpha = if (dark) 0.06f else 0.22f)
+                )
+            )
+        )
+    }
     val heroGradient = remember(dark, accent, heroOverride) {
         val colors = heroOverride?.let { listOf(it.first, it.second) } ?: if (dark) {
             listOf(Color(accent.heroStartDark), Color(accent.heroEndDark))
@@ -219,8 +246,13 @@ fun DesktopExperimentalWorkbenchScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(
+                start = if (compact) 14.dp else 20.dp,
+                end = if (compact) 14.dp else 20.dp,
+                top = if (compact) 10.dp else 16.dp,
+                bottom = if (compact) 96.dp else 112.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // 1. Clean airy top bar synced with Android redesign
@@ -329,28 +361,49 @@ fun DesktopExperimentalWorkbenchScreen(
                 }
             }
 
-            // 2. Soft floating search capsule
+            // 2. Soft floating search capsule (with optional toggleable frosted glassmorphism #15)
             item(key = "exp_search_pill") {
-                Surface(
+                Box(
                     modifier = maxWidthMod
-                        .height(50.dp)
+                        .height(if (compact) 44.dp else 50.dp)
                         .clip(SearchCapsuleShape)
-                        .bounceClick(pressedScale = 0.98f, onClick = onOpenSearch),
-                    shape = SearchCapsuleShape,
-                    color = cardColor,
-                    shadowElevation = if (dark) 0.dp else 3.dp,
-                    border = subtleBorder
+                        .bounceClick(pressedScale = 0.98f, onClick = onOpenSearch)
                 ) {
+                    if (glassEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(SearchCapsuleShape)
+                                .blur(12.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            cardColor.copy(alpha = if (dark) 0.54f else 0.72f),
+                                            cardColor.copy(alpha = if (dark) 0.36f else 0.54f)
+                                        )
+                                    )
+                                )
+                                .border(glassBorder, SearchCapsuleShape)
+                        )
+                    } else {
+                        Surface(
+                            modifier = Modifier.matchParentSize(),
+                            shape = SearchCapsuleShape,
+                            color = cardColor,
+                            shadowElevation = if (dark) 0.dp else 3.dp,
+                            border = subtleBorder
+                        ) {}
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 16.dp),
+                            .padding(horizontal = if (compact) 12.dp else 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(if (compact) 26.dp else 30.dp)
                                 .clip(CircleShape)
                                 .background(versionPillColor),
                             contentAlignment = Alignment.Center
@@ -424,11 +477,11 @@ fun DesktopExperimentalWorkbenchScreen(
                                         drawCircle(HeroDecorSmall, radius = r3, center = c3)
                                     }
                                 }
-                                .padding(20.dp)
+                                .padding(if (compact) 14.dp else 20.dp)
                         ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                            verticalArrangement = Arrangement.spacedBy(if (compact) 11.dp else 16.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -438,17 +491,17 @@ fun DesktopExperimentalWorkbenchScreen(
                                     fraction = frac,
                                     percentText = "$pct%",
                                     captionText = "JVM",
-                                    ringSize = 96.dp,
-                                    strokeWidth = 8.dp
+                                    ringSize = if (compact) 80.dp else 96.dp,
+                                    strokeWidth = if (compact) 7.dp else 8.dp
                                 )
-                                Spacer(modifier = Modifier.width(18.dp))
+                                Spacer(modifier = Modifier.width(if (compact) 14.dp else 18.dp))
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp)
                                 ) {
                                     Text(
                                         text = activeBundle?.displayName ?: "Ready for Static Inspection",
-                                        fontSize = 19.sp,
+                                        fontSize = if (compact) 17.sp else 19.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
                                         maxLines = 1,
@@ -507,26 +560,35 @@ fun DesktopExperimentalWorkbenchScreen(
                                                 ThreatSeverity.MEDIUM -> SignalAmber
                                                 else -> ProvenanceEmerald
                                             }
-                                            Surface(
-                                                shape = PillShape,
-                                                color = riskColor,
-                                                modifier = Modifier
-                                                    .clip(PillShape)
-                                                    .clickable(onClick = onOpenMalwareAnalysis)
-                                            ) {
-                                                Text(
-                                                    text = if (activeScanReport.confirmedMaliciousCount > 0) {
-                                                        "${activeScanReport.confirmedMaliciousCount} Malicious"
-                                                    } else {
-                                                        activeScanReport.overallRiskLevel.label
-                                                    },
-                                                    color = Color.White,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            val riskText = if (activeScanReport.confirmedMaliciousCount > 0) {
+                                                "${activeScanReport.confirmedMaliciousCount} Malicious"
+                                            } else {
+                                                activeScanReport.overallRiskLevel.label
+                                            }
+                                            if (christmas.active) {
+                                                DesktopFestiveRiskBadge(
+                                                    label = riskText,
+                                                    accentColor = riskColor,
+                                                    onClick = onOpenMalwareAnalysis
                                                 )
+                                            } else {
+                                                Surface(
+                                                    shape = PillShape,
+                                                    color = riskColor,
+                                                    modifier = Modifier
+                                                        .clip(PillShape)
+                                                        .clickable(onClick = onOpenMalwareAnalysis)
+                                                ) {
+                                                    Text(
+                                                        text = riskText,
+                                                        color = Color.White,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -629,11 +691,18 @@ fun DesktopExperimentalWorkbenchScreen(
                                         Text(progress.stage, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         TextButton(onClick = onCancelAnalysis) { Text("Cancel") }
                                     }
-                                    LinearProgressIndicator(
-                                        progress = { progress.fraction },
-                                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                                        color = colorScheme.primary
-                                    )
+                                    if (christmas.active) {
+                                        DesktopFestiveCandyCaneProgressBar(
+                                            progress = progress.fraction.coerceIn(0.04f, 1f),
+                                            height = 8.dp
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            progress = { progress.fraction },
+                                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                            color = colorScheme.primary
+                                        )
+                                    }
                                     Text(progress.detail, style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant)
                                 }
                                 is AnalysisProgress.Completed -> {
@@ -659,7 +728,7 @@ fun DesktopExperimentalWorkbenchScreen(
             item(key = "exp_security_row") {
                 Row(
                     modifier = maxWidthMod,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
                 ) {
                     DesktopPastelFeatureCard(
                         title = "Malware Scanner",
@@ -672,7 +741,8 @@ fun DesktopExperimentalWorkbenchScreen(
                         tint = colorScheme.primary,
                         dark = dark,
                         onClick = onOpenMalwareAnalysis,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        compact = compact
                     )
                     DesktopPastelFeatureCard(
                         title = "Security Sandbox",
@@ -681,16 +751,18 @@ fun DesktopExperimentalWorkbenchScreen(
                         tint = ProvenanceEmerald,
                         dark = dark,
                         onClick = onOpenSandboxSecurity,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        compact = compact
                     )
                 }
             }
 
             // 6. Airy 4x3 Workbench & Tools Squircle Grid
             item(key = "exp_quick_grid") {
+                val gridGap = if (compact) 8.dp else 11.dp
                 Column(
                     modifier = maxWidthMod,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -703,47 +775,81 @@ fun DesktopExperimentalWorkbenchScreen(
                             fontWeight = FontWeight.Bold,
                             color = colorScheme.onBackground
                         )
-                        Text(
-                            text = "23 tools",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (onToggleCompactDensity != null) {
+                                Surface(
+                                    shape = PillShape,
+                                    color = if (compact) colorScheme.primaryContainer else cardColor,
+                                    border = subtleBorder,
+                                    modifier = Modifier
+                                        .clip(PillShape)
+                                        .clickable(onClick = onToggleCompactDensity)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (compact) Icons.Rounded.ViewCompact else Icons.Rounded.ViewAgenda,
+                                            contentDescription = "Toggle layout density",
+                                            tint = if (compact) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = if (compact) "Compact" else "Spacious",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (compact) colorScheme.primary else colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "23 tools",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        DesktopSquircleToolCard("Device Files", Icons.Rounded.FolderOpen, CxTileOrange, cardColor, dark, subtleBorder, { onOpenDeviceExplorer(DesktopDeviceCategory.ALL) }, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Downloads", Icons.Rounded.Archive, CxTileSkyBlue, cardColor, dark, subtleBorder, onOpenDownloads, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Decompiler", Icons.Rounded.Code, colorScheme.primary, cardColor, dark, subtleBorder, { onOpenDecompiler(ExplorerFilter.ALL) }, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Search Symbols", Icons.Rounded.Search, CxTileIndigo, cardColor, dark, subtleBorder, onOpenSearch, Modifier.weight(1f))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        DesktopSquircleToolCard("Device Files", Icons.Rounded.FolderOpen, CxTileOrange, cardColor, dark, subtleBorder, { onOpenDeviceExplorer(DesktopDeviceCategory.ALL) }, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Downloads", Icons.Rounded.Archive, CxTileSkyBlue, cardColor, dark, subtleBorder, onOpenDownloads, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Decompiler", Icons.Rounded.Code, colorScheme.primary, cardColor, dark, subtleBorder, { onOpenDecompiler(ExplorerFilter.ALL) }, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Search Symbols", Icons.Rounded.Search, CxTileIndigo, cardColor, dark, subtleBorder, onOpenSearch, Modifier.weight(1f), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        DesktopSquircleToolCard("Malware Scan", Icons.Rounded.BugReport, CxTileCrimson, cardColor, dark, subtleBorder, onOpenMalwareAnalysis, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Sandbox", Icons.Rounded.VerifiedUser, CxTileEmerald, cardColor, dark, subtleBorder, onOpenSandboxSecurity, Modifier.weight(1f))
-                        DesktopSquircleToolCard(".NET / PE", Icons.Rounded.Memory, CxTilePurple, cardColor, dark, subtleBorder, { onOpenDeviceExplorer(DesktopDeviceCategory.DOTNET_PE) }, Modifier.weight(1f))
-                        DesktopSquircleToolCard("iOS / IPA", Icons.Rounded.PhoneIphone, CxTileTeal, cardColor, dark, subtleBorder, { onOpenDeviceExplorer(DesktopDeviceCategory.IOS_IPA) }, Modifier.weight(1f))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        DesktopSquircleToolCard("Malware Scan", Icons.Rounded.BugReport, CxTileCrimson, cardColor, dark, subtleBorder, onOpenMalwareAnalysis, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Sandbox", Icons.Rounded.VerifiedUser, CxTileEmerald, cardColor, dark, subtleBorder, onOpenSandboxSecurity, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard(".NET / PE", Icons.Rounded.Memory, CxTilePurple, cardColor, dark, subtleBorder, { onOpenDeviceExplorer(DesktopDeviceCategory.DOTNET_PE) }, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("iOS / IPA", Icons.Rounded.PhoneIphone, CxTileTeal, cardColor, dark, subtleBorder, { onOpenDeviceExplorer(DesktopDeviceCategory.IOS_IPA) }, Modifier.weight(1f), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        DesktopSquircleToolCard("Updates", Icons.Rounded.SystemUpdate, CxTileCobalt, cardColor, dark, subtleBorder, onCheckUpdates, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Runtime Info", Icons.Rounded.Speed, CxTileAmber, cardColor, dark, subtleBorder, onOpenRuntimeModal, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Clean Cache", Icons.Rounded.CleaningServices, CxTileSlate, cardColor, dark, subtleBorder, onClearCaches, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Settings", Icons.Rounded.Settings, colorScheme.primary, cardColor, dark, subtleBorder, onOpenSettings, Modifier.weight(1f))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        DesktopSquircleToolCard("Updates", Icons.Rounded.SystemUpdate, CxTileCobalt, cardColor, dark, subtleBorder, onCheckUpdates, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Runtime Info", Icons.Rounded.Speed, CxTileAmber, cardColor, dark, subtleBorder, onOpenRuntimeModal, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Clean Cache", Icons.Rounded.CleaningServices, CxTileSlate, cardColor, dark, subtleBorder, onClearCaches, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Settings", Icons.Rounded.Settings, colorScheme.primary, cardColor, dark, subtleBorder, onOpenSettings, Modifier.weight(1f), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        DesktopSquircleToolCard("Prompt AI", Icons.Rounded.Compress, CxTileIndigo, cardColor, dark, subtleBorder, onOpenPromptCompactor, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Code Console", Icons.Rounded.Terminal, CxTileTeal, cardColor, dark, subtleBorder, onOpenCodeConsole, Modifier.weight(1f))
-                        DesktopSquircleToolCard("DevTools", Icons.Rounded.DeveloperMode, CxTilePurple, cardColor, dark, subtleBorder, onOpenDevToolsInspector, Modifier.weight(1f))
-                        DesktopSquircleToolCard("VM Lab", Icons.Rounded.Computer, CxTileCobalt, cardColor, dark, subtleBorder, onOpenVmManager, Modifier.weight(1f))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        DesktopSquircleToolCard("Prompt AI", Icons.Rounded.Compress, CxTileIndigo, cardColor, dark, subtleBorder, onOpenPromptCompactor, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Code Console", Icons.Rounded.Terminal, CxTileTeal, cardColor, dark, subtleBorder, onOpenCodeConsole, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("DevTools", Icons.Rounded.DeveloperMode, CxTilePurple, cardColor, dark, subtleBorder, onOpenDevToolsInspector, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("VM Lab", Icons.Rounded.Computer, CxTileCobalt, cardColor, dark, subtleBorder, onOpenVmManager, Modifier.weight(1f), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        DesktopSquircleToolCard("Diff / APK", Icons.Rounded.CompareArrows, CxTileCrimson, cardColor, dark, subtleBorder, onOpenDiffViewer, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Call Graph", Icons.Rounded.AccountTree, CxTileIndigo, cardColor, dark, subtleBorder, onOpenCallGraph, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Game Assets", Icons.Rounded.SportsEsports, CxTileEmerald, cardColor, dark, subtleBorder, onOpenGameAssets, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Batch Queue", Icons.Rounded.Archive, CxTileOrange, cardColor, dark, subtleBorder, onOpenBatchQueue, Modifier.weight(1f))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        DesktopSquircleToolCard("Diff / APK", Icons.Rounded.CompareArrows, CxTileCrimson, cardColor, dark, subtleBorder, onOpenDiffViewer, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Call Graph", Icons.Rounded.AccountTree, CxTileIndigo, cardColor, dark, subtleBorder, onOpenCallGraph, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Game Assets", Icons.Rounded.SportsEsports, CxTileEmerald, cardColor, dark, subtleBorder, onOpenGameAssets, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Batch Queue", Icons.Rounded.Archive, CxTileOrange, cardColor, dark, subtleBorder, onOpenBatchQueue, Modifier.weight(1f), compact = compact)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                        DesktopSquircleToolCard("Tools / Keys", Icons.Rounded.VpnKey, CxTileAmber, cardColor, dark, subtleBorder, { onOpenProjectTools(2) }, Modifier.weight(1f))
-                        DesktopSquircleToolCard("APK Signer", Icons.Rounded.Build, CxTileTeal, cardColor, dark, subtleBorder, { onOpenProjectTools(3) }, Modifier.weight(1f))
-                        DesktopSquircleToolCard("Themes", Icons.Rounded.Palette, colorScheme.primary, cardColor, dark, subtleBorder, onOpenThemeStudio, Modifier.weight(1f))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
+                        DesktopSquircleToolCard("Tools / Keys", Icons.Rounded.VpnKey, CxTileAmber, cardColor, dark, subtleBorder, { onOpenProjectTools(2) }, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("APK Signer", Icons.Rounded.Build, CxTileTeal, cardColor, dark, subtleBorder, { onOpenProjectTools(3) }, Modifier.weight(1f), compact = compact)
+                        DesktopSquircleToolCard("Themes", Icons.Rounded.Palette, colorScheme.primary, cardColor, dark, subtleBorder, onOpenThemeStudio, Modifier.weight(1f), compact = compact)
                         Spacer(modifier = Modifier.weight(1f))
                     }
                 }
@@ -887,13 +993,13 @@ fun DesktopExperimentalWorkbenchScreen(
                         border = subtleBorder
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = if (compact) 11.dp else 14.dp, vertical = if (compact) 8.dp else 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(if (compact) 40.dp else 46.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(iconBg),
                                 contentAlignment = Alignment.Center
@@ -914,6 +1020,13 @@ fun DesktopExperimentalWorkbenchScreen(
                                     color = colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = { peekProject = proj }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Visibility,
+                                    contentDescription = "Quick preview workspace",
+                                    tint = colorScheme.primary
                                 )
                             }
                             IconButton(onClick = { onTogglePinProject(proj.projectId) }) {
@@ -937,37 +1050,56 @@ fun DesktopExperimentalWorkbenchScreen(
             }
         }
 
-        // 8. Floating Capsule Bottom Dock + Circular Action FAB synced with Android redesign
+        // 8. Floating Capsule Bottom Dock + Circular Action FAB (with optional toggleable frosted glassmorphism #15)
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = if (compact) 10.dp else 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(modifier = Modifier.weight(1f)) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp),
-                    shape = DockCapsuleShape,
-                    color = dockColor,
-                    border = subtleBorder,
-                    shadowElevation = if (dark) 6.dp else 12.dp
-                ) {
-                    Row(
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(if (compact) 58.dp else 64.dp)
+            ) {
+                if (glassEnabled) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        DesktopDockItem(Icons.Rounded.Home, Icons.Rounded.Home, "Home", true, {}, Modifier.weight(1f))
-                        DesktopDockItem(Icons.Rounded.Shield, Icons.Outlined.Shield, "Security", false, onOpenMalwareAnalysis, Modifier.weight(1f))
-                        DesktopDockItem(Icons.Rounded.FolderOpen, Icons.Outlined.FolderOpen, "Files", false, { onOpenDeviceExplorer(DesktopDeviceCategory.ALL) }, Modifier.weight(1f))
-                        DesktopDockItem(Icons.Outlined.Settings, Icons.Outlined.Settings, "Settings", false, onOpenSettings, Modifier.weight(1f))
-                    }
+                            .matchParentSize()
+                            .clip(DockCapsuleShape)
+                            .blur(14.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        dockColor.copy(alpha = if (dark) 0.56f else 0.72f),
+                                        dockColor.copy(alpha = if (dark) 0.38f else 0.52f)
+                                    )
+                                )
+                            )
+                            .border(glassBorder, DockCapsuleShape)
+                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = DockCapsuleShape,
+                        color = dockColor,
+                        border = subtleBorder,
+                        shadowElevation = if (dark) 6.dp else 12.dp
+                    ) {}
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DesktopDockItem(Icons.Rounded.Home, Icons.Rounded.Home, "Home", true, {}, Modifier.weight(1f))
+                    DesktopDockItem(Icons.Rounded.Shield, Icons.Outlined.Shield, "Security", false, onOpenMalwareAnalysis, Modifier.weight(1f))
+                    DesktopDockItem(Icons.Rounded.FolderOpen, Icons.Outlined.FolderOpen, "Files", false, { onOpenDeviceExplorer(DesktopDeviceCategory.ALL) }, Modifier.weight(1f))
+                    DesktopDockItem(Icons.Outlined.Settings, Icons.Outlined.Settings, "Settings", false, onOpenSettings, Modifier.weight(1f))
                 }
                 if (christmas.active) {
                     DesktopSnowCapOverlay(
@@ -989,7 +1121,7 @@ fun DesktopExperimentalWorkbenchScreen(
                         defaultElevation = 8.dp,
                         pressedElevation = 3.dp
                     ),
-                    modifier = Modifier.size(58.dp)
+                    modifier = Modifier.size(if (compact) 52.dp else 58.dp)
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Open file to analyze", modifier = Modifier.size(26.dp))
                 }
@@ -1001,6 +1133,161 @@ fun DesktopExperimentalWorkbenchScreen(
                         height = 14.dp,
                         circleMode = true
                     )
+                }
+            }
+        }
+
+        // #5 Right-side Quick Preview Drawer
+        AnimatedVisibility(
+            visible = peekProject != null,
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            val currentPeek = peekProject
+            if (currentPeek != null) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 18.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .widthIn(min = 320.dp, max = 380.dp)
+                        .fillMaxHeight()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Quick Preview",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = currentPeek.displayName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = { peekProject = null }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close preview drawer")
+                            }
+                        }
+                        Text(
+                            text = "${currentPeek.primaryLanguage} • ${currentPeek.primaryFramework}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DesktopPeekMetric("Size", formatBytes(currentPeek.fileSizeBytes, fileSizeUnit), Modifier.weight(1f))
+                            DesktopPeekMetric("Classes", "${currentPeek.classCount}", Modifier.weight(1f))
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Confidence", style = MaterialTheme.typography.labelMedium, color = colorScheme.onSurfaceVariant)
+                                Text("${(currentPeek.overallConfidence * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = colorScheme.primary)
+                            }
+                            if (christmas.active) {
+                                DesktopFestiveCandyCaneProgressBar(progress = currentPeek.overallConfidence.coerceIn(0.05f, 1f), height = 8.dp)
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { currentPeek.overallConfidence.coerceIn(0.05f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp))
+                                )
+                            }
+                        }
+                        activeScanReport?.takeIf { it.projectId == currentPeek.projectId }?.let { scan ->
+                            val riskAccent = when (scan.overallRiskLevel) {
+                                ThreatSeverity.CRITICAL, ThreatSeverity.HIGH -> AlertRose
+                                ThreatSeverity.MEDIUM -> SignalAmber
+                                else -> ProvenanceEmerald
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = riskAccent.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, riskAccent.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Malware Scan: ${scan.overallRiskLevel.label}", fontWeight = FontWeight.Bold, color = riskAccent, style = MaterialTheme.typography.labelLarge)
+                                        Text("${scan.findings.size} finding(s)", style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant)
+                                    }
+                                    if (christmas.active) {
+                                        DesktopFestiveRiskBadge(label = scan.overallRiskLevel.label, accentColor = riskAccent)
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                        Button(
+                            onClick = {
+                                val target = currentPeek
+                                peekProject = null
+                                onSelectRecentProject(target)
+                            },
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open & Decompile")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                peekProject = null
+                                onOpenMalwareAnalysis()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
+                        ) {
+                            Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Malware Report")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                peekProject = null
+                                onOpenCallGraph()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
+                        ) {
+                            Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Call Graph")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                peekProject = null
+                                onOpenProjectTools(1)
+                            },
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
+                        ) {
+                            Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Dependencies & Tools")
+                        }
+                    }
                 }
             }
         }
@@ -1108,7 +1395,8 @@ private fun DesktopPastelFeatureCard(
     tint: Color,
     dark: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val bg = remember(dark, tint) {
         if (dark) tint.copy(alpha = 0.14f) else lerp(Color.White, tint, 0.08f)
@@ -1125,17 +1413,17 @@ private fun DesktopPastelFeatureCard(
         shadowElevation = if (dark) 0.dp else 2.dp
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(if (compact) 12.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(if (compact) 38.dp else 44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = title, tint = tint, modifier = Modifier.size(23.dp))
+                Icon(icon, contentDescription = title, tint = tint, modifier = Modifier.size(if (compact) 20.dp else 23.dp))
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -1167,7 +1455,8 @@ private fun DesktopSquircleToolCard(
     dark: Boolean,
     border: BorderStroke,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val iconBg = remember(dark, tint) {
         tint.copy(alpha = if (dark) 0.22f else 0.13f)
@@ -1182,28 +1471,42 @@ private fun DesktopSquircleToolCard(
         border = border
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 15.dp, horizontal = 6.dp),
+            modifier = Modifier.padding(vertical = if (compact) 10.dp else 15.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 9.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(if (compact) 40.dp else 48.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp))
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(if (compact) 21.dp else 24.dp))
             }
             Text(
                 text = label,
-                fontSize = 12.sp,
+                fontSize = if (compact) 11.sp else 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun DesktopPeekMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
         }
     }
 }
