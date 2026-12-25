@@ -1,6 +1,7 @@
 package com.example.core.editor
 
 import android.content.Context
+import com.example.core.engine.CodeFontChoice
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -29,6 +30,8 @@ data class CodeEditorSettings(
     val useSpacesForTab: Boolean = true,
     val tabSize: Int = 4,
     val fontSizeSp: Int = 13,
+    val fontChoice: CodeFontChoice = CodeFontChoice.JETBRAINS_MONO,
+    val lineSpacingMultiplier: Float = 1.25f,
     val theme: EditorColorTheme = EditorColorTheme.AUTO
 )
 

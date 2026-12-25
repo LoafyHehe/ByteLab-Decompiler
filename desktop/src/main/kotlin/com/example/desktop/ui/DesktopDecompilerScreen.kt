@@ -113,6 +113,7 @@ fun DesktopDecompilerScreen(
     onSelectBackend: (BackendType) -> Unit,
     onSaveOutputAs: (ReconstructionOutput) -> Unit,
     onStatusMessage: (String) -> Unit,
+    onCompareInDiff: ((title: String, content: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var activeFilter by remember(bundle?.projectId, initialFilter) { mutableStateOf(initialFilter) }
@@ -311,6 +312,7 @@ fun DesktopDecompilerScreen(
                         onStatusMessage = onStatusMessage,
                         editorSettings = editorSettings,
                         onBackMobile = null,
+                        onCompareInDiff = onCompareInDiff,
                         modifier = Modifier
                             .weight(0.58f)
                             .fillMaxHeight()
@@ -325,6 +327,7 @@ fun DesktopDecompilerScreen(
                         onStatusMessage = onStatusMessage,
                         editorSettings = editorSettings,
                         onBackMobile = { mobileShowInspector = false },
+                        onCompareInDiff = onCompareInDiff,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {

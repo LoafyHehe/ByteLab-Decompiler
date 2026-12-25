@@ -370,6 +370,27 @@ class ProjectStructureReconstructor(
                     )
                 }
 
+                entry.path.endsWith(".wasm", ignoreCase = true) -> {
+                    val rel = entry.path.trimStart('/')
+                    val vPath = "WebAssembly/$rel"
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = vPath,
+                            rawArchivePath = entry.path,
+                            displayName = entry.path.substringAfterLast('/'),
+                            parentPath = vPath.substringBeforeLast('/'),
+                            kind = NodeKind.WASM_MODULE,
+                            provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                            recommendedBackend = BackendType.WASM,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = 0.86f,
+                            isFrameworkGenerated = false,
+                            summary = "WebAssembly binary module (WAT & pseudocode)"
+                        )
+                    )
+                }
+
                 entry.path.endsWith(".fs", ignoreCase = true) ||
                     entry.path.endsWith(".fsi", ignoreCase = true) ||
                     entry.path.endsWith(".fsx", ignoreCase = true) -> {

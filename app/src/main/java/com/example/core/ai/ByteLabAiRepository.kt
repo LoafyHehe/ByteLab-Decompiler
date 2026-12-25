@@ -59,6 +59,11 @@ class ByteLabAiRepository {
             "Retain every requirement, priority, dependency, constraint, path, identifier, URL, numeric bound, and code block. " +
             "Keep fenced code blocks intact. Return only the rewritten prompt."
 
+    private val explainSystemText =
+        "You are a senior reverse engineer inside ByteLab. Explain decompiled Java, Kotlin, Smali, C/C++, C#, WASM, or manifest code clearly. " +
+            "Identify: (1) core purpose, (2) likely real names for obfuscated identifiers (a/b/c, o0O), (3) key APIs, network endpoints, file/crypto/IPC operations, and (4) security or behavioral notes. " +
+            "Be concise, accurate, and grounded strictly in the provided snippet."
+
     private val chatPrimary by lazy {
         buildModel(PRIMARY_MODEL, ThinkingLevel.LOW, voiceSystemText, 1024)
     }
@@ -73,6 +78,14 @@ class ByteLabAiRepository {
 
     private val compactFallback by lazy {
         buildModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, compactSystemText, 4096)
+    }
+
+    private val explainPrimary by lazy {
+        buildModel(PRIMARY_MODEL, ThinkingLevel.LOW, explainSystemText, 2048)
+    }
+
+    private val explainFallback by lazy {
+        buildModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, explainSystemText, 2048)
     }
 
     fun streamChatReply(
@@ -168,6 +181,38 @@ class ByteLabAiRepository {
                 "Checked ${protectedTokens.size} preserved technical token(s)"
             )
         )
+    }
+
+    suspend fun explainAndDeobfuscateCode(
+        fileName: String,
+        backendName: String,
+        codeExcerpt: String,
+        onPartialOutput: (String) -> Unit = {}
+    ): String {
+        val boundedCode = codeExcerpt.take(12_000)
+        val prompt = buildString {
+            appendLine("Analyze this decompiled artifact from ByteLab:")
+            appendLine("File: $fileName | Backend: $backendName")
+            appendLine("Provide:")
+            appendLine("1. High-level summary of behavior")
+            appendLine("2. Suggested meaningful names for any obfuscated classes/methods/fields found")
+            appendLine("3. Notable API calls, network/file/crypto sinks, or risk signals")
+            appendLine()
+            appendLine("```")
+            appendLine(boundedCode)
+            appendLine("```")
+        }
+        return executeWithFailover(explainPrimary, explainFallback) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    sb.append(delta)
+                    onPartialOutput(sb.toString())
+                }
+            }
+            sb.toString().trim()
+        }
     }
 
     private fun canRetryOnFallback(err: Exception): Boolean {

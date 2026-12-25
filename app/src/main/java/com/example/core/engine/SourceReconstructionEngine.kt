@@ -593,6 +593,33 @@ class SourceReconstructionEngine(
                     }
                 }
 
+                val wasmEntries = mutableEntries.filter { !it.isDirectory && it.path.endsWith(".wasm", ignoreCase = true) }
+                wasmEntries.take(8).forEach { wEntry ->
+                    runCatching {
+                        val bytes = if (isZip) {
+                            archiveReader.readEntryBounded(localFile, wEntry.path, 2 * 1024 * 1024).bytes
+                        } else {
+                            localFile.inputStream().use { it.readNBytes(2 * 1024 * 1024) }
+                        }
+                        if (WasmDecompiler.isWasmBinary(bytes)) {
+                            val wasmInfo = WasmDecompiler.parse(bytes)
+                            wasmInfo.exports.take(150).forEach { exp ->
+                                platformSymbols.add(
+                                    PlatformSymbolHint(
+                                        name = exp.name,
+                                        qualifiedName = "${wEntry.path.substringAfterLast('/')}.${exp.name}",
+                                        kind = "WASM_${exp.kind.uppercase()}",
+                                        virtualPath = "WebAssembly/${wEntry.path.trimStart('/')}",
+                                        sourcePath = wEntry.path,
+                                        provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                                        tags = "wasm webassembly ${exp.kind}"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Inspect .NET (C#/F#/VB) DLL/EXE & Native Windows PE (Go/Rust/C++) binaries
                 val dotNetAssemblies = ArrayList<ProjectStructureReconstructor.DotNetAssemblyTreeInput>()
                 val nativePeInputs = ArrayList<ProjectStructureReconstructor.NativePeTreeInput>()
@@ -911,7 +938,8 @@ class SourceReconstructionEngine(
                     isAsar = asarInput != null,
                     goBinaryCount = goBinaryCount,
                     rustBinaryCount = rustBinaryCount,
-                    isTauri = tauriInput != null
+                    isTauri = tauriInput != null,
+                    wasmCount = wasmEntries.size
                 )
                 val fwResult = frameworkDetector.detect(
                     signals = signals,
@@ -932,7 +960,8 @@ class SourceReconstructionEngine(
                     rustBinaryCount = rustBinaryCount,
                     fileExt = fileExt,
                     isTauri = tauriInput != null,
-                    tauriVersionLabel = tauriInput?.parseResult?.tauriVersionLabel
+                    tauriVersionLabel = tauriInput?.parseResult?.tauriVersionLabel,
+                    wasmCount = wasmEntries.size
                 )
 
                 onProgress(AnalysisProgress.Working("Reconstructing Tree", "Building developer-oriented layout…", 0.88f))

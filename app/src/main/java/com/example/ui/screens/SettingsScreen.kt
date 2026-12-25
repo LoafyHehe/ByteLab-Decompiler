@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -71,6 +72,8 @@ import com.example.R
 import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.editor.CodeEditorSettings
 import com.example.core.engine.BackendType
+import com.example.core.engine.CodeFontChoice
+import com.example.core.engine.HolidayThemePolicy
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.sandbox.SandboxConfig
 import com.example.core.security.ScanSensitivity
@@ -84,7 +87,6 @@ import com.example.ui.components.CodeEditorSettingsDialog
 import com.example.ui.components.CxTopBar
 import com.example.ui.components.UpdateAvailableBanner
 import com.example.ui.theme.AppUiConfig
-import com.example.ui.theme.AppUiPreferences
 import com.example.ui.theme.ByteLabAccentColor
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.ProvenanceEmerald
@@ -122,9 +124,11 @@ fun SettingsScreen(
     editorSettings: CodeEditorSettings,
     onBack: () -> Unit,
     onUpdateUiConfig: (AppUiConfig) -> Unit,
-    onSelectInterfaceMode: (UiInterfaceMode) -> Unit,
+    @Suppress("UNUSED_PARAMETER")
+    onSelectInterfaceMode: (UiInterfaceMode) -> Unit = {},
     onCycleFileSizeUnit: () -> Unit,
     onUpdateEditorSettings: (CodeEditorSettings) -> Unit,
+    onOpenThemeStudio: () -> Unit = {},
     onUpdateSandboxConfig: (SandboxConfig) -> Unit,
     onOpenMalwareAnalysis: (Int) -> Unit,
     onOpenSandboxSecurity: () -> Unit,
@@ -349,27 +353,96 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("Interface Style", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "v0.0.1 defaults to Classic; starting v0.0.2 New Interface becomes default automatically (default right now: ${AppUiPreferences.defaultInterfaceForVersion(BuildConfig.VERSION_NAME).label}).",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_interface_locked"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "ByteLab Workspace v0.0.2 (Active)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "The redesigned workspace is now the permanent interface in v0.0.2+.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("Code Editor Font", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
-                            selected = uiConfig.interfaceMode == UiInterfaceMode.CLASSIC,
-                            onClick = { onSelectInterfaceMode(UiInterfaceMode.CLASSIC) },
-                            label = { Text("Classic Interface") },
-                            modifier = Modifier.weight(1f).testTag("settings_interface_classic")
+                        CodeFontChoice.entries.forEach { fontChoice ->
+                            FilterChip(
+                                selected = editorSettings.fontChoice == fontChoice,
+                                onClick = { onUpdateEditorSettings(editorSettings.copy(fontChoice = fontChoice)) },
+                                label = { Text(fontChoice.label) },
+                                modifier = Modifier.testTag("settings_code_font_${fontChoice.id}")
+                            )
+                        }
+                    }
+
+                    SettingsClickableRow(
+                        title = "Theme & Preset Studio",
+                        subtitle = if (uiConfig.customPrimaryHex != null) {
+                            "Custom Accent ${uiConfig.customPrimaryHex} • ${uiConfig.savedThemePresets.size} saved preset(s)"
+                        } else {
+                            "Custom hex accents, hero gradients & shareable JSON presets"
+                        },
+                        onClick = onOpenThemeStudio,
+                        testTag = "settings_open_theme_studio"
+                    )
+
+                    if (HolidayThemePolicy.isChristmasSeasonAvailable()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.AcUnit, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Holiday Edition • ${HolidayThemePolicy.EXPIRATION_LABEL}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        SettingsSwitchItem(
+                            title = "Christmas Holiday Theme",
+                            subtitle = "Enable seasonal snow caps, snowfall & holiday lights automatically until Jan 1, 2027",
+                            checked = uiConfig.christmasThemeEnabled,
+                            onCheckedChange = { onUpdateUiConfig(uiConfig.copy(christmasThemeEnabled = it)) },
+                            testTag = "settings_christmas_theme"
                         )
-                        FilterChip(
-                            selected = uiConfig.interfaceMode == UiInterfaceMode.EXPERIMENTAL,
-                            onClick = { onSelectInterfaceMode(UiInterfaceMode.EXPERIMENTAL) },
-                            label = { Text("New (Experimental)") },
-                            modifier = Modifier.weight(1f).testTag("settings_interface_experimental")
-                        )
+                        if (uiConfig.christmasThemeEnabled) {
+                            SettingsSwitchItem(
+                                title = "Falling Snowflakes & Snow Caps",
+                                subtitle = "Animated snowfall across screens + snow drifts on Hero card, dock & + button",
+                                checked = uiConfig.christmasSnowEnabled,
+                                onCheckedChange = { onUpdateUiConfig(uiConfig.copy(christmasSnowEnabled = it)) },
+                                testTag = "settings_christmas_snow"
+                            )
+                            SettingsSwitchItem(
+                                title = "Twinkling Holiday Lights",
+                                subtitle = "String light garland draped along the top workbench hero card",
+                                checked = uiConfig.christmasLightsEnabled,
+                                onCheckedChange = { onUpdateUiConfig(uiConfig.copy(christmasLightsEnabled = it)) },
+                                testTag = "settings_christmas_lights"
+                            )
+                        }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -385,7 +458,7 @@ fun SettingsScreen(
                     )
                     SettingsClickableRow(
                         title = "Code & Text Editor Preferences",
-                        subtitle = "${if (editorSettings.syntaxHighlighting) "Syntax ON" else "Syntax OFF"} • ${if (editorSettings.showLineNumbers) "Line # ON" else "Line # OFF"} • ${editorSettings.fontSizeSp}sp • Tab ${editorSettings.tabSize}",
+                        subtitle = "${editorSettings.fontChoice.label} • ${editorSettings.fontSizeSp}sp • ${if (editorSettings.syntaxHighlighting) "Syntax ON" else "Syntax OFF"} • Tab ${editorSettings.tabSize}",
                         onClick = { showEditorSettings = true },
                         testTag = "settings_code_editor_row"
                     )

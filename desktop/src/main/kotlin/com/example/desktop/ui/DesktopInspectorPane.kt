@@ -24,12 +24,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Image
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -54,6 +58,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,9 +118,11 @@ fun DesktopInspectorPane(
     onStatusMessage: (String) -> Unit,
     editorSettings: DesktopCodeEditorSettings = DesktopCodeEditorSettings(),
     onBackMobile: (() -> Unit)? = null,
+    onCompareInDiff: ((title: String, content: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
+    val codeFontFamily = remember(editorSettings.fontChoice) { resolveDesktopCodeFontFamily(editorSettings.fontChoice) }
     val output = state.output
     val hasImageFile = state.extractedMediaFile != null && state.extractedMediaFile.exists()
 
@@ -127,6 +134,7 @@ fun DesktopInspectorPane(
     var findOpen by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var activeMatchIndex by remember { mutableIntStateOf(0) }
+    var explainDialogText by remember(state.node?.virtualPath) { mutableStateOf<String?>(null) }
 
     val tabSpaces = remember(editorSettings.tabSize) {
         " ".repeat(editorSettings.tabSize.coerceIn(1, 8))
@@ -193,6 +201,31 @@ fun DesktopInspectorPane(
                     IconButton(
                         enabled = output != null,
                         onClick = {
+                            val out = output ?: return@IconButton
+                            explainDialogText = buildDesktopStructuralExplanation(out)
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "Explain & summarize structure",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    if (onCompareInDiff != null) {
+                        IconButton(
+                            enabled = output != null,
+                            onClick = {
+                                val out = output ?: return@IconButton
+                                onCompareInDiff(out.title, out.content)
+                            }
+                        ) {
+                            Icon(Icons.Rounded.CompareArrows, contentDescription = "Compare in Diff", modifier = Modifier.size(19.dp))
+                        }
+                    }
+                    IconButton(
+                        enabled = output != null,
+                        onClick = {
                             findOpen = !findOpen
                             if (!findOpen) findQuery = ""
                         }
@@ -225,6 +258,37 @@ fun DesktopInspectorPane(
                 }
             }
         )
+
+        explainDialogText?.let { summary ->
+            AlertDialog(
+                onDismissRequest = { explainDialogText = null },
+                icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                title = { Text("Structural Explain & Deobfuscation Clues") },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(summary, style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val snippet = output?.content?.take(6000).orEmpty()
+                            val prompt = "Explain and suggest readable renames for ${output?.title}:\n\n$snippet"
+                            runCatching {
+                                Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(prompt), null)
+                                onStatusMessage("Copied AI review prompt to clipboard.")
+                            }
+                        }
+                    ) { Text("Copy AI Prompt") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { explainDialogText = null }) { Text("Close") }
+                }
+            )
+        }
 
         if (state.node == null && !state.isLoading && state.error == null) {
             Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -530,7 +594,7 @@ fun DesktopInspectorPane(
                             if (editorSettings.showLineNumbers) {
                                 Text(
                                     text = (idx + 1).toString().padStart(4, ' '),
-                                    fontFamily = JetBrainsMonoFamily,
+                                    fontFamily = codeFontFamily,
                                     fontSize = (fontSizeSp - 1f).coerceAtLeast(8.5f).sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                     modifier = Modifier.width(40.dp)
@@ -539,9 +603,9 @@ fun DesktopInspectorPane(
                             }
                             Text(
                                 text = styled,
-                                fontFamily = JetBrainsMonoFamily,
+                                fontFamily = codeFontFamily,
                                 fontSize = fontSizeSp.sp,
-                                lineHeight = (fontSizeSp * 1.42f).sp,
+                                lineHeight = (fontSizeSp * editorSettings.lineSpacingMultiplier.coerceIn(1.1f, 1.8f)).sp,
                                 color = DesktopSyntaxHighlighter.defaultLineColor(dark),
                                 softWrap = wordWrap
                             )
@@ -674,6 +738,40 @@ private fun applyFindHighlight(base: AnnotatedString, raw: String, query: String
             )
             start = idx + lowerQ.length
         }
+    }
+}
+
+private fun buildDesktopStructuralExplanation(out: ReconstructionOutput): String {
+    val lines = out.content.lines()
+    val methods = lines.filter {
+        val t = it.trim()
+        t.startsWith("fun ") || t.startsWith("public ") || t.startsWith("private ") ||
+            t.startsWith("protected ") || t.startsWith("internal ") || t.startsWith("(func ")
+    }.take(16)
+    val urlsOrIps = Regex("""https?://[^\s"']+|\b\d{1,3}(?:\.\d{1,3}){3}\b""").findAll(out.content)
+        .map { it.value }.distinct().take(8).toList()
+    val shortNames = Regex("""\b([a-z]{1,2}|[oO0]{3,})\b""").findAll(out.content)
+        .map { it.value }.distinct().take(10).toList()
+
+    return buildString {
+        appendLine("Artifact: ${out.title}")
+        appendLine("Backend: ${out.backend.displayName} (${lines.size} lines, ${(out.confidence * 100).toInt()}% confidence)")
+        appendLine()
+        appendLine("Detected Signatures (${methods.size}):")
+        if (methods.isEmpty()) appendLine("• No top-level function headers matched.")
+        else methods.forEach { appendLine("• ${it.trim().take(90)}") }
+        if (urlsOrIps.isNotEmpty()) {
+            appendLine()
+            appendLine("Embedded Endpoints / IPs:")
+            urlsOrIps.forEach { appendLine("• $it") }
+        }
+        if (shortNames.isNotEmpty()) {
+            appendLine()
+            appendLine("Short / Obfuscated Identifiers Spotted:")
+            appendLine("• ${shortNames.joinToString(", ")}")
+        }
+        appendLine()
+        appendLine("Tip: Click 'Copy AI Prompt' to paste this unit into an LLM for deep semantic renaming.")
     }
 }
 

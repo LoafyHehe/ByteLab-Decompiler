@@ -34,11 +34,12 @@ class StartupSmokeTest {
     @Test
     fun `main activity launches and renders workbench memory strip without crashing`() {
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("experimental_workbench_root").assertIsDisplayed()
         composeRule.onNodeWithTag("memory_gauge_strip").assertIsDisplayed()
         composeRule.onNodeWithText("ByteLab").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_tab_local").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_tab_inspect").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_tab_tools").assertIsDisplayed()
+        composeRule.onNodeWithTag("exp_command_palette_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_archive_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("exp_fab_import").assertIsDisplayed()
     }
 
     @Test

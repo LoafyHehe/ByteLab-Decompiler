@@ -29,33 +29,46 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneIphone
 import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -101,6 +114,9 @@ import com.example.core.updater.GitHubReleaseInfo
 import com.example.core.updater.UpdateCheckState
 import com.example.data.ProjectEntity
 import com.example.ui.components.ByteLabLogoMark
+import com.example.ui.components.DrawnSnowflakeIcon
+import com.example.ui.components.HolidayLightsGarland
+import com.example.ui.components.SnowCapOverlay
 import com.example.ui.components.UpdateAvailableBanner
 import com.example.ui.components.bounceClick
 import com.example.ui.components.formatBytes
@@ -115,6 +131,8 @@ import com.example.ui.theme.CxTileSkyBlue
 import com.example.ui.theme.CxTileSlate
 import com.example.ui.theme.CxTileTeal
 import com.example.ui.theme.LocalAccentColor
+import com.example.ui.theme.LocalChristmasConfig
+import com.example.ui.theme.LocalHeroGradientColors
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.viewmodel.ExplorerFilter
@@ -190,10 +208,23 @@ fun ExperimentalWorkbenchScreen(
     onOpenCodeConsole: () -> Unit = {},
     onOpenDevToolsInspector: () -> Unit = {},
     onOpenVmManager: () -> Unit = {},
+    pinnedProjectIds: Set<String> = emptySet(),
+    recentFiles: List<String> = emptyList(),
+    onTogglePinProject: (String) -> Unit = {},
+    onOpenCommandPalette: () -> Unit = {},
+    onOpenDiffViewer: () -> Unit = {},
+    onOpenCallGraph: () -> Unit = {},
+    onOpenGameAssets: () -> Unit = {},
+    onOpenBatchQueue: () -> Unit = {},
+    onOpenProjectTools: (Int) -> Unit = {},
+    onOpenThemeStudio: () -> Unit = {},
+    onOpenRecentFile: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
     val accent = LocalAccentColor.current
+    val christmas = LocalChristmasConfig.current
+    val heroOverride = LocalHeroGradientColors.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val activeProject = remember(projects, activeProjectId) {
@@ -216,9 +247,11 @@ fun ExperimentalWorkbenchScreen(
 
     val cardColor = if (dark) surfaceContainerColor else Color.White
 
-    val heroGradient = remember(dark, accent) {
+    val heroGradient = remember(dark, accent, heroOverride) {
         Brush.linearGradient(
-            colors = if (dark) {
+            colors = if (heroOverride != null) {
+                listOf(heroOverride.first, heroOverride.second)
+            } else if (dark) {
                 listOf(Color(accent.heroStartDark), Color(accent.heroEndDark))
             } else {
                 listOf(Color(accent.heroStartLight), Color(accent.heroEndLight))
@@ -285,15 +318,26 @@ fun ExperimentalWorkbenchScreen(
                                 shape = PillShape,
                                 color = versionPillColor
                             ) {
-                                Text(
-                                    text = "v${BuildConfig.VERSION_NAME}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    softWrap = false,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
+                                ) {
+                                    if (christmas.active) {
+                                        DrawnSnowflakeIcon(
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            size = 11.dp
+                                        )
+                                    }
+                                    Text(
+                                        text = "v${BuildConfig.VERSION_NAME}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                         Spacer(modifier = Modifier.height(1.dp))
@@ -305,6 +349,16 @@ fun ExperimentalWorkbenchScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    HeaderCircleAction(
+                        icon = Icons.Rounded.Bolt,
+                        contentDescription = "Command palette",
+                        surfaceColor = cardColor,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        border = subtleBorder,
+                        onClick = onOpenCommandPalette,
+                        modifier = Modifier.testTag("exp_command_palette_button")
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
                     HeaderCircleAction(
                         icon = Icons.Rounded.Memory,
                         contentDescription = "Runtime info",
@@ -365,8 +419,77 @@ fun ExperimentalWorkbenchScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        Surface(
+                            shape = PillShape,
+                            color = searchBadgeColor,
+                            modifier = Modifier
+                                .clip(PillShape)
+                                .clickable(onClick = onOpenCommandPalette)
+                        ) {
+                            Text(
+                                text = "Palette",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // #4 Pinned & Recent Bar
+            val pinnedProjects = projects.filter { it.projectId in pinnedProjectIds }
+            if (pinnedProjects.isNotEmpty() || recentFiles.isNotEmpty()) {
+                item(key = "exp_pinned_recent_bar") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        pinnedProjects.forEach { pinned ->
+                            Surface(
+                                shape = PillShape,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .clip(PillShape)
+                                    .clickable { onSelectProject(pinned.projectId) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PushPin, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                                    Text(pinned.displayName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            }
+                        }
+                        recentFiles.take(4).forEach { recentLabel ->
+                            Surface(
+                                shape = PillShape,
+                                color = cardColor,
+                                border = subtleBorder,
+                                modifier = Modifier
+                                    .clip(PillShape)
+                                    .clickable { onOpenRecentFile(recentLabel) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                                    Text(recentLabel.substringBefore(" ("), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -565,6 +688,18 @@ fun ExperimentalWorkbenchScreen(
                                 }
                             }
                         }
+                        if (christmas.active && christmas.lightsEnabled) {
+                            HolidayLightsGarland(
+                                enabled = true,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                        if (christmas.active && christmas.snowEnabled) {
+                            SnowCapOverlay(
+                                height = 20.dp,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
                     }
                 }
             }
@@ -710,7 +845,7 @@ fun ExperimentalWorkbenchScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "14 tools",
+                            text = "21 tools",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -727,6 +862,16 @@ fun ExperimentalWorkbenchScreen(
                         SquircleToolCard("Storage", Icons.Rounded.PieChart, CxTileTeal, cardColor, dark, subtleBorder, onOpenStorageAnalyzer, Modifier.weight(1f))
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                        SquircleToolCard("Diff / APK", Icons.Rounded.CompareArrows, CxTileIndigo, cardColor, dark, subtleBorder, onOpenDiffViewer, Modifier.weight(1f).testTag("exp_diff_tile"))
+                        SquircleToolCard("Call Graph", Icons.Rounded.AccountTree, CxTileSkyBlue, cardColor, dark, subtleBorder, onOpenCallGraph, Modifier.weight(1f).testTag("exp_call_graph_tile"))
+                        SquircleToolCard("Game Assets", Icons.Rounded.SportsEsports, CxTileEmerald, cardColor, dark, subtleBorder, onOpenGameAssets, Modifier.weight(1f).testTag("exp_game_assets_tile"))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                        SquircleToolCard("Batch Queue", Icons.Rounded.Layers, CxTileAmber, cardColor, dark, subtleBorder, onOpenBatchQueue, Modifier.weight(1f).testTag("exp_batch_queue_tile"))
+                        SquircleToolCard("Tools/Keys", Icons.Rounded.VpnKey, CxTileCrimson, cardColor, dark, subtleBorder, { onOpenProjectTools(0) }, Modifier.weight(1f).testTag("exp_project_tools_tile"))
+                        SquircleToolCard("APK Signer", Icons.Rounded.Build, CxTileTeal, cardColor, dark, subtleBorder, { onOpenProjectTools(3) }, Modifier.weight(1f).testTag("exp_apk_signer_tile"))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                         SquircleToolCard("Self APK", Icons.Rounded.VerifiedUser, CxTileEmerald, cardColor, dark, subtleBorder, onInspectSelfClick, Modifier.weight(1f).testTag("inspect_self_button"))
                         SquircleToolCard("Cache", Icons.Rounded.CleaningServices, CxTileCrimson, cardColor, dark, subtleBorder, onClearCaches, Modifier.weight(1f))
                         SquircleToolCard("Updates", Icons.Rounded.SystemUpdate, MaterialTheme.colorScheme.primary, cardColor, dark, subtleBorder, onCheckUpdates, Modifier.weight(1f).testTag("exp_check_updates_tile"))
@@ -739,7 +884,7 @@ fun ExperimentalWorkbenchScreen(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                         SquircleToolCard("DevTools", Icons.Rounded.DeveloperMode, CxTilePurple, cardColor, dark, subtleBorder, onOpenDevToolsInspector, Modifier.weight(1f).testTag("exp_devtools_tile"))
                         SquircleToolCard("VM Lab", Icons.Rounded.Computer, CxTileSlate, cardColor, dark, subtleBorder, onOpenVmManager, Modifier.weight(1f).testTag("exp_vm_lab_tile"))
-                        Spacer(modifier = Modifier.weight(1f))
+                        SquircleToolCard("Themes", Icons.Rounded.Palette, CxTileOrange, cardColor, dark, subtleBorder, onOpenThemeStudio, Modifier.weight(1f).testTag("exp_theme_studio_tile"))
                     }
                 }
             }
@@ -880,6 +1025,17 @@ fun ExperimentalWorkbenchScreen(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
+                            val isPinned = project.projectId in pinnedProjectIds
+                            IconButton(
+                                onClick = { onTogglePinProject(project.projectId) },
+                                modifier = Modifier.testTag("pin_project_${project.projectId}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                    contentDescription = if (isPinned) "Unpin workspace" else "Pin workspace",
+                                    tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             IconButton(
                                 onClick = { onDeleteProject(project.projectId) },
                                 modifier = Modifier.testTag("delete_project_${project.projectId}")
@@ -906,76 +1062,96 @@ fun ExperimentalWorkbenchScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Surface(
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(66.dp),
-                shape = DockShape,
-                color = dockColor,
-                border = subtleBorder,
-                shadowElevation = if (dark) 6.dp else 12.dp
+                    .height(66.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = DockShape,
+                    color = dockColor,
+                    border = subtleBorder,
+                    shadowElevation = if (dark) 6.dp else 12.dp
                 ) {
-                    DockNavItem(
-                        activeIcon = Icons.Rounded.Home,
-                        inactiveIcon = Icons.Rounded.Home,
-                        label = "Home",
-                        active = true,
-                        onClick = {},
-                        modifier = Modifier.weight(1f)
-                    )
-                    DockNavItem(
-                        activeIcon = Icons.Rounded.Shield,
-                        inactiveIcon = Icons.Outlined.Shield,
-                        label = "Security",
-                        active = false,
-                        onClick = onOpenMalwareAnalysis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    DockNavItem(
-                        activeIcon = Icons.Rounded.FolderOpen,
-                        inactiveIcon = Icons.Outlined.FolderOpen,
-                        label = "Files",
-                        active = false,
-                        onClick = onOpenDeviceExplorer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    DockNavItem(
-                        activeIcon = Icons.Outlined.Settings,
-                        inactiveIcon = Icons.Outlined.Settings,
-                        label = "Settings",
-                        active = false,
-                        onClick = onOpenSettings,
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("open_settings_tile")
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        DockNavItem(
+                            activeIcon = Icons.Rounded.Home,
+                            inactiveIcon = Icons.Rounded.Home,
+                            label = "Home",
+                            active = true,
+                            onClick = {},
+                            modifier = Modifier.weight(1f)
+                        )
+                        DockNavItem(
+                            activeIcon = Icons.Rounded.Shield,
+                            inactiveIcon = Icons.Outlined.Shield,
+                            label = "Security",
+                            active = false,
+                            onClick = onOpenMalwareAnalysis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        DockNavItem(
+                            activeIcon = Icons.Rounded.FolderOpen,
+                            inactiveIcon = Icons.Outlined.FolderOpen,
+                            label = "Files",
+                            active = false,
+                            onClick = onOpenDeviceExplorer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        DockNavItem(
+                            activeIcon = Icons.Outlined.Settings,
+                            inactiveIcon = Icons.Outlined.Settings,
+                            label = "Settings",
+                            active = false,
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("open_settings_tile")
+                        )
+                    }
+                }
+                if (christmas.active && christmas.snowEnabled) {
+                    SnowCapOverlay(
+                        height = 15.dp,
+                        cornerLift = 14.dp,
+                        modifier = Modifier.align(Alignment.TopCenter)
                     )
                 }
             }
 
-            FloatingActionButton(
-                onClick = onOpenDocumentClick,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = Color.White,
-                shape = CircleShape,
-                elevation = FloatingActionButtonDefaults.elevation(
-                    defaultElevation = 8.dp,
-                    pressedElevation = 3.dp
-                ),
-                modifier = Modifier
-                    .size(60.dp)
-                    .testTag("exp_fab_import")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Import file for analysis",
-                    modifier = Modifier.size(28.dp)
-                )
+            Box(modifier = Modifier.size(60.dp)) {
+                FloatingActionButton(
+                    onClick = onOpenDocumentClick,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    elevation = FloatingActionButtonDefaults.elevation(
+                        defaultElevation = 8.dp,
+                        pressedElevation = 3.dp
+                    ),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("exp_fab_import")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Import file for analysis",
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                if (christmas.active && christmas.snowEnabled) {
+                    SnowCapOverlay(
+                        height = 15.dp,
+                        circleMode = true,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
             }
         }
     }
@@ -988,9 +1164,10 @@ private fun HeaderCircleAction(
     surfaceColor: Color,
     iconTint: Color,
     border: BorderStroke,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    IconButton(onClick = onClick) {
+    IconButton(onClick = onClick, modifier = modifier) {
         Surface(
             modifier = Modifier.size(38.dp),
             shape = CircleShape,

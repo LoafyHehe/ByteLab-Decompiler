@@ -38,8 +38,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Image
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -62,6 +65,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -107,9 +112,10 @@ import com.example.ui.components.formatBytes
 import com.example.ui.components.provenanceAccent
 import com.example.ui.components.rememberBounceInteraction
 import com.example.ui.theme.AlertRose
-import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalCodeFontChoice
 import com.example.ui.theme.LocalIsDarkTheme
 import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.resolveCodeFontFamily
 import com.example.ui.viewmodel.InspectorState
 import kotlinx.coroutines.launch
 import java.io.File
@@ -122,6 +128,12 @@ fun CodeInspectorScreen(
     onBack: () -> Unit,
     onCopiedMessage: (String) -> Unit,
     onReleaseDecompiler: () -> Unit = {},
+    aiExplainText: String? = null,
+    aiExplainLoading: Boolean = false,
+    aiExplainError: String? = null,
+    onTriggerAiExplain: ((fileName: String, backendName: String, code: String) -> Unit)? = null,
+    onDismissAiExplain: () -> Unit = {},
+    onCompareInDiff: ((title: String, code: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -130,6 +142,8 @@ fun CodeInspectorScreen(
     }
     val context = LocalContext.current
     val dark = LocalIsDarkTheme.current
+    val codeFontChoice = LocalCodeFontChoice.current
+    val codeFontFamily = remember(codeFontChoice) { resolveCodeFontFamily(codeFontChoice) }
     val output = state.output
     val hasImageFile = state.extractedMediaFile != null && state.extractedMediaFile.exists()
 
@@ -230,6 +244,40 @@ fun CodeInspectorScreen(
                     }
                 }
                 if (!showImageView) {
+                    if (onTriggerAiExplain != null) {
+                        IconButton(
+                            enabled = output != null,
+                            onClick = {
+                                val out = output ?: return@IconButton
+                                onTriggerAiExplain(out.title, out.backend.displayName, out.content)
+                            },
+                            modifier = Modifier.testTag("inspector_ai_explain_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "Explain and deobfuscate with AI",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    if (onCompareInDiff != null) {
+                        IconButton(
+                            enabled = output != null,
+                            onClick = {
+                                val out = output ?: return@IconButton
+                                onCompareInDiff(out.title, out.content)
+                            },
+                            modifier = Modifier.testTag("inspector_diff_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CompareArrows,
+                                contentDescription = "Compare in Diff Viewer",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         enabled = output != null,
                         onClick = {
@@ -265,6 +313,52 @@ fun CodeInspectorScreen(
                 }
             }
         )
+
+        if (aiExplainLoading || aiExplainText != null || aiExplainError != null) {
+            AlertDialog(
+                onDismissRequest = onDismissAiExplain,
+                icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                title = { Text("AI Explain & Deobfuscate") },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (aiExplainLoading && aiExplainText.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Text("Analyzing code & symbols…", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        aiExplainError?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        aiExplainText?.takeIf { it.isNotBlank() }?.let { explanation ->
+                            Text(explanation, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
+                confirmButton = {
+                    if (!aiExplainText.isNullOrBlank()) {
+                        TextButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("ByteLab AI Analysis", aiExplainText))
+                                onCopiedMessage("AI analysis copied")
+                            }
+                        ) { Text("Copy") }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismissAiExplain) { Text("Close") }
+                }
+            )
+        }
 
         // Image / Raw Hex mode switcher when viewing an extracted image asset
         if (hasImageFile) {
@@ -624,7 +718,7 @@ fun CodeInspectorScreen(
                             ) {
                                 Text(
                                     text = (idx + 1).toString().padStart(4, ' '),
-                                    fontFamily = JetBrainsMonoFamily,
+                                    fontFamily = codeFontFamily,
                                     fontSize = (fontSizeSp - 1f).coerceAtLeast(8.5f).sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                     modifier = Modifier.width(38.dp)
@@ -632,7 +726,7 @@ fun CodeInspectorScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = styled,
-                                    fontFamily = JetBrainsMonoFamily,
+                                    fontFamily = codeFontFamily,
                                     fontSize = fontSizeSp.sp,
                                     lineHeight = (fontSizeSp * 1.42f).sp,
                                     color = SyntaxHighlighter.defaultLineColor(dark),

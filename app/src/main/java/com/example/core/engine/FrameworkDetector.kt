@@ -26,7 +26,8 @@ class FrameworkDetector(
         rustBinaryCount: Int = 0,
         fileExt: String = "",
         isTauri: Boolean = false,
-        tauriVersionLabel: String? = null
+        tauriVersionLabel: String? = null,
+        wasmCount: Int = 0
     ): FrameworkDetectionResult {
         val scores = LinkedHashMap<String, Float>()
         val evidence = ArrayList<String>()
@@ -46,6 +47,11 @@ class FrameworkDetector(
             val label = tauriVersionLabel?.takeIf { it.isNotBlank() } ?: "Tauri (Rust + WebView)"
             scores[label] = 0.98f
             evidence.add("Tauri application structure / runtime markers verified")
+        }
+
+        if (wasmCount > 0) {
+            scores["WebAssembly Module (WASM)"] = 0.95f
+            evidence.add("$wasmCount .wasm binary module(s) detected for WAT/pseudocode lifting")
         }
 
         if (isSwf || signals.swfEntries.isNotEmpty()) {

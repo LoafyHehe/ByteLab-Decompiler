@@ -52,6 +52,7 @@ enum class BackendType(val id: String, val displayName: String, val fileExtensio
     FLASH("flash", "ActionScript (SWF)", "as"),
     ELECTRON("electron", "Electron (ASAR)", "js"),
     TAURI("tauri", "Tauri (Rust + Web)", "json"),
+    WASM("wasm", "WebAssembly (WASM)", "wat"),
     IOS_MACH_O("ios_macho", "iOS / Mach-O", "swift"),
     RAW_INFO("raw", "Inspector / Hex", "txt")
 }
@@ -96,6 +97,7 @@ enum class NodeKind(val label: String) {
     ELECTRON_FILE("Electron File"),
     TAURI_FILE("Tauri Asset"),
     TAURI_CONFIG("Tauri Config"),
+    WASM_MODULE("WASM Module"),
     IOS_BINARY("Mach-O Binary"),
     IOS_SYMBOL("iOS Class"),
     PLIST("Info.plist"),

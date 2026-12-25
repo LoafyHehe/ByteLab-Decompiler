@@ -24,7 +24,8 @@ class LanguageDetector {
         isAsar: Boolean = false,
         goBinaryCount: Int = 0,
         rustBinaryCount: Int = 0,
-        isTauri: Boolean = false
+        isTauri: Boolean = false,
+        wasmCount: Int = 0
     ): LanguageDetectionResult {
         val scores = LinkedHashMap<String, Float>()
         val evidence = ArrayList<String>()
@@ -107,6 +108,11 @@ class LanguageDetector {
         if (isTauri) {
             scores["Rust + Web (Tauri)"] = 0.96f
             evidence.add("Tauri v1/v2 desktop/web bundle or Rust+WRY runtime markers detected")
+        }
+
+        if (wasmCount > 0) {
+            scores["WebAssembly (WASM)"] = 0.95f
+            evidence.add("$wasmCount WebAssembly (.wasm) binary module(s) decoded")
         }
 
         if (signals.isIosIpa || iosSwiftCount > 0 || iosObjcCount > 0) {

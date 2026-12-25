@@ -13,8 +13,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.core.engine.BackendType
+import com.example.core.engine.CodeFontChoice
+import com.example.core.engine.CustomThemePreset
+import com.example.core.engine.HolidayThemePolicy
+import com.example.core.engine.ThemePresetCodec
 import com.example.core.security.ScanSensitivity
-import com.example.core.updater.GitHubUpdateManager
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -102,7 +105,7 @@ enum class ByteLabAccentColor(
 @Serializable
 enum class UiInterfaceMode(val label: String, val subtitle: String) {
     CLASSIC("Classic Interface", "Traditional multi-tab file explorer and workbench layout"),
-    EXPERIMENTAL("New Interface (Experimental)", "Modern rounded reverse-engineering workspace with floating dock")
+    EXPERIMENTAL("ByteLab Workspace", "Modern rounded reverse-engineering workspace with floating dock")
 }
 
 @Serializable
@@ -116,61 +119,95 @@ enum class ThemeDisplayMode(val label: String) {
 data class AppUiConfig(
     val themeMode: ThemeDisplayMode = ThemeDisplayMode.DARK,
     val accentColor: ByteLabAccentColor = ByteLabAccentColor.CRIMSON_RED,
-    val interfaceMode: UiInterfaceMode = UiInterfaceMode.CLASSIC,
-    val interfaceModeManuallyChosen: Boolean = false,
+    val customPrimaryHex: String? = null,
+    val customHeroStartHex: String? = null,
+    val customHeroEndHex: String? = null,
+    val interfaceMode: UiInterfaceMode = UiInterfaceMode.EXPERIMENTAL,
+    val interfaceModeManuallyChosen: Boolean = true,
     val fileSizeUnit: String = "AUTO",
     val compactDensity: Boolean = false,
     val autoMalwareScan: Boolean = true,
     val scanSensitivity: ScanSensitivity = ScanSensitivity.BALANCED,
     val preferredDecompiler: BackendType = BackendType.JAVA,
-    val maxAnalysisMemoryMb: Int = 512
-)
+    val maxAnalysisMemoryMb: Int = 512,
+    val christmasThemeEnabled: Boolean = true,
+    val christmasSnowEnabled: Boolean = true,
+    val christmasLightsEnabled: Boolean = true,
+    val pinnedProjectIds: Set<String> = emptySet(),
+    val recentFilePaths: List<String> = emptyList(),
+    val savedThemePresets: List<CustomThemePreset> = emptyList()
+) {
+    fun isChristmasActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        christmasThemeEnabled && HolidayThemePolicy.isChristmasSeasonAvailable(nowEpochMs)
+}
 
 object AppUiPreferences {
     private const val PREFS_NAME = "bytelab_ui_prefs_v2"
     private const val KEY_CONFIG = "app_ui_config_json"
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     /**
-     * In version 0.0.1 the redesigned interface is optional (default Classic);
-     * starting with version 0.0.2+, Experimental becomes the default unless manually overridden.
+     * Starting in v0.0.2, the modern ByteLab workspace is permanently selected.
      */
-    fun defaultInterfaceForVersion(versionName: String): UiInterfaceMode {
-        return if (GitHubUpdateManager.compareSemVer(versionName, "0.0.2") >= 0) {
-            UiInterfaceMode.EXPERIMENTAL
-        } else {
-            UiInterfaceMode.CLASSIC
-        }
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun defaultInterfaceForVersion(versionName: String): UiInterfaceMode = UiInterfaceMode.EXPERIMENTAL
 
     fun load(context: Context, versionName: String): AppUiConfig {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_CONFIG, null)
         val parsed = raw?.let { runCatching { json.decodeFromString<AppUiConfig>(it) }.getOrNull() }
-        val base = parsed ?: AppUiConfig(interfaceMode = defaultInterfaceForVersion(versionName))
-        return if (!base.interfaceModeManuallyChosen) {
-            base.copy(interfaceMode = defaultInterfaceForVersion(versionName))
-        } else {
-            base
-        }
+        val base = parsed ?: AppUiConfig()
+        // v0.0.2+: enforce new UI unconditionally; cannot switch back to legacy interface
+        return base.copy(
+            interfaceMode = UiInterfaceMode.EXPERIMENTAL,
+            interfaceModeManuallyChosen = true
+        )
     }
 
     fun save(context: Context, config: AppUiConfig) {
+        val locked = config.copy(
+            interfaceMode = UiInterfaceMode.EXPERIMENTAL,
+            interfaceModeManuallyChosen = true
+        )
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_CONFIG, json.encodeToString(config))
+            .putString(KEY_CONFIG, json.encodeToString(locked))
             .apply()
     }
 }
 
+data class ChristmasVisualConfig(
+    val active: Boolean = false,
+    val snowEnabled: Boolean = true,
+    val lightsEnabled: Boolean = true
+)
+
 val LocalIsDarkTheme = staticCompositionLocalOf { true }
 val LocalAccentColor = staticCompositionLocalOf { ByteLabAccentColor.CRIMSON_RED }
+val LocalCustomAccentHex = staticCompositionLocalOf<String?> { null }
+val LocalHeroGradientColors = staticCompositionLocalOf<Pair<Color, Color>?> { null }
+val LocalChristmasConfig = staticCompositionLocalOf { ChristmasVisualConfig() }
+val LocalCodeFontChoice = staticCompositionLocalOf { CodeFontChoice.JETBRAINS_MONO }
 
 fun buildByteLabColorScheme(
     darkTheme: Boolean,
-    accent: ByteLabAccentColor
+    accent: ByteLabAccentColor,
+    customPrimaryHex: String? = null,
+    christmasActive: Boolean = false
 ): ColorScheme {
-    val primary = Color(if (darkTheme) accent.primaryDark else accent.primaryLight)
-    val primaryContainer = Color(if (darkTheme) accent.containerDark else accent.containerLight)
+    val customPrimary = customPrimaryHex?.let { hex ->
+        ThemePresetCodec.normalizeHexColor(hex)?.let { Color(ThemePresetCodec.parseColorLong(it)) }
+    }
+    val primary = customPrimary ?: Color(if (darkTheme) accent.primaryDark else accent.primaryLight)
+    val primaryContainer = if (customPrimary != null) {
+        customPrimary.copy(alpha = if (darkTheme) 0.22f else 0.14f)
+    } else {
+        Color(if (darkTheme) accent.containerDark else accent.containerLight)
+    }
+    val festiveTertiary = if (christmasActive) {
+        if (darkTheme) Color(0xFF34D399) else Color(0xFF0B7A4B)
+    } else {
+        if (darkTheme) ProvenanceEmeraldDark else ProvenanceEmerald
+    }
     return if (darkTheme) {
         darkColorScheme(
             primary = primary,
@@ -181,10 +218,10 @@ fun buildByteLabColorScheme(
             onSecondary = Color.White,
             secondaryContainer = primaryContainer,
             onSecondaryContainer = TextPrimaryDark,
-            tertiary = ProvenanceEmeraldDark,
+            tertiary = festiveTertiary,
             onTertiary = ObsidianCanvas,
             tertiaryContainer = ProvenanceEmeraldContainer,
-            onTertiaryContainer = ProvenanceEmeraldDark,
+            onTertiaryContainer = festiveTertiary,
             background = ObsidianCanvas,
             onBackground = TextPrimaryDark,
             surface = SlateSurface,
@@ -213,10 +250,10 @@ fun buildByteLabColorScheme(
             onSecondary = Color.White,
             secondaryContainer = primaryContainer,
             onSecondaryContainer = CxTextPrimary,
-            tertiary = ProvenanceEmerald,
+            tertiary = festiveTertiary,
             onTertiary = Color.White,
             tertiaryContainer = LightEmeraldContainer,
-            onTertiaryContainer = ProvenanceEmerald,
+            onTertiaryContainer = festiveTertiary,
             background = CxCanvas,
             onBackground = CxTextPrimary,
             surface = CxCanvas,
@@ -249,12 +286,35 @@ private val ByteLabShapes = Shapes(
 fun ByteLabTheme(
     darkTheme: Boolean = true,
     accentColor: ByteLabAccentColor = ByteLabAccentColor.CRIMSON_RED,
+    customPrimaryHex: String? = null,
+    customHeroStartHex: String? = null,
+    customHeroEndHex: String? = null,
+    christmasConfig: ChristmasVisualConfig = ChristmasVisualConfig(),
+    codeFontChoice: CodeFontChoice = CodeFontChoice.JETBRAINS_MONO,
     content: @Composable () -> Unit
 ) {
-    val scheme = buildByteLabColorScheme(darkTheme = darkTheme, accent = accentColor)
+    val scheme = buildByteLabColorScheme(
+        darkTheme = darkTheme,
+        accent = accentColor,
+        customPrimaryHex = customPrimaryHex,
+        christmasActive = christmasConfig.active
+    )
+    val heroOverride = if (customHeroStartHex != null && customHeroEndHex != null) {
+        Color(ThemePresetCodec.parseColorLong(customHeroStartHex, accentColor.heroStartLight)) to
+            Color(ThemePresetCodec.parseColorLong(customHeroEndHex, accentColor.heroEndLight))
+    } else if (customPrimaryHex != null) {
+        val c = scheme.primary
+        c.copy(alpha = 0.92f) to c
+    } else {
+        null
+    }
     CompositionLocalProvider(
         LocalIsDarkTheme provides darkTheme,
-        LocalAccentColor provides accentColor
+        LocalAccentColor provides accentColor,
+        LocalCustomAccentHex provides customPrimaryHex,
+        LocalHeroGradientColors provides heroOverride,
+        LocalChristmasConfig provides christmasConfig,
+        LocalCodeFontChoice provides codeFontChoice
     ) {
         MaterialTheme(
             colorScheme = scheme,

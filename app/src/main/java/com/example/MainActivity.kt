@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,8 +36,19 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,30 +96,37 @@ import com.example.core.engine.apps.InstalledAppEntry
 import com.example.core.updater.GitHubReleaseInfo
 import com.example.core.updater.GitHubUpdateManager
 import com.example.core.ai.configureAppCheck
+import com.example.ui.components.ChristmasSnowOverlay
 import com.example.ui.screens.AiVoiceChatScreen
+import com.example.ui.screens.CallGraphAndXrefScreen
 import com.example.ui.screens.CodeConsoleScreen
 import com.example.ui.screens.CodeInspectorScreen
+import com.example.ui.screens.CommandPaletteDialog
+import com.example.ui.screens.CommandPaletteEntry
 import com.example.ui.screens.CorpusMemoryScreen
 import com.example.ui.screens.DevToolsInspectorScreen
 import com.example.ui.screens.DeviceFileExplorerScreen
+import com.example.ui.screens.DiffAndPackageScreen
 import com.example.ui.screens.ExperimentalWorkbenchScreen
 import com.example.ui.screens.ExplorerScreen
+import com.example.ui.screens.GameAndBatchScreen
 import com.example.ui.screens.InstalledAppsScreen
 import com.example.ui.screens.MalwareAnalysisScreen
 import com.example.ui.screens.MediaViewerScreen
+import com.example.ui.screens.ProjectToolsAndRepackScreen
 import com.example.ui.screens.PromptCompactorScreen
 import com.example.ui.screens.SandboxSecurityScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StorageAnalyzerScreen
+import com.example.ui.screens.ThemePresetStudioScreen
 import com.example.ui.screens.VmManagerScreen
-import com.example.ui.screens.WorkbenchScreen
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.AppUiConfig
 import com.example.ui.theme.ByteLabTheme
+import com.example.ui.theme.ChristmasVisualConfig
 import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.theme.ThemeDisplayMode
-import com.example.ui.theme.UiInterfaceMode
 import com.example.ui.viewmodel.AiWorkspaceViewModel
 import com.example.ui.viewmodel.ByteLabViewModel
 import com.example.ui.viewmodel.ExplorerFilter
@@ -131,6 +150,11 @@ import kotlinx.serialization.Serializable
 @Serializable data object RouteCodeConsole
 @Serializable data object RouteDevToolsInspector
 @Serializable data object RouteVmManager
+@Serializable data object RouteDiffViewer
+@Serializable data object RouteCallGraph
+@Serializable data class RouteGameAndBatch(val initialTab: Int = 0)
+@Serializable data class RouteProjectTools(val initialTab: Int = 0)
+@Serializable data object RouteThemeStudio
 
 class MainActivity : ComponentActivity() {
     private val viewModel: ByteLabViewModel by viewModels()
@@ -142,16 +166,27 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val appUiConfig by viewModel.appUiConfig.collectAsStateWithLifecycle()
+            val codeEditorSettings by viewModel.codeEditorSettings.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = when (appUiConfig.themeMode) {
                 ThemeDisplayMode.DARK -> true
                 ThemeDisplayMode.LIGHT -> false
                 ThemeDisplayMode.SYSTEM -> systemDark
             }
+            val christmasConfig = ChristmasVisualConfig(
+                active = appUiConfig.isChristmasActive(),
+                snowEnabled = appUiConfig.christmasSnowEnabled,
+                lightsEnabled = appUiConfig.christmasLightsEnabled
+            )
 
             ByteLabTheme(
                 darkTheme = isDarkTheme,
-                accentColor = appUiConfig.accentColor
+                accentColor = appUiConfig.accentColor,
+                customPrimaryHex = appUiConfig.customPrimaryHex,
+                customHeroStartHex = appUiConfig.customHeroStartHex,
+                customHeroEndHex = appUiConfig.customHeroEndHex,
+                christmasConfig = christmasConfig,
+                codeFontChoice = codeEditorSettings.fontChoice
             ) {
                 ByteLabRoot(
                     viewModel = viewModel,
@@ -177,12 +212,12 @@ private fun ByteLabRoot(
     val isHome = currentDest == null || currentDest.hasRoute(RouteWorkbench::class)
     val fileSizeUnit = uiConfig.fileSizeUnit
 
-    // Keep status & navigation bar icons crisp for Classic gradient hero vs Experimental/secondary screens
+    // Keep status & navigation bar icons crisp
     val view = LocalView.current
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = if (isHome && uiConfig.interfaceMode == UiInterfaceMode.CLASSIC) false else !isDarkTheme
+        controller.isAppearanceLightStatusBars = !isDarkTheme
         controller.isAppearanceLightNavigationBars = !isDarkTheme
     }
 
@@ -237,6 +272,29 @@ private fun ByteLabRoot(
     val updateSettings by viewModel.updateSettings.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val updateHistory by viewModel.updateHistory.collectAsStateWithLifecycle()
+    val aiExplainText by viewModel.aiExplainText.collectAsStateWithLifecycle()
+    val aiExplainLoading by viewModel.aiExplainLoading.collectAsStateWithLifecycle()
+    val aiExplainError by viewModel.aiExplainError.collectAsStateWithLifecycle()
+    val diffLeftTitle by viewModel.diffLeftTitle.collectAsStateWithLifecycle()
+    val diffRightTitle by viewModel.diffRightTitle.collectAsStateWithLifecycle()
+    val diffLeftText by viewModel.diffLeftText.collectAsStateWithLifecycle()
+    val diffRightText by viewModel.diffRightText.collectAsStateWithLifecycle()
+    val sideBySideDiffResult by viewModel.sideBySideDiffResult.collectAsStateWithLifecycle()
+    val packageDiffReport by viewModel.packageDiffReport.collectAsStateWithLifecycle()
+    val isDiffRunning by viewModel.isDiffRunning.collectAsStateWithLifecycle()
+    val callGraphResult by viewModel.callGraphResult.collectAsStateWithLifecycle()
+    val nativeXrefReport by viewModel.nativeXrefReport.collectAsStateWithLifecycle()
+    val isAnalyzingCallGraph by viewModel.isAnalyzingCallGraph.collectAsStateWithLifecycle()
+    val gameAssetCatalog by viewModel.gameAssetCatalog.collectAsStateWithLifecycle()
+    val isInspectingAssets by viewModel.isInspectingAssets.collectAsStateWithLifecycle()
+    val batchQueue by viewModel.batchQueue.collectAsStateWithLifecycle()
+    val isBatchRunning by viewModel.isBatchRunning.collectAsStateWithLifecycle()
+    val regexReport by viewModel.regexReport.collectAsStateWithLifecycle()
+    val dependencyGroups by viewModel.dependencyGroups.collectAsStateWithLifecycle()
+    val extractedIndicators by viewModel.extractedIndicators.collectAsStateWithLifecycle()
+    val isRunningProjectTool by viewModel.isRunningProjectTool.collectAsStateWithLifecycle()
+    val repackResult by viewModel.repackResult.collectAsStateWithLifecycle()
+    val isRepacking by viewModel.isRepacking.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -252,8 +310,11 @@ private fun ByteLabRoot(
 
     var pendingCrashReport by remember { mutableStateOf(CrashReporter.readLastCrash(context)) }
     var showRuntimeDialog by remember { mutableStateOf(false) }
+    var commandPaletteOpen by remember { mutableStateOf(false) }
     var pendingSaveApp by remember { mutableStateOf<Pair<InstalledAppEntry, Boolean>?>(null) }
     var pendingExportUpdatePath by remember { mutableStateOf<String?>(null) }
+    var pendingLeftDiffUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingRightDiffUri by remember { mutableStateOf<Uri?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -305,6 +366,42 @@ private fun ByteLabRoot(
         pendingExportUpdatePath = null
         if (uri != null && stagedPath != null) {
             viewModel.exportVerifiedUpdateToUri(stagedPath, uri)
+        }
+    }
+
+    val pickLeftDiffLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            pendingLeftDiffUri = uri
+            if (pendingRightDiffUri != null) {
+                viewModel.compareTwoPackageUris(uri, pendingRightDiffUri)
+            }
+        }
+    }
+
+    val pickRightDiffLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            pendingRightDiffUri = uri
+            viewModel.compareTwoPackageUris(pendingLeftDiffUri, uri)
+        }
+    }
+
+    val batchEnqueueLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.enqueueBatchUris(uris)
+        }
+    }
+
+    val exportRepackedApkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportRepackedApkToUri(uri)
         }
     }
 
@@ -437,187 +534,117 @@ private fun ByteLabRoot(
                         pendingExportUpdatePath = path
                         exportUpdateApkLauncher.launch(rel.apkAsset?.name ?: "ByteLab-${rel.normalizedVersion}.apk")
                     }
-                    if (uiConfig.interfaceMode == UiInterfaceMode.EXPERIMENTAL) {
-                        ExperimentalWorkbenchScreen(
-                            projects = projects,
-                            activeProjectId = activeProjectId,
-                            memorySnapshot = memorySnapshot,
-                            progress = progress,
-                            runtimeReport = runtimeReport,
-                            shizukuStatus = shizukuStatus,
-                            activeScanReport = activeScanReport,
-                            updateState = updateState,
-                            fileSizeUnit = fileSizeUnit,
-                            onOpenDocumentClick = { openDocLauncher.launch(arrayOf("*/*")) },
-                            onInspectSelfClick = { viewModel.inspectSelfApk() },
-                            onSelectProject = { pid ->
-                                viewModel.selectProject(pid)
-                                navController.navigate(RouteExplorer) { launchSingleTop = true }
-                            },
-                            onDeleteProject = { viewModel.deleteProject(it) },
-                            onDismissProgress = { viewModel.dismissProgress() },
-                            onRefreshAll = {
-                                viewModel.refreshMemory()
-                                viewModel.refreshRuntimeStatus()
-                            },
-                            onOpenRuntimeDialog = { showRuntimeDialog = true },
-                            onOpenExplorer = { filter -> openExplorerWith(filter) },
-                            onOpenSearch = {
-                                ensureProjectSelected()
-                                navController.navigate(RouteSearch) { launchSingleTop = true }
-                            },
-                            onOpenCorpusMemory = {
-                                viewModel.refreshMemory()
-                                navController.navigate(RouteCorpus) { launchSingleTop = true }
-                            },
-                            onOpenSettings = {
-                                navController.navigate(RouteSettings) { launchSingleTop = true }
-                            },
-                            onClearCaches = { viewModel.clearCaches() },
-                            onOpenDeviceExplorer = {
-                                viewModel.openDeviceRoot()
-                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
-                            },
-                            onOpenDeviceCategory = { category ->
-                                viewModel.openDeviceCategory(category)
-                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
-                            },
-                            onOpenInstalledApps = {
-                                viewModel.loadInstalledApps()
-                                navController.navigate(RouteInstalledApps) { launchSingleTop = true }
-                            },
-                            onOpenStorageAnalyzer = {
-                                viewModel.analyzeDeviceStorage()
-                                navController.navigate(RouteStorageAnalyzer) { launchSingleTop = true }
-                            },
-                            onOpenMalwareAnalysis = {
-                                navController.navigate(RouteMalwareAnalysis()) { launchSingleTop = true }
-                            },
-                            onOpenSandboxSecurity = {
-                                navController.navigate(RouteSandboxSecurity) { launchSingleTop = true }
-                            },
-                            onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
-                            onDownloadUpdate = { viewModel.downloadAndVerifyUpdate(it) },
-                            onCancelDownload = { viewModel.cancelUpdateDownload() },
-                            onDismissUpdateBanner = { viewModel.dismissUpdateBanner(it) },
-                            onOpenReleasePage = onOpenReleasePage,
-                            onExportVerifiedApk = onExportApk,
-                            onOpenPromptCompactor = {
-                                navController.navigate(RoutePromptCompactor) { launchSingleTop = true }
-                            },
-                            onOpenAiVoiceChat = {
-                                navController.navigate(RouteAiVoiceChat) { launchSingleTop = true }
-                            },
-                            onOpenCodeConsole = {
-                                navController.navigate(RouteCodeConsole) { launchSingleTop = true }
-                            },
-                            onOpenDevToolsInspector = {
-                                ensureProjectSelected()
-                                navController.navigate(RouteDevToolsInspector) { launchSingleTop = true }
-                            },
-                            onOpenVmManager = {
-                                navController.navigate(RouteVmManager) { launchSingleTop = true }
-                            }
-                        )
-                    } else {
-                        WorkbenchScreen(
-                            projects = projects,
-                            activeProjectId = activeProjectId,
-                            memorySnapshot = memorySnapshot,
-                            progress = progress,
-                            runtimeReport = runtimeReport,
-                            shizukuStatus = shizukuStatus,
-                            fileSizeUnit = fileSizeUnit,
-                            onOpenDocumentClick = { openDocLauncher.launch(arrayOf("*/*")) },
-                            onInspectSelfClick = { viewModel.inspectSelfApk() },
-                            onSelectProject = { pid ->
-                                viewModel.selectProject(pid)
-                                navController.navigate(RouteExplorer) { launchSingleTop = true }
-                            },
-                            onDeleteProject = { viewModel.deleteProject(it) },
-                            onDismissProgress = { viewModel.dismissProgress() },
-                            onRefreshAll = {
-                                viewModel.refreshMemory()
-                                viewModel.refreshRuntimeStatus()
-                            },
-                            onOpenRuntimeDialog = { showRuntimeDialog = true },
-                            onRequestShizuku = { viewModel.requestShizukuPermission() },
-                            onOpenExplorer = { filter -> openExplorerWith(filter) },
-                            onOpenSearch = {
-                                ensureProjectSelected()
-                                navController.navigate(RouteSearch) { launchSingleTop = true }
-                            },
-                            onOpenCorpusMemory = {
-                                viewModel.refreshMemory()
-                                navController.navigate(RouteCorpus) { launchSingleTop = true }
-                            },
-                            onOpenSettings = {
-                                navController.navigate(RouteSettings) { launchSingleTop = true }
-                            },
-                            onClearCaches = { viewModel.clearCaches() },
-                            onSimulateTrim = { viewModel.simulateTrimMemory() },
-                            onExportActiveZip = {
-                                ensureProjectSelected()
-                                val targetName = (activeProject ?: projects.firstOrNull())?.displayName
-                                    ?.replace(Regex("[^A-Za-z0-9._-]"), "_") ?: "bytelab"
-                                createZipLauncher.launch("${targetName}_reconstructed.zip")
-                            },
-                            onOpenDeviceExplorer = {
-                                viewModel.openDeviceRoot()
-                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
-                            },
-                            onOpenDownloads = {
-                                viewModel.openDownloadsFolder()
-                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
-                            },
-                            onOpenDeviceCategory = { category ->
-                                viewModel.openDeviceCategory(category)
-                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
-                            },
-                            onOpenInstalledApps = {
-                                viewModel.loadInstalledApps()
-                                navController.navigate(RouteInstalledApps) { launchSingleTop = true }
-                            },
-                            onOpenLibrarySection = { section ->
-                                viewModel.openLibrarySection(section)
-                                navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
-                            },
-                            onOpenStorageAnalyzer = {
-                                viewModel.analyzeDeviceStorage()
-                                navController.navigate(RouteStorageAnalyzer) { launchSingleTop = true }
-                            },
-                            activeScanReport = activeScanReport,
-                            updateState = updateState,
-                            onOpenMalwareAnalysis = {
-                                navController.navigate(RouteMalwareAnalysis()) { launchSingleTop = true }
-                            },
-                            onOpenSandboxSecurity = {
-                                navController.navigate(RouteSandboxSecurity) { launchSingleTop = true }
-                            },
-                            onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
-                            onDownloadUpdate = { viewModel.downloadAndVerifyUpdate(it) },
-                            onCancelDownload = { viewModel.cancelUpdateDownload() },
-                            onDismissUpdateBanner = { viewModel.dismissUpdateBanner(it) },
-                            onOpenReleasePage = onOpenReleasePage,
-                            onExportVerifiedApk = onExportApk,
-                            onOpenPromptCompactor = {
-                                navController.navigate(RoutePromptCompactor) { launchSingleTop = true }
-                            },
-                            onOpenAiVoiceChat = {
-                                navController.navigate(RouteAiVoiceChat) { launchSingleTop = true }
-                            },
-                            onOpenCodeConsole = {
-                                navController.navigate(RouteCodeConsole) { launchSingleTop = true }
-                            },
-                            onOpenDevToolsInspector = {
-                                ensureProjectSelected()
-                                navController.navigate(RouteDevToolsInspector) { launchSingleTop = true }
-                            },
-                            onOpenVmManager = {
-                                navController.navigate(RouteVmManager) { launchSingleTop = true }
-                            }
-                        )
-                    }
+                    ExperimentalWorkbenchScreen(
+                        projects = projects,
+                        activeProjectId = activeProjectId,
+                        memorySnapshot = memorySnapshot,
+                        progress = progress,
+                        runtimeReport = runtimeReport,
+                        shizukuStatus = shizukuStatus,
+                        activeScanReport = activeScanReport,
+                        updateState = updateState,
+                        fileSizeUnit = fileSizeUnit,
+                        pinnedProjectIds = uiConfig.pinnedProjectIds,
+                        recentFiles = uiConfig.recentFilePaths,
+                        onOpenDocumentClick = { openDocLauncher.launch(arrayOf("*/*")) },
+                        onInspectSelfClick = { viewModel.inspectSelfApk() },
+                        onSelectProject = { pid ->
+                            viewModel.selectProject(pid)
+                            navController.navigate(RouteExplorer) { launchSingleTop = true }
+                        },
+                        onTogglePinProject = { viewModel.togglePinProject(it) },
+                        onDeleteProject = { viewModel.deleteProject(it) },
+                        onDismissProgress = { viewModel.dismissProgress() },
+                        onRefreshAll = {
+                            viewModel.refreshMemory()
+                            viewModel.refreshRuntimeStatus()
+                        },
+                        onOpenRuntimeDialog = { showRuntimeDialog = true },
+                        onOpenCommandPalette = { commandPaletteOpen = true },
+                        onOpenExplorer = { filter -> openExplorerWith(filter) },
+                        onOpenSearch = {
+                            ensureProjectSelected()
+                            navController.navigate(RouteSearch) { launchSingleTop = true }
+                        },
+                        onOpenCorpusMemory = {
+                            viewModel.refreshMemory()
+                            navController.navigate(RouteCorpus) { launchSingleTop = true }
+                        },
+                        onOpenSettings = {
+                            navController.navigate(RouteSettings) { launchSingleTop = true }
+                        },
+                        onClearCaches = { viewModel.clearCaches() },
+                        onOpenDeviceExplorer = {
+                            viewModel.openDeviceRoot()
+                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                        },
+                        onOpenDeviceCategory = { category ->
+                            viewModel.openDeviceCategory(category)
+                            navController.navigate(RouteDeviceFiles) { launchSingleTop = true }
+                        },
+                        onOpenInstalledApps = {
+                            viewModel.loadInstalledApps()
+                            navController.navigate(RouteInstalledApps) { launchSingleTop = true }
+                        },
+                        onOpenStorageAnalyzer = {
+                            viewModel.analyzeDeviceStorage()
+                            navController.navigate(RouteStorageAnalyzer) { launchSingleTop = true }
+                        },
+                        onOpenMalwareAnalysis = {
+                            navController.navigate(RouteMalwareAnalysis()) { launchSingleTop = true }
+                        },
+                        onOpenSandboxSecurity = {
+                            navController.navigate(RouteSandboxSecurity) { launchSingleTop = true }
+                        },
+                        onCheckUpdates = { viewModel.checkForUpdates(manual = true) },
+                        onDownloadUpdate = { viewModel.downloadAndVerifyUpdate(it) },
+                        onCancelDownload = { viewModel.cancelUpdateDownload() },
+                        onDismissUpdateBanner = { viewModel.dismissUpdateBanner(it) },
+                        onOpenReleasePage = onOpenReleasePage,
+                        onExportVerifiedApk = onExportApk,
+                        onOpenPromptCompactor = {
+                            navController.navigate(RoutePromptCompactor) { launchSingleTop = true }
+                        },
+                        onOpenAiVoiceChat = {
+                            navController.navigate(RouteAiVoiceChat) { launchSingleTop = true }
+                        },
+                        onOpenCodeConsole = {
+                            navController.navigate(RouteCodeConsole) { launchSingleTop = true }
+                        },
+                        onOpenDevToolsInspector = {
+                            ensureProjectSelected()
+                            navController.navigate(RouteDevToolsInspector) { launchSingleTop = true }
+                        },
+                        onOpenVmManager = {
+                            navController.navigate(RouteVmManager) { launchSingleTop = true }
+                        },
+                        onOpenDiffViewer = {
+                            navController.navigate(RouteDiffViewer) { launchSingleTop = true }
+                        },
+                        onOpenCallGraph = {
+                            ensureProjectSelected()
+                            navController.navigate(RouteCallGraph) { launchSingleTop = true }
+                        },
+                        onOpenGameAssets = {
+                            ensureProjectSelected()
+                            navController.navigate(RouteGameAndBatch(0)) { launchSingleTop = true }
+                        },
+                        onOpenBatchQueue = {
+                            navController.navigate(RouteGameAndBatch(1)) { launchSingleTop = true }
+                        },
+                        onOpenProjectTools = { tab ->
+                            ensureProjectSelected()
+                            navController.navigate(RouteProjectTools(tab)) { launchSingleTop = true }
+                        },
+                        onOpenThemeStudio = {
+                            navController.navigate(RouteThemeStudio) { launchSingleTop = true }
+                        },
+                        onOpenRecentFile = { label ->
+                            ensureProjectSelected()
+                            viewModel.onSearchQueryChanged(label.substringBefore(" ("))
+                            navController.navigate(RouteSearch) { launchSingleTop = true }
+                        }
+                    )
                 }
 
                 composable<RouteDeviceFiles> {
@@ -905,6 +932,9 @@ private fun ByteLabRoot(
                         onSelectInterfaceMode = { viewModel.setInterfaceMode(it) },
                         onCycleFileSizeUnit = { viewModel.cycleFileSizeUnit() },
                         onUpdateEditorSettings = { viewModel.updateCodeEditorSettings(it) },
+                        onOpenThemeStudio = {
+                            navController.navigate(RouteThemeStudio) { launchSingleTop = true }
+                        },
                         onUpdateSandboxConfig = { viewModel.updateSandboxConfig(it) },
                         onOpenMalwareAnalysis = { tab ->
                             navController.navigate(RouteMalwareAnalysis(initialTab = tab)) { launchSingleTop = true }
@@ -1001,6 +1031,17 @@ private fun ByteLabRoot(
                             scope.launch { snackbarHostState.showSnackbar(msg) }
                         },
                         onReleaseDecompiler = { viewModel.releaseInspectorDecompiler() },
+                        aiExplainText = aiExplainText,
+                        aiExplainLoading = aiExplainLoading,
+                        aiExplainError = aiExplainError,
+                        onTriggerAiExplain = { fileName, backendName, code ->
+                            viewModel.explainCodeWithAi(fileName, backendName, code)
+                        },
+                        onDismissAiExplain = { viewModel.dismissAiExplain() },
+                        onCompareInDiff = { title, code ->
+                            viewModel.stageInspectorIntoDiff(title, code)
+                            navController.navigate(RouteDiffViewer) { launchSingleTop = true }
+                        },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
@@ -1052,7 +1093,227 @@ private fun ByteLabRoot(
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
+
+                composable<RouteDiffViewer> {
+                    DiffAndPackageScreen(
+                        leftTitle = diffLeftTitle,
+                        rightTitle = diffRightTitle,
+                        leftText = diffLeftText,
+                        rightText = diffRightText,
+                        sideBySideResult = sideBySideDiffResult,
+                        packageReport = packageDiffReport,
+                        isDiffRunning = isDiffRunning,
+                        hasActiveProject = activeProjectId != null,
+                        onUpdateInputs = { lt, lx, rt, rx ->
+                            viewModel.updateSideBySideDiffInputs(lt, lx, rt, rx)
+                        },
+                        onPickLeftArchive = { pickLeftDiffLauncher.launch(arrayOf("*/*")) },
+                        onPickRightArchive = { pickRightDiffLauncher.launch(arrayOf("*/*")) },
+                        onInspectEntryDiff = { entryPath ->
+                            viewModel.loadPackageEntryIntoSplitDiff(entryPath)
+                        },
+                        onBack = { navController.popBackStack() },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteCallGraph> {
+                    CallGraphAndXrefScreen(
+                        activeProjectName = activeProject?.displayName,
+                        callGraph = callGraphResult,
+                        nativeXref = nativeXrefReport,
+                        isLoading = isAnalyzingCallGraph,
+                        onLoadCallGraph = { viewModel.loadCallGraphForActiveProject() },
+                        onLoadNativeXref = { viewModel.analyzeNativeXrefsForActiveProject() },
+                        onBack = { navController.popBackStack() },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteGameAndBatch> { entry ->
+                    val args = entry.toRoute<RouteGameAndBatch>()
+                    GameAndBatchScreen(
+                        initialTab = args.initialTab,
+                        activeProjectName = activeProject?.displayName,
+                        assetCatalog = gameAssetCatalog,
+                        isInspectingAssets = isInspectingAssets,
+                        batchQueue = batchQueue,
+                        isBatchRunning = isBatchRunning,
+                        onScanAssets = { viewModel.scanActiveProjectGameAssets() },
+                        onEnqueueMultipleFiles = { batchEnqueueLauncher.launch(arrayOf("*/*")) },
+                        onClearCompletedBatch = { viewModel.clearCompletedBatchItems() },
+                        onOpenBatchResult = { pid ->
+                            viewModel.selectProject(pid)
+                            navController.navigate(RouteExplorer) { launchSingleTop = true }
+                        },
+                        onBack = { navController.popBackStack() },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteProjectTools> { entry ->
+                    val args = entry.toRoute<RouteProjectTools>()
+                    ProjectToolsAndRepackScreen(
+                        initialTab = args.initialTab,
+                        activeProjectName = activeProject?.displayName,
+                        isRunningTool = isRunningProjectTool,
+                        regexReport = regexReport,
+                        dependencyGroups = dependencyGroups,
+                        extractedIndicators = extractedIndicators,
+                        repackResult = repackResult,
+                        isRepacking = isRepacking,
+                        onRunRegexSearch = { pattern, replacement, ignoreCase ->
+                            viewModel.runProjectRegexSearch(pattern, replacement, ignoreCase)
+                        },
+                        onLoadDependencies = { viewModel.loadProjectDependencies() },
+                        onExtractEndpoints = { viewModel.extractActiveProjectEndpointsAndSecrets() },
+                        onRunRepackSign = { patchPath, patchText ->
+                            viewModel.runRepackAndDebugSign(patchPath, patchText)
+                        },
+                        onExportSignedApk = { suggestedName ->
+                            exportRepackedApkLauncher.launch(suggestedName)
+                        },
+                        onBack = { navController.popBackStack() },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
+
+                composable<RouteThemeStudio> {
+                    ThemePresetStudioScreen(
+                        uiConfig = uiConfig,
+                        editorSettings = codeEditorSettings,
+                        onApplyPreset = { viewModel.applyThemePreset(it) },
+                        onSavePreset = { viewModel.saveCustomThemePreset(it) },
+                        onDeletePreset = { viewModel.deleteCustomThemePreset(it) },
+                        onImportPresetJson = { viewModel.importThemePresetJson(it) },
+                        onShowMessage = { msg ->
+                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                        },
+                        onBack = { navController.popBackStack() },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    )
+                }
             }
+
+            if (commandPaletteOpen) {
+                val paletteActions = remember(activeProjectId, activeProject?.displayName) {
+                    listOf(
+                        CommandPaletteEntry(
+                            id = "tool_diff",
+                            title = "Diff & APK Compare",
+                            subtitle = "Split-screen text diff & package version diff",
+                            category = "Tool",
+                            icon = Icons.Rounded.CompareArrows
+                        ) { navController.navigate(RouteDiffViewer) { launchSingleTop = true } },
+                        CommandPaletteEntry(
+                            id = "tool_callgraph",
+                            title = "Call Graph & Native Xrefs",
+                            subtitle = "Explore method edges & ELF/PE cross-references",
+                            category = "Tool",
+                            icon = Icons.Rounded.AccountTree
+                        ) {
+                            ensureProjectSelected()
+                            navController.navigate(RouteCallGraph) { launchSingleTop = true }
+                        },
+                        CommandPaletteEntry(
+                            id = "tool_game",
+                            title = "Game Asset Browser",
+                            subtitle = "Inspect UnityFS, IL2CPP metadata & Godot PCK",
+                            category = "Tool",
+                            icon = Icons.Rounded.SportsEsports
+                        ) {
+                            ensureProjectSelected()
+                            navController.navigate(RouteGameAndBatch(0)) { launchSingleTop = true }
+                        },
+                        CommandPaletteEntry(
+                            id = "tool_batch",
+                            title = "Batch Decompile Queue",
+                            subtitle = "Queue multiple binaries sequentially",
+                            category = "Tool",
+                            icon = Icons.Rounded.Archive
+                        ) { navController.navigate(RouteGameAndBatch(1)) { launchSingleTop = true } },
+                        CommandPaletteEntry(
+                            id = "tool_regex",
+                            title = "Regex Find & Replace",
+                            subtitle = "Search & preview regex replacements across files",
+                            category = "Tool",
+                            icon = Icons.Rounded.FindReplace
+                        ) {
+                            ensureProjectSelected()
+                            navController.navigate(RouteProjectTools(0)) { launchSingleTop = true }
+                        },
+                        CommandPaletteEntry(
+                            id = "tool_secrets",
+                            title = "Endpoints & Secret Extractor",
+                            subtitle = "Extract URLs, WebSockets, IPv4 & API keys",
+                            category = "Tool",
+                            icon = Icons.Rounded.VpnKey
+                        ) {
+                            ensureProjectSelected()
+                            navController.navigate(RouteProjectTools(2)) { launchSingleTop = true }
+                        },
+                        CommandPaletteEntry(
+                            id = "tool_repack",
+                            title = "APK Repack & Debug Signer",
+                            subtitle = "Patch entries, repack & sign with PKCS#7 debug cert",
+                            category = "Tool",
+                            icon = Icons.Rounded.Build
+                        ) {
+                            ensureProjectSelected()
+                            navController.navigate(RouteProjectTools(3)) { launchSingleTop = true }
+                        },
+                        CommandPaletteEntry(
+                            id = "tool_theme",
+                            title = "Theme & Preset Studio",
+                            subtitle = "Custom accent hex, code fonts & JSON presets",
+                            category = "Tool",
+                            icon = Icons.Rounded.Palette
+                        ) { navController.navigate(RouteThemeStudio) { launchSingleTop = true } },
+                        CommandPaletteEntry(
+                            id = "tool_console",
+                            title = "Code Console",
+                            subtitle = "Execute supported languages & view stdout/stderr",
+                            category = "Tool",
+                            icon = Icons.Rounded.Terminal
+                        ) { navController.navigate(RouteCodeConsole) { launchSingleTop = true } },
+                        CommandPaletteEntry(
+                            id = "tool_vm",
+                            title = "VM Lab",
+                            subtitle = "Manage virtual machines & ISO images",
+                            category = "Tool",
+                            icon = Icons.Rounded.Computer
+                        ) { navController.navigate(RouteVmManager) { launchSingleTop = true } },
+                        CommandPaletteEntry(
+                            id = "tool_settings",
+                            title = "Settings",
+                            subtitle = "Appearance, Holiday theme, security & updater",
+                            category = "Tool",
+                            icon = Icons.Rounded.Settings
+                        ) { navController.navigate(RouteSettings) { launchSingleTop = true } }
+                    )
+                }
+                CommandPaletteDialog(
+                    projects = projects,
+                    pinnedProjectIds = uiConfig.pinnedProjectIds,
+                    recentFiles = uiConfig.recentFilePaths,
+                    toolActions = paletteActions,
+                    onSelectProject = { pid ->
+                        viewModel.selectProject(pid)
+                        navController.navigate(RouteExplorer) { launchSingleTop = true }
+                    },
+                    onOpenSymbolSearch = { queryText ->
+                        ensureProjectSelected()
+                        viewModel.onSearchQueryChanged(queryText)
+                        navController.navigate(RouteSearch) { launchSingleTop = true }
+                    },
+                    onDismiss = { commandPaletteOpen = false }
+                )
+            }
+
+            ChristmasSnowOverlay(
+                enabled = uiConfig.isChristmasActive() && uiConfig.christmasSnowEnabled,
+                darkTheme = isDarkTheme
+            )
         }
     }
 }

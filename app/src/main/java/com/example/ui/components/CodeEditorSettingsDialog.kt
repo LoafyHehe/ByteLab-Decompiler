@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.editor.CodeEditorSettings
 import com.example.core.editor.EditorColorTheme
+import com.example.core.engine.CodeFontChoice
 
 /**
  * Shared settings dialog for configuring ByteLab's native Kotlin Code Editor.
@@ -75,6 +76,30 @@ fun CodeEditorSettingsDialog(
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("editor_theme_${themeOpt.name.lowercase()}")
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Code Font Family",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CodeFontChoice.entries.forEach { fontOpt ->
+                        FilterChip(
+                            selected = settings.fontChoice == fontOpt,
+                            onClick = { onUpdateSettings(settings.copy(fontChoice = fontOpt)) },
+                            label = { Text(fontOpt.label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("editor_font_${fontOpt.id}")
                         )
                     }
                 }

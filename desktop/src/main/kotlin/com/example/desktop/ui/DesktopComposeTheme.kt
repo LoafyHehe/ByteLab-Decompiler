@@ -16,6 +16,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.engine.CodeFontChoice
+import com.example.core.engine.ThemePresetCodec
 
 // CX File Explorer-inspired Light Palette (matches app Color.kt)
 val CxSkyTop = Color(0xFF34B1D9)
@@ -81,15 +83,29 @@ val LightSkyContainer = Color(0xFFE0F2FE)
 val LightRoseContainer = Color(0xFFFFE4E6)
 val LightVioletContainer = Color(0xFFEDE9FE)
 
+data class DesktopChristmasConfig(
+    val active: Boolean = false,
+    val snowEnabled: Boolean = true,
+    val lightsEnabled: Boolean = true
+)
+
 val LocalIsDarkTheme = staticCompositionLocalOf { true }
 val LocalAccentColor = staticCompositionLocalOf { ByteLabDesktopAccent.CRIMSON_RED }
+val LocalDesktopCustomAccentHex = staticCompositionLocalOf<String?> { null }
+val LocalDesktopHeroGradient = staticCompositionLocalOf<Pair<Color, Color>?> { null }
+val LocalDesktopChristmasConfig = staticCompositionLocalOf { DesktopChristmasConfig() }
+val LocalDesktopCodeFontChoice = staticCompositionLocalOf { CodeFontChoice.JETBRAINS_MONO }
 
 fun buildDesktopColorScheme(
     darkTheme: Boolean,
-    accent: ByteLabDesktopAccent
+    accent: ByteLabDesktopAccent,
+    customPrimaryHex: String? = null
 ) = if (darkTheme) {
-    val primary = Color(accent.primaryDark)
-    val primaryContainer = Color(accent.containerDark)
+    val customPrimary = customPrimaryHex?.let { hex ->
+        ThemePresetCodec.normalizeHexColor(hex)?.let { Color(ThemePresetCodec.parseColorLong(it)) }
+    }
+    val primary = customPrimary ?: Color(accent.primaryDark)
+    val primaryContainer = if (customPrimary != null) customPrimary.copy(alpha = 0.22f) else Color(accent.containerDark)
     darkColorScheme(
         primary = primary,
         onPrimary = Color.White,
@@ -122,8 +138,11 @@ fun buildDesktopColorScheme(
         onErrorContainer = AlertRoseDark
     )
 } else {
-    val primary = Color(accent.primaryLight)
-    val primaryContainer = Color(accent.containerLight)
+    val customPrimary = customPrimaryHex?.let { hex ->
+        ThemePresetCodec.normalizeHexColor(hex)?.let { Color(ThemePresetCodec.parseColorLong(it)) }
+    }
+    val primary = customPrimary ?: Color(accent.primaryLight)
+    val primaryContainer = if (customPrimary != null) customPrimary.copy(alpha = 0.14f) else Color(accent.containerLight)
     lightColorScheme(
         primary = primary,
         onPrimary = Color.White,
@@ -168,12 +187,28 @@ private val ByteLabShapes = Shapes(
 fun ByteLabDesktopTheme(
     darkTheme: Boolean = true,
     accentColor: ByteLabDesktopAccent = ByteLabDesktopAccent.CRIMSON_RED,
+    customPrimaryHex: String? = null,
+    customHeroStartHex: String? = null,
+    customHeroEndHex: String? = null,
+    christmasConfig: DesktopChristmasConfig = DesktopChristmasConfig(),
+    codeFontChoice: CodeFontChoice = CodeFontChoice.JETBRAINS_MONO,
     content: @Composable () -> Unit
 ) {
-    val scheme = buildDesktopColorScheme(darkTheme = darkTheme, accent = accentColor)
+    val scheme = buildDesktopColorScheme(darkTheme = darkTheme, accent = accentColor, customPrimaryHex = customPrimaryHex)
+    val heroOverride = if (customHeroStartHex != null && customHeroEndHex != null) {
+        Color(ThemePresetCodec.parseColorLong(customHeroStartHex, accentColor.heroStartLight)) to
+            Color(ThemePresetCodec.parseColorLong(customHeroEndHex, accentColor.heroEndLight))
+    } else if (customPrimaryHex != null) {
+        scheme.primary.copy(alpha = 0.92f) to scheme.primary
+    } else null
+
     CompositionLocalProvider(
         LocalIsDarkTheme provides darkTheme,
-        LocalAccentColor provides accentColor
+        LocalAccentColor provides accentColor,
+        LocalDesktopCustomAccentHex provides customPrimaryHex,
+        LocalDesktopHeroGradient provides heroOverride,
+        LocalDesktopChristmasConfig provides christmasConfig,
+        LocalDesktopCodeFontChoice provides codeFontChoice
     ) {
         MaterialTheme(
             colorScheme = scheme,
@@ -203,6 +238,26 @@ val InterFamily: FontFamily by lazy {
 
 val JetBrainsMonoFamily: FontFamily by lazy {
     loadFontFamily("fonts/jetbrains_mono.ttf", FontFamily.Monospace, FontWeight.Normal, FontWeight.Medium, FontWeight.Bold)
+}
+
+val FiraCodeFamily: FontFamily by lazy {
+    loadFontFamily("fonts/fira_code.ttf", FontFamily.Monospace, FontWeight.Normal, FontWeight.Medium, FontWeight.Bold)
+}
+
+val RobotoMonoFamily: FontFamily by lazy {
+    loadFontFamily("fonts/roboto_mono.ttf", FontFamily.Monospace, FontWeight.Normal, FontWeight.Medium, FontWeight.Bold)
+}
+
+val SourceCodeProFamily: FontFamily by lazy {
+    loadFontFamily("fonts/source_code_pro.ttf", FontFamily.Monospace, FontWeight.Normal, FontWeight.Medium, FontWeight.Bold)
+}
+
+fun resolveDesktopCodeFontFamily(choice: CodeFontChoice): FontFamily = when (choice) {
+    CodeFontChoice.JETBRAINS_MONO -> JetBrainsMonoFamily
+    CodeFontChoice.FIRA_CODE -> FiraCodeFamily
+    CodeFontChoice.ROBOTO_MONO -> RobotoMonoFamily
+    CodeFontChoice.SOURCE_CODE_PRO -> SourceCodeProFamily
+    CodeFontChoice.SYSTEM_MONO -> FontFamily.Monospace
 }
 
 val ByteLabTypography: Typography by lazy {

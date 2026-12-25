@@ -7,6 +7,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.engine.CodeFontChoice
 
 val SpaceGroteskFamily = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Normal),
@@ -27,6 +28,32 @@ val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Medium),
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
+
+val FiraCodeFamily = FontFamily(
+    Font(R.font.fira_code, FontWeight.Normal),
+    Font(R.font.fira_code, FontWeight.Medium),
+    Font(R.font.fira_code, FontWeight.Bold)
+)
+
+val RobotoMonoFamily = FontFamily(
+    Font(R.font.roboto_mono, FontWeight.Normal),
+    Font(R.font.roboto_mono, FontWeight.Medium),
+    Font(R.font.roboto_mono, FontWeight.Bold)
+)
+
+val SourceCodeProFamily = FontFamily(
+    Font(R.font.source_code_pro, FontWeight.Normal),
+    Font(R.font.source_code_pro, FontWeight.Medium),
+    Font(R.font.source_code_pro, FontWeight.Bold)
+)
+
+fun resolveCodeFontFamily(choice: CodeFontChoice): FontFamily = when (choice) {
+    CodeFontChoice.JETBRAINS_MONO -> JetBrainsMonoFamily
+    CodeFontChoice.FIRA_CODE -> FiraCodeFamily
+    CodeFontChoice.ROBOTO_MONO -> RobotoMonoFamily
+    CodeFontChoice.SOURCE_CODE_PRO -> SourceCodeProFamily
+    CodeFontChoice.SYSTEM_MONO -> FontFamily.Monospace
+}
 
 val ByteLabTypography = Typography(
     displaySmall = TextStyle(

@@ -18,6 +18,7 @@ import com.example.core.engine.backends.ReconstructionBackend
 import com.example.core.engine.backends.SmaliBackend
 import com.example.core.engine.backends.TauriBackend
 import com.example.core.engine.backends.UnityBackend
+import com.example.core.engine.backends.WasmBackend
 import com.example.core.nativecore.NativeBridge
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -61,6 +62,7 @@ class BackendManager(
     private val flashBackend = FlashBackend(archiveReader)
     private val electronBackend = ElectronBackend()
     private val tauriBackend = TauriBackend(archiveReader)
+    private val wasmBackend = WasmBackend(archiveReader)
     private val cppPeBackend = NativePeDecompilerBackend(archiveReader, BackendType.CPP_DECOMPILER)
     private val cppRawPeBackend = NativePeDecompilerBackend(archiveReader, BackendType.CPP_RAW)
     private val goPeBackend = NativePeDecompilerBackend(archiveReader, BackendType.GO_BINARY)
@@ -85,6 +87,7 @@ class BackendManager(
         BackendType.FLASH to flashBackend,
         BackendType.ELECTRON to electronBackend,
         BackendType.TAURI to tauriBackend,
+        BackendType.WASM to wasmBackend,
         BackendType.CPP_DECOMPILER to cppPeBackend,
         BackendType.CPP_RAW to cppRawPeBackend,
         BackendType.GO_BINARY to goPeBackend,
@@ -386,6 +389,7 @@ class BackendManager(
                 listOf(BackendType.ELECTRON, BackendType.RAW_INFO)
             NodeKind.TAURI_FILE, NodeKind.TAURI_CONFIG ->
                 listOf(BackendType.TAURI, BackendType.RUST_BINARY, BackendType.RAW_INFO)
+            NodeKind.WASM_MODULE -> listOf(BackendType.WASM, BackendType.RAW_INFO)
             NodeKind.NATIVE_LIB -> listOf(BackendType.NATIVE_CPP, BackendType.RAW_INFO)
             NodeKind.FLUTTER_AOT -> listOf(BackendType.FLUTTER, BackendType.NATIVE_CPP, BackendType.RAW_INFO)
             NodeKind.UNITY_META -> listOf(BackendType.UNITY, BackendType.DOTNET, BackendType.NATIVE_CPP, BackendType.RAW_INFO)

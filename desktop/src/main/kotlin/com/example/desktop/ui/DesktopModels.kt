@@ -1,10 +1,13 @@
 package com.example.desktop.ui
 
 import com.example.core.engine.BackendType
+import com.example.core.engine.CodeFontChoice
+import com.example.core.engine.CustomThemePreset
+import com.example.core.engine.HolidayThemePolicy
 import com.example.core.security.ScanSensitivity
 import kotlinx.serialization.Serializable
 
-const val DESKTOP_APP_VERSION = "0.0.1"
+const val DESKTOP_APP_VERSION = "0.0.2"
 
 enum class DesktopScreen {
     WORKBENCH,
@@ -17,6 +20,13 @@ enum class DesktopScreen {
     CODE_CONSOLE,
     DEVTOOLS_INSPECTOR,
     VM_MANAGER,
+    DIFF_VIEWER,
+    CALL_GRAPH,
+    GAME_ASSETS,
+    BATCH_QUEUE,
+    PROJECT_TOOLS,
+    APK_REPACK,
+    THEME_PRESETS,
     SETTINGS
 }
 
@@ -120,7 +130,9 @@ data class DesktopCodeEditorSettings(
     val fontSizeSp: Int = 13,
     val wordWrap: Boolean = false,
     val tabSize: Int = 4,
-    val highlightCurrentLine: Boolean = true
+    val highlightCurrentLine: Boolean = true,
+    val fontChoice: CodeFontChoice = CodeFontChoice.JETBRAINS_MONO,
+    val lineSpacingMultiplier: Float = 1.25f
 )
 
 enum class ExplorerFilter(val label: String) {
@@ -175,11 +187,23 @@ data class DesktopPreferences(
     val darkTheme: Boolean = true,
     val themeMode: DesktopThemeMode = DesktopThemeMode.DARK,
     val accentColor: ByteLabDesktopAccent = ByteLabDesktopAccent.CRIMSON_RED,
+    val customPrimaryHex: String? = null,
+    val customHeroStartHex: String? = null,
+    val customHeroEndHex: String? = null,
     val uiMode: DesktopUiMode = DesktopUiMode.EXPERIMENTAL,
     val fileSizeUnit: String = "AUTO",
     val autoMalwareScan: Boolean = true,
     val scanSensitivity: ScanSensitivity = ScanSensitivity.BALANCED,
     val preferredDecompiler: BackendType = BackendType.JAVA,
     val maxAnalysisMemoryMb: Int = 1024,
+    val christmasThemeEnabled: Boolean = true,
+    val christmasSnowEnabled: Boolean = true,
+    val christmasLightsEnabled: Boolean = true,
+    val pinnedProjectIds: Set<String> = emptySet(),
+    val recentFilePaths: List<String> = emptyList(),
+    val savedThemePresets: List<CustomThemePreset> = emptyList(),
     val editorSettings: DesktopCodeEditorSettings = DesktopCodeEditorSettings()
-)
+) {
+    fun isChristmasActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        christmasThemeEnabled && HolidayThemePolicy.isChristmasSeasonAvailable(nowEpochMs)
+}

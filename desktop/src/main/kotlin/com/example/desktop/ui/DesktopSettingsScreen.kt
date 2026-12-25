@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
@@ -60,6 +61,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.engine.BackendType
+import com.example.core.engine.CodeFontChoice
+import com.example.core.engine.HolidayThemePolicy
 import com.example.core.sandbox.SandboxConfig
 import com.example.core.security.ScanSensitivity
 import com.example.core.security.ThreatDatabaseModuleStats
@@ -109,6 +112,7 @@ fun DesktopSettingsScreen(
     onOpenVerifiedFolder: (String) -> Unit,
     onOpenReleasePage: (GitHubReleaseInfo) -> Unit,
     onOpenRepositoryUrl: () -> Unit,
+    onOpenThemeStudio: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeCategory by remember { mutableStateOf(DesktopSettingsCategory.ALL) }
@@ -270,13 +274,86 @@ fun DesktopSettingsScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("Interface Style", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DesktopUiMode.entries.forEach { mode ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "ByteLab Workspace v$DESKTOP_APP_VERSION (Active)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "The redesigned workspace is permanently enabled starting in v0.0.2.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("Code Editor Font", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CodeFontChoice.entries.forEach { fontChoice ->
                             FilterChip(
-                                selected = prefs.uiMode == mode,
-                                onClick = { onUpdatePrefs(prefs.copy(uiMode = mode)) },
-                                label = { Text(mode.label) },
-                                modifier = Modifier.weight(1f)
+                                selected = prefs.editorSettings.fontChoice == fontChoice,
+                                onClick = {
+                                    onUpdatePrefs(prefs.copy(editorSettings = prefs.editorSettings.copy(fontChoice = fontChoice)))
+                                },
+                                label = { Text(fontChoice.label) }
+                            )
+                        }
+                    }
+
+                    DesktopSettingsRow(
+                        title = "Theme & Preset Studio",
+                        subtitle = if (prefs.customPrimaryHex != null) {
+                            "Custom Accent ${prefs.customPrimaryHex} • ${prefs.savedThemePresets.size} saved preset(s)"
+                        } else {
+                            "Custom hex accent colors, hero gradients & JSON presets"
+                        },
+                        onClick = onOpenThemeStudio
+                    )
+
+                    if (HolidayThemePolicy.isChristmasSeasonAvailable()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.AcUnit, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Holiday Edition • ${HolidayThemePolicy.EXPIRATION_LABEL}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        DesktopSettingsSwitch(
+                            title = "Christmas Holiday Theme",
+                            subtitle = "Snow caps, falling snowflakes & lights garland (auto-expires Jan 1, 2027)",
+                            checked = prefs.christmasThemeEnabled,
+                            onCheckedChange = { onUpdatePrefs(prefs.copy(christmasThemeEnabled = it)) }
+                        )
+                        if (prefs.christmasThemeEnabled) {
+                            DesktopSettingsSwitch(
+                                title = "Falling Snowflakes & Snow Caps",
+                                subtitle = "Animated snowfall + snow drifts resting on Hero card, dock & + button",
+                                checked = prefs.christmasSnowEnabled,
+                                onCheckedChange = { onUpdatePrefs(prefs.copy(christmasSnowEnabled = it)) }
+                            )
+                            DesktopSettingsSwitch(
+                                title = "Twinkling Holiday Lights",
+                                subtitle = "String light garland on top of the workbench hero card",
+                                checked = prefs.christmasLightsEnabled,
+                                onCheckedChange = { onUpdatePrefs(prefs.copy(christmasLightsEnabled = it)) }
                             )
                         }
                     }
@@ -284,7 +361,7 @@ fun DesktopSettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     DesktopSettingsRow(
                         title = "Code & Text Editor Preferences",
-                        subtitle = "${if (prefs.editorSettings.syntaxHighlighting) "Syntax ON" else "Syntax OFF"} • ${if (prefs.editorSettings.showLineNumbers) "Line # ON" else "Line # OFF"} • ${prefs.editorSettings.fontSizeSp}sp • Tab ${prefs.editorSettings.tabSize}",
+                        subtitle = "${prefs.editorSettings.fontChoice.label} • ${prefs.editorSettings.fontSizeSp}sp • ${if (prefs.editorSettings.syntaxHighlighting) "Syntax ON" else "Syntax OFF"} • Tab ${prefs.editorSettings.tabSize}",
                         onClick = { showEditorDialog = true }
                     )
                     DesktopSettingsRow(
@@ -502,6 +579,16 @@ private fun DesktopEditorPreferencesDialog(
                     checked = settings.wordWrap,
                     onCheckedChange = { onUpdate(settings.copy(wordWrap = it)) }
                 )
+                Text("Font Family", style = MaterialTheme.typography.labelMedium)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CodeFontChoice.entries.forEach { fc ->
+                        FilterChip(
+                            selected = settings.fontChoice == fc,
+                            onClick = { onUpdate(settings.copy(fontChoice = fc)) },
+                            label = { Text(fc.label) }
+                        )
+                    }
+                }
                 Text("Font Size: ${settings.fontSizeSp}sp", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(11, 13, 15, 18).forEach { sz ->

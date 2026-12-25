@@ -47,18 +47,17 @@ class UiRedesignAndSettingsTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `theme defaults to Crimson Red and flips default interface starting at version 0_0_2`() {
+    fun `theme defaults to Crimson Red and locks ByteLab Workspace interface in v0_0_2`() {
         assertEquals(0xFFD91418L, ByteLabAccentColor.CRIMSON_RED.primaryLight)
         assertEquals(0xFFEF3B3FL, ByteLabAccentColor.CRIMSON_RED.primaryDark)
-        assertEquals(UiInterfaceMode.CLASSIC, AppUiPreferences.defaultInterfaceForVersion("0.0.1"))
+        assertEquals(UiInterfaceMode.EXPERIMENTAL, AppUiPreferences.defaultInterfaceForVersion("0.0.1"))
         assertEquals(UiInterfaceMode.EXPERIMENTAL, AppUiPreferences.defaultInterfaceForVersion("0.0.2"))
         assertEquals(UiInterfaceMode.EXPERIMENTAL, AppUiPreferences.defaultInterfaceForVersion("0.1.0"))
     }
 
     @Test
-    fun `settings screen renders all 6 organized categories and toggles experimental interface`() {
+    fun `settings screen renders all 6 organized categories and locked interface notice`() {
         var latestConfig = AppUiConfig()
-        var selectedMode = UiInterfaceMode.CLASSIC
 
         composeRule.setContent {
             ByteLabTheme(darkTheme = true, accentColor = latestConfig.accentColor) {
@@ -83,7 +82,7 @@ class UiRedesignAndSettingsTest {
                     editorSettings = CodeEditorSettings(),
                     onBack = {},
                     onUpdateUiConfig = { latestConfig = it },
-                    onSelectInterfaceMode = { selectedMode = it },
+                    onSelectInterfaceMode = {},
                     onCycleFileSizeUnit = {},
                     onUpdateEditorSettings = {},
                     onUpdateSandboxConfig = {},
@@ -109,9 +108,9 @@ class UiRedesignAndSettingsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings_section_appearance").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_interface_experimental").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings_interface_locked").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_open_theme_studio").performScrollTo().assertIsDisplayed()
         composeRule.waitForIdle()
-        assertEquals(UiInterfaceMode.EXPERIMENTAL, selectedMode)
 
         composeRule.onNodeWithTag("settings_filter_updates").performScrollTo().performClick()
         composeRule.waitForIdle()

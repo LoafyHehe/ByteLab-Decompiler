@@ -69,7 +69,18 @@ import com.example.ui.theme.AppUiPreferences
 import com.example.ui.theme.ByteLabAccentColor
 import com.example.ui.theme.ThemeDisplayMode
 import com.example.ui.theme.UiInterfaceMode
+import com.example.core.ai.ByteLabAiRepository
+import com.example.core.engine.ApkRepackSigner
+import com.example.core.engine.BatchJobStatus
+import com.example.core.engine.BatchQueueItem
+import com.example.core.engine.CrossRefAndCallGraphAnalyzer
+import com.example.core.engine.CustomThemePreset
+import com.example.core.engine.GameAssetInspector
+import com.example.core.engine.PackageDiffEngine
+import com.example.core.engine.ProjectToolsEngine
+import com.example.core.engine.ThemePresetCodec
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -78,6 +89,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 enum class ExplorerFilter(val label: String) {
     ALL("All"),
@@ -311,6 +323,82 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     val updateState: StateFlow<UpdateCheckState> = updateManager.state
     val updateHistory: StateFlow<List<UpdateHistoryEntry>> = updateManager.history
 
+    // ---- v0.0.2 Feature States ----
+    private val aiRepository by lazy { ByteLabAiRepository() }
+    private var aiExplainJob: Job? = null
+
+    private val _aiExplainText = MutableStateFlow<String?>(null)
+    val aiExplainText: StateFlow<String?> = _aiExplainText.asStateFlow()
+
+    private val _aiExplainLoading = MutableStateFlow(false)
+    val aiExplainLoading: StateFlow<Boolean> = _aiExplainLoading.asStateFlow()
+
+    private val _aiExplainError = MutableStateFlow<String?>(null)
+    val aiExplainError: StateFlow<String?> = _aiExplainError.asStateFlow()
+
+    private val _diffLeftTitle = MutableStateFlow("Left Input")
+    val diffLeftTitle: StateFlow<String> = _diffLeftTitle.asStateFlow()
+
+    private val _diffRightTitle = MutableStateFlow("Right Input")
+    val diffRightTitle: StateFlow<String> = _diffRightTitle.asStateFlow()
+
+    private val _diffLeftText = MutableStateFlow("")
+    val diffLeftText: StateFlow<String> = _diffLeftText.asStateFlow()
+
+    private val _diffRightText = MutableStateFlow("")
+    val diffRightText: StateFlow<String> = _diffRightText.asStateFlow()
+
+    private val _sideBySideDiffResult = MutableStateFlow<PackageDiffEngine.SideBySideDiffResult?>(null)
+    val sideBySideDiffResult: StateFlow<PackageDiffEngine.SideBySideDiffResult?> = _sideBySideDiffResult.asStateFlow()
+
+    private val _packageDiffReport = MutableStateFlow<PackageDiffEngine.PackageDiffReport?>(null)
+    val packageDiffReport: StateFlow<PackageDiffEngine.PackageDiffReport?> = _packageDiffReport.asStateFlow()
+
+    private val _isDiffRunning = MutableStateFlow(false)
+    val isDiffRunning: StateFlow<Boolean> = _isDiffRunning.asStateFlow()
+
+    private var lastLeftDiffArchive: File? = null
+    private var lastRightDiffArchive: File? = null
+
+    private val _callGraphResult = MutableStateFlow<CrossRefAndCallGraphAnalyzer.CallGraphResult?>(null)
+    val callGraphResult: StateFlow<CrossRefAndCallGraphAnalyzer.CallGraphResult?> = _callGraphResult.asStateFlow()
+
+    private val _nativeXrefReport = MutableStateFlow<CrossRefAndCallGraphAnalyzer.NativeXrefReport?>(null)
+    val nativeXrefReport: StateFlow<CrossRefAndCallGraphAnalyzer.NativeXrefReport?> = _nativeXrefReport.asStateFlow()
+
+    private val _isAnalyzingCallGraph = MutableStateFlow(false)
+    val isAnalyzingCallGraph: StateFlow<Boolean> = _isAnalyzingCallGraph.asStateFlow()
+
+    private val _gameAssetCatalog = MutableStateFlow<GameAssetInspector.GameAssetCatalog?>(null)
+    val gameAssetCatalog: StateFlow<GameAssetInspector.GameAssetCatalog?> = _gameAssetCatalog.asStateFlow()
+
+    private val _isInspectingAssets = MutableStateFlow(false)
+    val isInspectingAssets: StateFlow<Boolean> = _isInspectingAssets.asStateFlow()
+
+    private val _batchQueue = MutableStateFlow<List<BatchQueueItem>>(emptyList())
+    val batchQueue: StateFlow<List<BatchQueueItem>> = _batchQueue.asStateFlow()
+
+    private val _isBatchRunning = MutableStateFlow(false)
+    val isBatchRunning: StateFlow<Boolean> = _isBatchRunning.asStateFlow()
+
+    private val _regexReport = MutableStateFlow<ProjectToolsEngine.RegexSearchReport?>(null)
+    val regexReport: StateFlow<ProjectToolsEngine.RegexSearchReport?> = _regexReport.asStateFlow()
+
+    private val _dependencyGroups = MutableStateFlow<List<ProjectToolsEngine.DependencyGroup>>(emptyList())
+    val dependencyGroups: StateFlow<List<ProjectToolsEngine.DependencyGroup>> = _dependencyGroups.asStateFlow()
+
+    private val _extractedIndicators = MutableStateFlow<List<ProjectToolsEngine.ExtractedIndicator>>(emptyList())
+    val extractedIndicators: StateFlow<List<ProjectToolsEngine.ExtractedIndicator>> = _extractedIndicators.asStateFlow()
+
+    private val _isRunningProjectTool = MutableStateFlow(false)
+    val isRunningProjectTool: StateFlow<Boolean> = _isRunningProjectTool.asStateFlow()
+
+    private val _repackResult = MutableStateFlow<ApkRepackSigner.RepackResult?>(null)
+    val repackResult: StateFlow<ApkRepackSigner.RepackResult?> = _repackResult.asStateFlow()
+
+    private val _isRepacking = MutableStateFlow(false)
+    val isRepacking: StateFlow<Boolean> = _isRepacking.asStateFlow()
+
     fun updateCodeEditorSettings(updated: CodeEditorSettings) {
         _codeEditorSettings.value = updated
         CodeEditorPreferences.save(app, updated)
@@ -322,15 +410,77 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setAccentColor(accent: ByteLabAccentColor) {
-        updateAppUiConfig(_appUiConfig.value.copy(accentColor = accent))
+        updateAppUiConfig(_appUiConfig.value.copy(accentColor = accent, customPrimaryHex = null, customHeroStartHex = null, customHeroEndHex = null))
     }
 
     fun setThemeMode(mode: ThemeDisplayMode) {
         updateAppUiConfig(_appUiConfig.value.copy(themeMode = mode))
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun setInterfaceMode(mode: UiInterfaceMode) {
-        updateAppUiConfig(_appUiConfig.value.copy(interfaceMode = mode, interfaceModeManuallyChosen = true))
+        updateAppUiConfig(_appUiConfig.value.copy(interfaceMode = UiInterfaceMode.EXPERIMENTAL, interfaceModeManuallyChosen = true))
+    }
+
+    fun togglePinProject(projectId: String) {
+        val current = _appUiConfig.value.pinnedProjectIds
+        val updated = if (projectId in current) current - projectId else current + projectId
+        updateAppUiConfig(_appUiConfig.value.copy(pinnedProjectIds = updated))
+    }
+
+    fun recordRecentFile(entryLabel: String) {
+        val clean = entryLabel.trim()
+        if (clean.isBlank()) return
+        val updated = (listOf(clean) + _appUiConfig.value.recentFilePaths.filterNot { it == clean }).take(12)
+        updateAppUiConfig(_appUiConfig.value.copy(recentFilePaths = updated))
+    }
+
+    fun applyThemePreset(preset: CustomThemePreset) {
+        val normalizedPrimary = ThemePresetCodec.normalizeHexColor(preset.primaryHex) ?: preset.primaryHex
+        val normalizedStart = ThemePresetCodec.normalizeHexColor(preset.heroStartHex) ?: normalizedPrimary
+        val normalizedEnd = ThemePresetCodec.normalizeHexColor(preset.heroEndHex) ?: normalizedPrimary
+        updateAppUiConfig(
+            _appUiConfig.value.copy(
+                themeMode = if (preset.isDark) ThemeDisplayMode.DARK else ThemeDisplayMode.LIGHT,
+                customPrimaryHex = normalizedPrimary,
+                customHeroStartHex = normalizedStart,
+                customHeroEndHex = normalizedEnd,
+                christmasThemeEnabled = preset.christmasEffectsEnabled || _appUiConfig.value.christmasThemeEnabled
+            )
+        )
+        updateCodeEditorSettings(
+            _codeEditorSettings.value.copy(
+                fontChoice = preset.codeFont,
+                fontSizeSp = preset.fontSizeSp.coerceIn(10, 22),
+                tabSize = preset.tabSize.coerceIn(2, 8)
+            )
+        )
+        _statusMessage.value = "Applied theme preset '${preset.name}'."
+    }
+
+    fun saveCustomThemePreset(preset: CustomThemePreset) {
+        val existing = _appUiConfig.value.savedThemePresets.filterNot { it.id == preset.id }
+        updateAppUiConfig(_appUiConfig.value.copy(savedThemePresets = listOf(preset) + existing))
+        _statusMessage.value = "Saved preset '${preset.name}'."
+    }
+
+    fun deleteCustomThemePreset(presetId: String) {
+        val updated = _appUiConfig.value.savedThemePresets.filterNot { it.id == presetId }
+        updateAppUiConfig(_appUiConfig.value.copy(savedThemePresets = updated))
+    }
+
+    fun importThemePresetJson(rawJson: String): Boolean {
+        return ThemePresetCodec.importPresetJson(rawJson).fold(
+            onSuccess = { imported ->
+                saveCustomThemePreset(imported)
+                applyThemePreset(imported)
+                true
+            },
+            onFailure = { err ->
+                _statusMessage.value = "Invalid preset JSON: ${err.message}"
+                false
+            }
+        )
     }
 
     fun cycleFileSizeUnit() {
@@ -1508,7 +1658,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                     listOf(
                         NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY,
                         NodeKind.DOTNET_ASSEMBLY, NodeKind.CPP_UNIT, NodeKind.CPP_HEADER,
-                        NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE
+                        NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE, NodeKind.WASM_MODULE
                     )
                 )
                 else -> repo.getNodesByKinds(
@@ -1565,6 +1715,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
 
     fun openNodeInInspector(node: ReconstructedNode, backendOverride: BackendType? = null) {
         val pid = node.projectId
+        recordRecentFile("${node.displayName} (${node.virtualPath})")
         val targetBackend = backendOverride ?: node.recommendedBackend
         val isImage = ExplorerOrganizer.isImageNode(node)
         _inspectorState.value = InspectorState(
@@ -2094,5 +2245,397 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 if (c.moveToFirst()) c.getString(0) else null
             }
         }.getOrNull()
+    }
+
+    // ---- #15 AI Explain & Deobfuscate ----
+
+    fun explainCodeWithAi(fileName: String, backendName: String, code: String) {
+        aiExplainJob?.cancel()
+        _aiExplainLoading.value = true
+        _aiExplainError.value = null
+        _aiExplainText.value = ""
+        aiExplainJob = viewModelScope.launch {
+            runCatching {
+                aiRepository.explainAndDeobfuscateCode(
+                    fileName = fileName,
+                    backendName = backendName,
+                    codeExcerpt = code,
+                    onPartialOutput = { partial ->
+                        _aiExplainText.value = partial
+                    }
+                )
+            }.onSuccess { full ->
+                _aiExplainText.value = full
+                _aiExplainLoading.value = false
+            }.onFailure { err ->
+                _aiExplainLoading.value = false
+                _aiExplainError.value = err.message ?: "Unable to analyze snippet with AI."
+            }
+        }
+    }
+
+    fun dismissAiExplain() {
+        aiExplainJob?.cancel()
+        aiExplainJob = null
+        _aiExplainLoading.value = false
+        _aiExplainError.value = null
+        _aiExplainText.value = null
+    }
+
+    // ---- #2 & #6 Split-Screen Diff & Package Version Diff ----
+
+    fun updateSideBySideDiffInputs(
+        leftTitle: String = _diffLeftTitle.value,
+        leftText: String = _diffLeftText.value,
+        rightTitle: String = _diffRightTitle.value,
+        rightText: String = _diffRightText.value
+    ) {
+        _diffLeftTitle.value = leftTitle
+        _diffLeftText.value = leftText
+        _diffRightTitle.value = rightTitle
+        _diffRightText.value = rightText
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.Default) {
+                PackageDiffEngine.computeSideBySideDiff(leftText, rightText)
+            }
+            _sideBySideDiffResult.value = res
+        }
+    }
+
+    fun stageInspectorIntoDiff(title: String, code: String) {
+        if (_diffLeftText.value.isBlank()) {
+            updateSideBySideDiffInputs(leftTitle = title, leftText = code)
+            _statusMessage.value = "Loaded '$title' into Left Diff pane."
+        } else {
+            updateSideBySideDiffInputs(rightTitle = title, rightText = code)
+            _statusMessage.value = "Loaded '$title' into Right Diff pane."
+        }
+    }
+
+    fun compareTwoPackageUris(leftUri: Uri?, rightUri: Uri?) {
+        viewModelScope.launch {
+            _isDiffRunning.value = true
+            runCatching {
+                val activeProj = _activeProjectId.value?.let { repo.getProject(it) }
+                val diffDir = File(app.cacheDir, "pkg_diff").apply { mkdirs() }
+                val leftFile = when {
+                    leftUri != null -> copyUriToTempFile(leftUri, diffDir, "left_pkg")
+                    activeProj != null -> File(activeProj.workspacePath)
+                    else -> throw IllegalStateException("Select a baseline APK/ZIP package.")
+                }
+                val rightFile = when {
+                    rightUri != null -> copyUriToTempFile(rightUri, diffDir, "right_pkg")
+                    else -> throw IllegalStateException("Select a target APK/ZIP package to compare.")
+                }
+                lastLeftDiffArchive = leftFile
+                lastRightDiffArchive = rightFile
+                val report = withContext(Dispatchers.IO) {
+                    PackageDiffEngine.diffArchives(leftFile, rightFile, engine.archiveReader)
+                }
+                _packageDiffReport.value = report
+                _statusMessage.value = "Diff complete: +${report.addedEntries.size} added, -${report.removedEntries.size} removed, ${report.modifiedEntries.size} modified."
+            }.onFailure { err ->
+                _statusMessage.value = "Package diff error: ${err.message}"
+            }
+            _isDiffRunning.value = false
+        }
+    }
+
+    fun loadPackageEntryIntoSplitDiff(entryPath: String) {
+        val lFile = lastLeftDiffArchive ?: return
+        val rFile = lastRightDiffArchive ?: return
+        viewModelScope.launch {
+            val (lText, rText) = withContext(Dispatchers.IO) {
+                PackageDiffEngine.readEntryTextForDiff(lFile, entryPath) to
+                    PackageDiffEngine.readEntryTextForDiff(rFile, entryPath)
+            }
+            updateSideBySideDiffInputs(
+                leftTitle = "${lFile.name}:$entryPath",
+                leftText = lText,
+                rightTitle = "${rFile.name}:$entryPath",
+                rightText = rText
+            )
+        }
+    }
+
+    private suspend fun copyUriToTempFile(uri: Uri, dir: File, prefix: String): File = withContext(Dispatchers.IO) {
+        val name = (queryDisplayName(uri) ?: "${prefix}.apk").replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val out = File(dir, "${prefix}_$name")
+        app.contentResolver.openInputStream(uri)?.use { inp ->
+            out.outputStream().use { dst -> inp.copyTo(dst) }
+        } ?: throw IllegalStateException("Unable to open URI for $name")
+        out
+    }
+
+    // ---- #8 & #12 Call Graph + Native Cross-Referencer ----
+
+    fun loadCallGraphForActiveProject() {
+        val pid = _activeProjectId.value ?: run {
+            _statusMessage.value = "Open or select a project first."
+            return
+        }
+        viewModelScope.launch {
+            _isAnalyzingCallGraph.value = true
+            runCatching {
+                val proj = repo.getProject(pid) ?: throw IllegalStateException("Project not found.")
+                val archive = File(proj.workspacePath)
+                withContext(Dispatchers.IO) {
+                    CrossRefAndCallGraphAnalyzer.buildCallGraphFromArchive(archive)
+                }
+            }.onSuccess { result ->
+                _callGraphResult.value = result
+            }.onFailure { err ->
+                _statusMessage.value = "Call graph error: ${err.message}"
+            }
+            _isAnalyzingCallGraph.value = false
+        }
+    }
+
+    fun analyzeNativeXrefsForActiveProject(preferredEntryPath: String? = null) {
+        val pid = _activeProjectId.value ?: run {
+            _statusMessage.value = "Open or select a project first."
+            return
+        }
+        viewModelScope.launch {
+            _isAnalyzingCallGraph.value = true
+            runCatching {
+                val proj = repo.getProject(pid) ?: throw IllegalStateException("Project not found.")
+                val archive = File(proj.workspacePath)
+                val nodes = repo.getNodesByKinds(pid, listOf(NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE, NodeKind.IOS_BINARY))
+                val targetNode = nodes.firstOrNull { preferredEntryPath == null || it.rawArchivePath == preferredEntryPath || it.virtualPath == preferredEntryPath }
+                    ?: nodes.firstOrNull()
+                withContext(Dispatchers.IO) {
+                    val bytes: ByteArray
+                    val targetName: String
+                    if (targetNode?.rawArchivePath != null && engine.archiveReader.isZipArchive(archive)) {
+                        bytes = engine.archiveReader.readEntryBounded(archive, targetNode.rawArchivePath, 2 * 1024 * 1024).bytes
+                        targetName = targetNode.displayName
+                    } else {
+                        bytes = archive.inputStream().use { it.readNBytes(2 * 1024 * 1024) }
+                        targetName = archive.name
+                    }
+                    val elfInfo = NativeCppBackend(engine.archiveReader).inspectElf(bytes)
+                    CrossRefAndCallGraphAnalyzer.analyzeNativeCrossReferences(bytes, targetName, elfInfo)
+                }
+            }.onSuccess { report ->
+                _nativeXrefReport.value = report
+            }.onFailure { err ->
+                _statusMessage.value = "Native cross-reference error: ${err.message}"
+            }
+            _isAnalyzingCallGraph.value = false
+        }
+    }
+
+    // ---- #9 Game Asset Browser ----
+
+    fun scanActiveProjectGameAssets() {
+        val pid = _activeProjectId.value ?: run {
+            _statusMessage.value = "Open or select a project first."
+            return
+        }
+        viewModelScope.launch {
+            _isInspectingAssets.value = true
+            runCatching {
+                val proj = repo.getProject(pid) ?: throw IllegalStateException("Project not found.")
+                withContext(Dispatchers.IO) {
+                    GameAssetInspector.inspectArchive(File(proj.workspacePath))
+                }
+            }.onSuccess { catalog ->
+                _gameAssetCatalog.value = catalog
+            }.onFailure { err ->
+                _statusMessage.value = "Asset scan failed: ${err.message}"
+            }
+            _isInspectingAssets.value = false
+        }
+    }
+
+    // ---- #10 Batch Decompile Queue ----
+
+    fun enqueueBatchUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val newItems = uris.map { uri ->
+            BatchQueueItem(
+                id = UUID.randomUUID().toString().take(8),
+                displayName = queryDisplayName(uri) ?: uri.lastPathSegment ?: "archive.apk",
+                uriString = uri.toString(),
+                status = BatchJobStatus.QUEUED,
+                progress = 0f,
+                stageNote = "Queued for sequential decompilation"
+            )
+        }
+        _batchQueue.value = _batchQueue.value + newItems
+        if (!_isBatchRunning.value) {
+            processNextBatchQueue()
+        }
+    }
+
+    private fun processNextBatchQueue() {
+        viewModelScope.launch {
+            _isBatchRunning.value = true
+            while (true) {
+                val next = _batchQueue.value.firstOrNull { it.status == BatchJobStatus.QUEUED } ?: break
+                updateBatchItem(next.id) { it.copy(status = BatchJobStatus.RUNNING, progress = 0.08f, stageNote = "Opening stream…") }
+                runCatching {
+                    val uri = Uri.parse(next.uriString ?: error("Missing URI"))
+                    val bundle = engine.analyzeUri(
+                        uri = uri,
+                        displayName = next.displayName,
+                        workspaceRoot = workspacesRoot,
+                        onProgress = { work ->
+                            if (work is AnalysisProgress.Working) {
+                                updateBatchItem(next.id) {
+                                    it.copy(progress = work.fraction, stageNote = "${work.stage}: ${work.detail}")
+                                }
+                            }
+                        }
+                    )
+                    val extraSymbols = withContext(Dispatchers.IO) { buildExtraSymbols(bundle) }
+                    repo.persistAnalysis(bundle, extraSymbols)
+                    runPostImportSecurityPass(bundle)
+                    bundle
+                }.onSuccess { bundle ->
+                    updateBatchItem(next.id) {
+                        it.copy(
+                            status = BatchJobStatus.COMPLETED,
+                            progress = 1f,
+                            stageNote = "Done (${bundle.nodes.size} nodes, ${bundle.primaryFramework})",
+                            resultProjectId = bundle.projectId
+                        )
+                    }
+                }.onFailure { err ->
+                    updateBatchItem(next.id) {
+                        it.copy(
+                            status = BatchJobStatus.FAILED,
+                            progress = 1f,
+                            stageNote = "Failed",
+                            errorMessage = err.message ?: "Decompile error"
+                        )
+                    }
+                }
+            }
+            _isBatchRunning.value = false
+            resourceManager.refreshMemoryState()
+        }
+    }
+
+    private fun updateBatchItem(id: String, transform: (BatchQueueItem) -> BatchQueueItem) {
+        _batchQueue.value = _batchQueue.value.map { if (it.id == id) transform(it) else it }
+    }
+
+    fun clearCompletedBatchItems() {
+        _batchQueue.value = _batchQueue.value.filter { it.status == BatchJobStatus.QUEUED || it.status == BatchJobStatus.RUNNING }
+    }
+
+    // ---- #14 / #16 / #18 Project Tools ----
+
+    fun runProjectRegexSearch(pattern: String, replacement: String, ignoreCase: Boolean) {
+        val pid = _activeProjectId.value ?: run {
+            _statusMessage.value = "Open or select a project first."
+            return
+        }
+        viewModelScope.launch {
+            _isRunningProjectTool.value = true
+            runCatching {
+                val proj = repo.getProject(pid) ?: throw IllegalStateException("Project not found.")
+                withContext(Dispatchers.IO) {
+                    ProjectToolsEngine.searchProjectRegex(File(proj.workspacePath), pattern, replacement, ignoreCase)
+                }
+            }.onSuccess { report ->
+                _regexReport.value = report
+            }.onFailure { err ->
+                _statusMessage.value = "Regex search error: ${err.message}"
+            }
+            _isRunningProjectTool.value = false
+        }
+    }
+
+    fun loadProjectDependencies() {
+        val pid = _activeProjectId.value ?: return
+        viewModelScope.launch {
+            _isRunningProjectTool.value = true
+            runCatching {
+                val proj = repo.getProject(pid) ?: throw IllegalStateException("Project not found.")
+                val dex = repo.getDexClassesBounded(pid, 10_000)
+                val libs = repo.getNodesByKinds(pid, listOf(NodeKind.NATIVE_LIB, NodeKind.PE_NATIVE)).map { it.displayName }
+                withContext(Dispatchers.IO) {
+                    ProjectToolsEngine.extractDependencyTree(File(proj.workspacePath), dex, libs)
+                }
+            }.onSuccess { groups ->
+                _dependencyGroups.value = groups
+            }.onFailure { err ->
+                _statusMessage.value = "Dependency scan failed: ${err.message}"
+            }
+            _isRunningProjectTool.value = false
+        }
+    }
+
+    fun extractActiveProjectEndpointsAndSecrets() {
+        val pid = _activeProjectId.value ?: return
+        viewModelScope.launch {
+            _isRunningProjectTool.value = true
+            runCatching {
+                val proj = repo.getProject(pid) ?: throw IllegalStateException("Project not found.")
+                val strHits = repo.searchSymbols(pid, "", "STRING").first.map { it.name }
+                withContext(Dispatchers.IO) {
+                    ProjectToolsEngine.extractEndpointsAndSecrets(File(proj.workspacePath), strHits)
+                }
+            }.onSuccess { list ->
+                _extractedIndicators.value = list
+            }.onFailure { err ->
+                _statusMessage.value = "Endpoint scan failed: ${err.message}"
+            }
+            _isRunningProjectTool.value = false
+        }
+    }
+
+    // ---- #17 APK Repack & Debug Signer ----
+
+    fun runRepackAndDebugSign(patchEntryPath: String?, patchText: String?) {
+        val pid = _activeProjectId.value ?: run {
+            _statusMessage.value = "Open an APK or ZIP project first to repack."
+            return
+        }
+        viewModelScope.launch {
+            _isRepacking.value = true
+            runCatching {
+                val proj = repo.getProject(pid) ?: throw IllegalStateException("Project not found.")
+                val sourceFile = File(proj.workspacePath)
+                val outDir = File(app.cacheDir, "repack_out").apply { mkdirs() }
+                val baseName = proj.displayName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val outApk = File(outDir, "${baseName}_debug_signed.apk")
+                val overrides = if (!patchEntryPath.isNullOrBlank() && patchText != null) {
+                    mapOf(patchEntryPath.trim() to patchText.toByteArray(Charsets.UTF_8))
+                } else emptyMap()
+                withContext(Dispatchers.IO) {
+                    ApkRepackSigner.repackAndDebugSign(sourceFile, outApk, overrides)
+                }
+            }.onSuccess { res ->
+                _repackResult.value = res
+                _statusMessage.value = "Repacked & debug-signed ${res.outputFile.name} (${res.entryCount} entries)"
+            }.onFailure { err ->
+                _statusMessage.value = "Repack failed: ${err.message}"
+            }
+            _isRepacking.value = false
+        }
+    }
+
+    fun exportRepackedApkToUri(destUri: Uri) {
+        val staged = _repackResult.value?.outputFile ?: return
+        if (!staged.exists()) return
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openOutputStream(destUri)?.use { out ->
+                        staged.inputStream().use { inp -> inp.copyTo(out) }
+                    } ?: error("Cannot open output destination")
+                    staged.length()
+                }
+            }
+            res.onSuccess { bytes ->
+                _statusMessage.value = "Exported signed APK (${bytes / 1024} KB)"
+            }.onFailure { err ->
+                _statusMessage.value = "Export failed: ${err.message}"
+            }
+        }
     }
 }

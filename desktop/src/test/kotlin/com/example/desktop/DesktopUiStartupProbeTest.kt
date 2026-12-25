@@ -68,7 +68,14 @@ class DesktopUiStartupProbeTest {
                 println("Icon decoded: ${img.width}x${img.height}")
             }
 
-            listOf("fonts/space_grotesk.ttf", "fonts/inter.ttf", "fonts/jetbrains_mono.ttf").forEach { path ->
+            listOf(
+                "fonts/space_grotesk.ttf",
+                "fonts/inter.ttf",
+                "fonts/jetbrains_mono.ttf",
+                "fonts/fira_code.ttf",
+                "fonts/roboto_mono.ttf",
+                "fonts/source_code_pro.ttf"
+            ).forEach { path ->
                 val s = loader.getResourceAsStream(path)
                 assertNotNull("Font missing: $path", s)
                 println("Font found: $path (${s!!.use { it.readBytes().size }} bytes)")
@@ -114,7 +121,7 @@ class DesktopUiStartupProbeTest {
                         onOpenMalwareAnalysis = {},
                         onOpenSandboxSecurity = {},
                         onOpenSettings = {},
-                        onSwitchClassicUi = {},
+                        onOpenCommandPalette = {},
                         onSelectRecentProject = {},
                         onDeleteRecentProject = {},
                         onClearCaches = {},
