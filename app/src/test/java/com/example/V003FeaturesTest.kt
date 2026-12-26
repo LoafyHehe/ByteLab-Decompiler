@@ -375,4 +375,115 @@ class V003FeaturesTest {
         assertTrue(md.contains("Webhook Exfiltration"))
         assertTrue(md.contains("https://discord.com/api/webhooks/1/2"))
     }
+
+    @Test
+    fun `detectBytes unwraps Godot RSRC oggvorbisstr and sample WAV payloads and streams offset copy`() {
+        val tempDir = Files.createTempDirectory("bytelab_godot_payload_test").toFile()
+        try {
+            val oggBytes = oggWithMarker(
+                byteArrayOf(0x01) + "vorbis".toByteArray(StandardCharsets.US_ASCII) + ByteArray(24)
+            )
+            val rsrcPrefix = "RSRC".toByteArray(StandardCharsets.US_ASCII) + ByteArray(92)
+            val oggContainer = rsrcPrefix + oggBytes
+            val oggFile = File(tempDir, "bgm.oggvorbisstr").apply { writeBytes(oggContainer) }
+
+            val oggSig = MediaSignatureDetector.detectFile(oggFile)
+            assertEquals("godot_ogg", oggSig.formatId)
+            assertEquals(MediaSignatureDetector.MediaCategory.AUDIO, oggSig.category)
+            assertEquals("ogg", oggSig.suggestedExtension)
+            assertEquals(rsrcPrefix.size, oggSig.embeddedPayloadOffset)
+
+            val unwrappedOgg = File(tempDir, "unwrapped.ogg")
+            assertTrue(MediaSignatureDetector.copyPayloadFromOffset(oggFile, oggSig.embeddedPayloadOffset.toLong(), unwrappedOgg))
+            assertTrue(unwrappedOgg.readBytes().contentEquals(oggBytes))
+
+            val wavBytes = "RIFF".toByteArray(StandardCharsets.US_ASCII) +
+                byteArrayOf(0x24, 0x00, 0x00, 0x00) +
+                "WAVE".toByteArray(StandardCharsets.US_ASCII) +
+                "fmt ".toByteArray(StandardCharsets.US_ASCII) +
+                ByteArray(24)
+            val samplePrefix = "RSRC".toByteArray(StandardCharsets.US_ASCII) + ByteArray(64)
+            val sampleFile = File(tempDir, "hit.sample").apply { writeBytes(samplePrefix + wavBytes) }
+
+            val wavSig = MediaSignatureDetector.detectFile(sampleFile)
+            assertEquals("godot_wav", wavSig.formatId)
+            assertEquals(MediaSignatureDetector.MediaCategory.AUDIO, wavSig.category)
+            assertEquals("wav", wavSig.suggestedExtension)
+            assertEquals(samplePrefix.size, wavSig.embeddedPayloadOffset)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `resolveGodotImportCompanionInZip resolves sibling imported path and fuzzy stem`() {
+        val tempDir = Files.createTempDirectory("bytelab_zip_import_test").toFile()
+        try {
+            val zipFile = File(tempDir, "game.apk")
+            ZipOutputStream(zipFile.outputStream()).use { zos ->
+                // 1. Direct sibling
+                zos.putNextEntry(ZipEntry("assets/ui/icon.png"))
+                zos.write(pngHeaderBytes())
+                zos.closeEntry()
+
+                // 2. Godot .godot/imported/ path referenced by `path=`
+                zos.putNextEntry(ZipEntry("assets/.godot/imported/theme.ogg-abcdef12.oggvorbisstr"))
+                zos.write("RSRC".toByteArray(StandardCharsets.US_ASCII) + ByteArray(16))
+                zos.closeEntry()
+
+                // 3. Fuzzy stem match inside .import/
+                zos.putNextEntry(ZipEntry("assets/.import/hero_banner.webp-99887766.stex"))
+                zos.write("GST2".toByteArray(StandardCharsets.US_ASCII) + ByteArray(16))
+                zos.closeEntry()
+            }
+
+            val siblingMatch = MediaSignatureDetector.resolveGodotImportCompanionInZip(
+                zipFile = zipFile,
+                archiveInternalPath = "assets/ui/icon.png.import",
+                importText = "[remap]\nimporter=\"texture\"\n"
+            )
+            assertEquals("assets/ui/icon.png", siblingMatch)
+
+            val pathMatch = MediaSignatureDetector.resolveGodotImportCompanionInZip(
+                zipFile = zipFile,
+                archiveInternalPath = "assets/audio/theme.ogg.import",
+                importText = """
+                    [remap]
+                    importer="oggvorbisstr"
+                    path="res://.godot/imported/theme.ogg-abcdef12.oggvorbisstr"
+                """.trimIndent()
+            )
+            assertEquals("assets/.godot/imported/theme.ogg-abcdef12.oggvorbisstr", pathMatch)
+
+            val fuzzyMatch = MediaSignatureDetector.resolveGodotImportCompanionInZip(
+                zipFile = zipFile,
+                archiveInternalPath = "assets/sprites/hero_banner.webp.import",
+                importText = "[remap]\nimporter=\"texture\"\n"
+            )
+            assertEquals("assets/.import/hero_banner.webp-99887766.stex", fuzzyMatch)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `resolveCompanionFile finds fuzzy stem match inside godot imported directory`() {
+        val tempDir = Files.createTempDirectory("bytelab_local_import_test").toFile()
+        try {
+            val spritesDir = File(tempDir, "sprites").apply { mkdirs() }
+            val importedDir = File(tempDir, ".godot/imported").apply { mkdirs() }
+            val importFile = File(spritesDir, "boss_idle.webp.import").apply {
+                writeText("[remap]\nimporter=\"texture\"\ntype=\"CompressedTexture2D\"\n")
+            }
+            val expectedCtex = File(importedDir, "boss_idle.webp-1234abcd.ctex").apply {
+                writeBytes("GST2".toByteArray(StandardCharsets.US_ASCII) + ByteArray(16) + webpHeaderBytes())
+            }
+
+            val found = MediaSignatureDetector.resolveCompanionFile(importFile)
+            assertNotNull(found)
+            assertEquals(expectedCtex.canonicalPath, found?.canonicalPath)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

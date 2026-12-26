@@ -115,14 +115,19 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.core.engine.DeviceFileBrowser
 import com.example.core.engine.DeviceFileEntry
 import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.MediaSignatureDetector
 import com.example.ui.components.AudioWaveformAndLoopBar
 import com.example.ui.components.HexSignatureInspectorPanel
+import com.example.ui.components.MissingImportCompanionCard
 import com.example.ui.components.SpriteSheetSlicerDialog
+import com.example.ui.components.VlcAudioFallbackController
+import com.example.ui.components.VlcVideoPlayerView
 import com.example.ui.components.bounceClick
 import com.example.ui.components.formatBytes
+import com.example.ui.components.unwrapMediaToCacheFile
 import com.example.ui.theme.CxSkyBottom
 import com.example.ui.theme.CxSkyTop
 import com.example.ui.theme.CxTileOrange
@@ -131,6 +136,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -147,6 +153,14 @@ private data class AudioMetadataInfo(
     val album: String? = null,
     val bitrateKbps: Int = 0,
     val art: ImageBitmap? = null
+)
+
+private data class QuadResolution(
+    val uri: Uri,
+    val sig: MediaSignatureDetector.DetectedSignature,
+    val hex: String,
+    val kind: MediaViewerKind,
+    val missingCompanion: Boolean
 )
 
 /**
@@ -177,49 +191,133 @@ fun MediaViewerScreen(
     var resolvedKind by remember(entry.id) { mutableStateOf(initialKind) }
     var detectedSig by remember(entry.id) { mutableStateOf<MediaSignatureDetector.DetectedSignature?>(null) }
     var hexDumpText by remember(entry.id) { mutableStateOf("") }
+    var missingImportCompanion by remember(entry.id) { mutableStateOf(false) }
     var showHexPanel by remember { mutableStateOf(false) }
     var resolving by remember(entry.id) { mutableStateOf(true) }
     var showInfo by remember { mutableStateOf(false) }
 
     LaunchedEffect(entry.id) {
         resolving = true
+        missingImportCompanion = false
         val outcome = withContext(Dispatchers.IO) {
             val baseUri = DeviceFileTools.resolvePlayableUri(context, entry, context.cacheDir)
-            if (baseUri == null) return@withContext null
-            val rawBytes = runCatching {
-                context.contentResolver.openInputStream(baseUri)?.use { it.readNBytes(65_536) }
-            }.getOrNull() ?: ByteArray(0)
-            var sig = MediaSignatureDetector.detectBytes(rawBytes, entry.name, entry.sizeBytes.coerceAtLeast(rawBytes.size.toLong()))
-            var finalUri = baseUri
-            var hexBytes = rawBytes
+                ?: return@withContext null
 
-            // If this is a real local file, parse deeper Ogg/OGV info & resolve Godot .import companion
+            var finalUri = baseUri
+            var sig: MediaSignatureDetector.DetectedSignature
+            var hexBytes: ByteArray
+            var isMissingCompanion = false
+
             if (baseUri.scheme == "file" && baseUri.path != null) {
-                val f = File(baseUri.path!!)
-                sig = MediaSignatureDetector.detectFile(f)
+                var activeFile = File(baseUri.path!!)
+                sig = MediaSignatureDetector.detectFile(activeFile)
+
                 if (sig.formatId == "godot_import") {
-                    val companion = MediaSignatureDetector.resolveCompanionFile(f)
-                    if (companion != null) {
+                    val archivePath = entry.archiveInternalPath
+                    val zipPath = entry.localPath
+                    val companion: File? = if (archivePath != null && zipPath != null) {
+                        val zipFile = File(zipPath)
+                        val importText = if (activeFile.length() in 1L..65_536L) {
+                            runCatching { activeFile.readText(StandardCharsets.UTF_8) }.getOrNull().orEmpty()
+                        } else ""
+                        val compZipPath = MediaSignatureDetector.resolveGodotImportCompanionInZip(
+                            zipFile = zipFile,
+                            archiveInternalPath = archivePath,
+                            importText = importText
+                        )
+                        if (compZipPath != null) {
+                            val safeName = compZipPath.substringAfterLast('/').replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+                            val previewDir = File(context.cacheDir, "zip_media_preview").apply { mkdirs() }
+                            val compOut = File(previewDir, "${zipFile.name.hashCode()}_${compZipPath.hashCode()}_$safeName")
+                            val ready = (compOut.exists() && compOut.length() > 0L) ||
+                                DeviceFileBrowser(context).extractSingleZipEntry(zipFile, compZipPath, compOut)
+                            if (ready) compOut else null
+                        } else null
+                    } else {
+                        MediaSignatureDetector.resolveCompanionFile(activeFile)
+                    }
+
+                    if (companion != null && companion.exists()) {
                         val compSig = MediaSignatureDetector.detectFile(companion)
                         sig = compSig.copy(isImportWrapped = true, godotImport = sig.godotImport)
-                        val compBytes = runCatching { companion.inputStream().use { it.readNBytes(65_536) } }.getOrNull() ?: ByteArray(0)
-                        hexBytes = compBytes
-                        finalUri = Uri.fromFile(companion)
-                        if (compSig.embeddedPayloadOffset > 0) {
-                            val full = runCatching { companion.readBytes() }.getOrNull()
-                            if (full != null && compSig.embeddedPayloadOffset < full.size) {
-                                val unwrapped = File(context.cacheDir, "unwrapped_${companion.name}.${compSig.suggestedExtension}")
-                                unwrapped.writeBytes(full.copyOfRange(compSig.embeddedPayloadOffset, full.size))
-                                finalUri = Uri.fromFile(unwrapped)
-                            }
-                        }
+                        activeFile = companion
+                    } else {
+                        isMissingCompanion = true
                     }
-                } else if (sig.embeddedPayloadOffset > 0 && f.length() < 32_000_000L) {
-                    val full = runCatching { f.readBytes() }.getOrNull()
-                    if (full != null && sig.embeddedPayloadOffset < full.size) {
-                        val unwrapped = File(context.cacheDir, "unwrapped_${f.name}.${sig.suggestedExtension}")
-                        unwrapped.writeBytes(full.copyOfRange(sig.embeddedPayloadOffset, full.size))
-                        finalUri = Uri.fromFile(unwrapped)
+                }
+
+                hexBytes = runCatching {
+                    activeFile.inputStream().use { it.readNBytes(65_536) }
+                }.getOrNull() ?: ByteArray(0)
+
+                if (!isMissingCompanion) {
+                    val unwrapped = unwrapMediaToCacheFile(activeFile, sig, context.cacheDir)
+                    if (unwrapped.absolutePath != activeFile.absolutePath && sig.embeddedPayloadOffset > 0) {
+                        val unwrappedSig = MediaSignatureDetector.detectFile(unwrapped)
+                        sig = unwrappedSig.copy(
+                            displayName = sig.displayName,
+                            isImportWrapped = sig.isImportWrapped,
+                            godotImport = sig.godotImport,
+                            embeddedPayloadOffset = sig.embeddedPayloadOffset
+                        )
+                    }
+                    finalUri = Uri.fromFile(unwrapped)
+                } else {
+                    finalUri = Uri.fromFile(activeFile)
+                }
+            } else {
+                // SAF / content:// URI path
+                val rawBytes = runCatching {
+                    context.contentResolver.openInputStream(baseUri)?.use { it.readNBytes(65_536) }
+                }.getOrNull() ?: ByteArray(0)
+                hexBytes = rawBytes
+                sig = MediaSignatureDetector.detectBytes(
+                    rawBytes,
+                    entry.name,
+                    entry.sizeBytes.coerceAtLeast(rawBytes.size.toLong())
+                )
+                if (sig.formatId == "godot_import") {
+                    isMissingCompanion = true
+                } else {
+                    val effExt = MediaSignatureDetector.effectiveExtension(entry.name)
+                    val shouldMaterialize = sig.embeddedPayloadOffset > 0 ||
+                        sig.formatId == "ogv" ||
+                        sig.formatId == "godot_ogv" ||
+                        sig.suggestedExtension == "ogv" ||
+                        effExt in setOf("ogv", "ogm") ||
+                        MediaSignatureDetector.isImportFile(entry.name)
+                    if (shouldMaterialize) {
+                        val ext = sig.suggestedExtension.ifBlank { effExt }.ifBlank { "bin" }
+                        val outDir = File(context.cacheDir, "unwrapped_media").apply { mkdirs() }
+                        val dest = File(outDir, "saf_${baseUri.toString().hashCode()}_${entry.sizeBytes}_${sig.embeddedPayloadOffset}.$ext")
+                        val ready = (dest.exists() && dest.length() > 0L) || runCatching {
+                            context.contentResolver.openInputStream(baseUri)?.use { input ->
+                                if (sig.embeddedPayloadOffset > 0) {
+                                    var remaining = sig.embeddedPayloadOffset.toLong()
+                                    while (remaining > 0L) {
+                                        val skipped = input.skip(remaining)
+                                        if (skipped <= 0L) {
+                                            if (input.read() < 0) break
+                                            remaining -= 1L
+                                        } else {
+                                            remaining -= skipped
+                                        }
+                                    }
+                                }
+                                dest.outputStream().use { out -> input.copyTo(out) }
+                            }
+                            dest.exists() && dest.length() > 0L
+                        }.getOrDefault(false)
+                        if (ready) {
+                            val fileSig = MediaSignatureDetector.detectFile(dest)
+                            sig = fileSig.copy(
+                                displayName = if (sig.embeddedPayloadOffset > 0) sig.displayName else fileSig.displayName,
+                                isImportWrapped = sig.isImportWrapped,
+                                godotImport = sig.godotImport,
+                                embeddedPayloadOffset = sig.embeddedPayloadOffset
+                            )
+                            finalUri = Uri.fromFile(dest)
+                        }
                     }
                 }
             }
@@ -231,15 +329,17 @@ fun MediaViewerScreen(
                 MediaSignatureDetector.MediaCategory.AUDIO -> MediaViewerKind.AUDIO
                 else -> initialKind
             }
-            Triple(finalUri, sig, hex) to realKind
+            QuadResolution(finalUri, sig, hex, realKind, isMissingCompanion)
         }
         if (outcome != null) {
-            resolvedUri = outcome.first.first
-            detectedSig = outcome.first.second
-            hexDumpText = outcome.first.third
-            resolvedKind = outcome.second
+            resolvedUri = outcome.uri
+            detectedSig = outcome.sig
+            hexDumpText = outcome.hex
+            resolvedKind = outcome.kind
+            missingImportCompanion = outcome.missingCompanion
         } else {
             resolvedUri = null
+            missingImportCompanion = false
         }
         resolving = false
     }
@@ -308,6 +408,19 @@ fun MediaViewerScreen(
                     }
                 }
             }
+            missingImportCompanion && detectedSig != null -> {
+                MissingImportCompanionCard(
+                    entry = entry,
+                    signature = detectedSig!!,
+                    hexDump = hexDumpText,
+                    showHexPanel = showHexPanel,
+                    onToggleHexPanel = { showHexPanel = !showHexPanel },
+                    onBack = onBack,
+                    onInfo = { showInfo = true },
+                    onShare = { onShare(entry) },
+                    onOpenExternal = { onOpenExternal(entry) }
+                )
+            }
             resolvedKind == MediaViewerKind.IMAGE -> {
                 BuiltInImageViewer(
                     entry = entry,
@@ -346,22 +459,45 @@ fun MediaViewerScreen(
                 )
             }
             resolvedKind == MediaViewerKind.VIDEO -> {
-                BuiltInVideoPlayer(
-                    entry = entry,
-                    uri = resolvedUri!!,
-                    signature = detectedSig,
-                    hexDump = hexDumpText,
-                    showHexPanel = showHexPanel,
-                    onToggleHexPanel = { showHexPanel = !showHexPanel },
-                    canPrev = canPrev,
-                    canNext = canNext,
-                    onPrev = { if (canPrev) onSelectItem(playlist[currentIndex - 1]) },
-                    onNext = { if (canNext) onSelectItem(playlist[currentIndex + 1]) },
-                    onBack = onBack,
-                    onInfo = { showInfo = true },
-                    onShare = { onShare(entry) },
-                    onOpenExternal = { onOpenExternal(entry) }
-                )
+                val isOgvLike = detectedSig?.formatId == "ogv" ||
+                    detectedSig?.formatId == "godot_ogv" ||
+                    detectedSig?.suggestedExtension == "ogv" ||
+                    MediaSignatureDetector.effectiveExtension(entry.name) in setOf("ogv", "ogm")
+                if (isOgvLike) {
+                    VlcVideoPlayerView(
+                        entry = entry,
+                        uri = resolvedUri!!,
+                        signature = detectedSig,
+                        hexDump = hexDumpText,
+                        showHexPanel = showHexPanel,
+                        onToggleHexPanel = { showHexPanel = !showHexPanel },
+                        canPrev = canPrev,
+                        canNext = canNext,
+                        onPrev = { if (canPrev) onSelectItem(playlist[currentIndex - 1]) },
+                        onNext = { if (canNext) onSelectItem(playlist[currentIndex + 1]) },
+                        onBack = onBack,
+                        onInfo = { showInfo = true },
+                        onShare = { onShare(entry) },
+                        onOpenExternal = { onOpenExternal(entry) }
+                    )
+                } else {
+                    BuiltInVideoPlayer(
+                        entry = entry,
+                        uri = resolvedUri!!,
+                        signature = detectedSig,
+                        hexDump = hexDumpText,
+                        showHexPanel = showHexPanel,
+                        onToggleHexPanel = { showHexPanel = !showHexPanel },
+                        canPrev = canPrev,
+                        canNext = canNext,
+                        onPrev = { if (canPrev) onSelectItem(playlist[currentIndex - 1]) },
+                        onNext = { if (canNext) onSelectItem(playlist[currentIndex + 1]) },
+                        onBack = onBack,
+                        onInfo = { showInfo = true },
+                        onShare = { onShare(entry) },
+                        onOpenExternal = { onOpenExternal(entry) }
+                    )
+                }
             }
         }
     }
@@ -392,6 +528,7 @@ private fun BuiltInImageViewer(
     var rotation by remember(uri) { mutableFloatStateOf(0f) }
     var chromeVisible by remember { mutableStateOf(true) }
     var slicerBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var imageDecodeFailed by remember(uri) { mutableStateOf(false) }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -443,6 +580,8 @@ private fun BuiltInImageViewer(
                     model = uri,
                     contentDescription = entry.name,
                     contentScale = ContentScale.Fit,
+                    onSuccess = { imageDecodeFailed = false },
+                    onError = { imageDecodeFailed = true },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -454,6 +593,39 @@ private fun BuiltInImageViewer(
                         }
                         .testTag("image_viewer_canvas")
                 )
+                if (imageDecodeFailed) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF141C25).copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, Color(0xFFFF8A80).copy(alpha = 0.45f)),
+                        modifier = Modifier.align(Alignment.Center).padding(20.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Could not decode image bytes",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = signature?.displayName?.let {
+                                    "Detected as $it, but Android's bitmap decoder rejected the stream. Inspect the hex header or open externally."
+                                } ?: "The file may be a compressed engine texture or damaged image. Inspect the hex header or open externally.",
+                                color = Color.LightGray,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = onToggleHexPanel) { Text("Inspect Hex") }
+                                Button(onClick = onOpenExternal) { Text("Open External") }
+                            }
+                        }
+                    }
+                }
             }
             if (showHexPanel && signature != null) {
                 HexSignatureInspectorPanel(
@@ -592,6 +764,7 @@ private fun BuiltInAudioPlayer(
     var muted by remember { mutableStateOf(false) }
     var speed by remember { mutableFloatStateOf(1f) }
     var errorText by remember(uri) { mutableStateOf<String?>(null) }
+    var usingVlcFallback by remember(uri) { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var loopStartMs by remember(uri) { mutableStateOf<Long?>(null) }
     var loopEndMs by remember(uri) { mutableStateOf<Long?>(null) }
@@ -606,7 +779,12 @@ private fun BuiltInAudioPlayer(
         }
         waveformBars = withContext(Dispatchers.IO) {
             runCatching {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(120_000) } ?: ByteArray(0)
+                val stream = if (uri.scheme == "file" && uri.path != null) {
+                    File(uri.path!!).inputStream()
+                } else {
+                    context.contentResolver.openInputStream(uri)
+                }
+                val bytes = stream?.use { it.readNBytes(120_000) } ?: ByteArray(0)
                 if (bytes.isEmpty()) emptyList() else {
                     val buckets = 48
                     val step = (bytes.size / buckets).coerceAtLeast(1)
@@ -627,14 +805,29 @@ private fun BuiltInAudioPlayer(
             playWhenReady = true
         }
     }
+    val vlcFallback = remember(context) { VlcAudioFallbackController(context) }
 
-    DisposableEffect(player, lifecycleOwner) {
+    fun seekActive(targetMs: Long) {
+        val clamped = targetMs.coerceAtLeast(0L)
+        if (usingVlcFallback) {
+            vlcFallback.seekTo(clamped)
+            positionMs = clamped
+        } else {
+            player.seekTo(clamped)
+        }
+    }
+
+    fun currentActivePosition(): Long =
+        if (usingVlcFallback) vlcFallback.currentPositionMs() else player.currentPosition.coerceAtLeast(0L)
+
+    DisposableEffect(player, vlcFallback, lifecycleOwner) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
+                if (!usingVlcFallback) isPlaying = playing
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (usingVlcFallback) return
                 if (playbackState == Player.STATE_READY) {
                     durationMs = player.duration.coerceAtLeast(0L)
                 }
@@ -644,12 +837,35 @@ private fun BuiltInAudioPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                errorText = error.localizedMessage ?: "Unsupported audio format."
+                if (usingVlcFallback) return
+                usingVlcFallback = true
+                errorText = null
+                runCatching { player.stop() }
+                val started = vlcFallback.play(
+                    uri = uri,
+                    speed = speed,
+                    muted = muted,
+                    onPlayingChanged = { playing -> isPlaying = playing },
+                    onLengthChanged = { len -> if (len > 0L) durationMs = len },
+                    onEnded = {
+                        if (repeatOne) {
+                            vlcFallback.seekTo(0L)
+                            vlcFallback.resume()
+                        } else if (canNext) {
+                            onSelectItem(playlist[currentIndex + 1])
+                        }
+                    },
+                    onError = { msg -> errorText = msg }
+                )
+                if (!started) {
+                    errorText = error.localizedMessage ?: "Unsupported audio format."
+                }
             }
         }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 player.pause()
+                vlcFallback.pause()
             }
         }
         player.addListener(listener)
@@ -658,11 +874,14 @@ private fun BuiltInAudioPlayer(
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             player.removeListener(listener)
             player.release()
+            vlcFallback.release()
         }
     }
 
     LaunchedEffect(uri) {
         errorText = null
+        usingVlcFallback = false
+        vlcFallback.pause()
         positionMs = 0L
         durationMs = 0L
         player.setMediaItem(MediaItem.fromUri(uri))
@@ -674,26 +893,32 @@ private fun BuiltInAudioPlayer(
         player.repeatMode = if (repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
 
-    LaunchedEffect(speed) {
+    LaunchedEffect(speed, usingVlcFallback) {
         player.setPlaybackSpeed(speed)
+        if (usingVlcFallback) vlcFallback.setSpeed(speed)
     }
 
-    LaunchedEffect(muted) {
+    LaunchedEffect(muted, usingVlcFallback) {
         player.volume = if (muted) 0f else 1f
+        if (usingVlcFallback) vlcFallback.setMuted(muted)
     }
 
-    LaunchedEffect(player, isPlaying, isSeeking, loopStartMs, loopEndMs) {
+    LaunchedEffect(player, vlcFallback, usingVlcFallback, isPlaying, isSeeking, loopStartMs, loopEndMs) {
         while (true) {
             if (!isSeeking) {
-                val cur = player.currentPosition.coerceAtLeast(0L)
+                val cur = if (usingVlcFallback) vlcFallback.currentPositionMs() else player.currentPosition.coerceAtLeast(0L)
                 positionMs = cur
-                if (durationMs <= 0L && player.duration > 0L) {
-                    durationMs = player.duration
+                val dur = if (usingVlcFallback) vlcFallback.durationMs() else player.duration
+                if (durationMs <= 0L && dur > 0L) {
+                    durationMs = dur
+                }
+                if (usingVlcFallback) {
+                    isPlaying = vlcFallback.isPlaying()
                 }
                 val a = loopStartMs
                 val b = loopEndMs
                 if (a != null && b != null && b > a + 200L && cur >= b) {
-                    player.seekTo(a)
+                    seekActive(a)
                 }
             }
             delay(200L)
@@ -774,7 +999,11 @@ private fun BuiltInAudioPlayer(
     ) {
         ViewerTopBar(
             title = "Now Playing",
-            subtitle = if (playlist.size > 1) "Track ${currentIndex + 1} of ${playlist.size}" else entry.extension.uppercase(Locale.US),
+            subtitle = buildString {
+                if (playlist.size > 1) append("Track ${currentIndex + 1} of ${playlist.size}")
+                else append(MediaSignatureDetector.effectiveExtension(entry.name).uppercase(Locale.US))
+                if (usingVlcFallback) append(" • LibVLC")
+            },
             statusTop = statusTop,
             onBack = onBack,
             onInfo = onInfo,
@@ -876,7 +1105,7 @@ private fun BuiltInAudioPlayer(
                     positionMs = (frac * durationMs).toLong()
                 },
                 onValueChangeFinished = {
-                    player.seekTo(positionMs)
+                    seekActive(positionMs)
                     isSeeking = false
                 },
                 colors = SliderDefaults.colors(
@@ -892,7 +1121,7 @@ private fun BuiltInAudioPlayer(
                 durationMs = durationMs,
                 loopStartMs = loopStartMs,
                 loopEndMs = loopEndMs,
-                onSeekTo = { player.seekTo(it) },
+                onSeekTo = { seekActive(it) },
                 onSetLoopA = { loopStartMs = positionMs },
                 onSetLoopB = {
                     val b = positionMs
@@ -936,7 +1165,7 @@ private fun BuiltInAudioPlayer(
                         modifier = Modifier.size(30.dp)
                     )
                 }
-                IconButton(onClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) }) {
+                IconButton(onClick = { seekActive(currentActivePosition() - 10_000L) }) {
                     Icon(
                         Icons.Rounded.Replay10,
                         contentDescription = "Back 10 seconds",
@@ -951,7 +1180,11 @@ private fun BuiltInAudioPlayer(
                         .size(66.dp)
                         .clip(CircleShape)
                         .bounceClick(pressedScale = 0.90f) {
-                            if (player.isPlaying) player.pause() else player.play()
+                            if (usingVlcFallback) {
+                                if (vlcFallback.isPlaying()) vlcFallback.pause() else vlcFallback.resume()
+                            } else {
+                                if (player.isPlaying) player.pause() else player.play()
+                            }
                         }
                         .testTag("audio_play_pause_button")
                 ) {
@@ -965,8 +1198,8 @@ private fun BuiltInAudioPlayer(
                     }
                 }
                 IconButton(onClick = {
-                    val target = (player.currentPosition + 10_000L)
-                    player.seekTo(if (durationMs > 0L) target.coerceAtMost(durationMs) else target)
+                    val target = currentActivePosition() + 10_000L
+                    seekActive(if (durationMs > 0L) target.coerceAtMost(durationMs) else target)
                 }) {
                     Icon(
                         Icons.Rounded.Forward10,
@@ -1064,7 +1297,27 @@ private fun BuiltInVideoPlayer(
     var muted by remember { mutableStateOf(false) }
     var landscape by remember { mutableStateOf(false) }
     var resizeZoom by remember { mutableStateOf(false) }
-    var errorText by remember(uri) { mutableStateOf<String?>(null) }
+    var useVlcFallback by remember(uri) { mutableStateOf(false) }
+
+    if (useVlcFallback) {
+        VlcVideoPlayerView(
+            entry = entry,
+            uri = uri,
+            signature = signature,
+            hexDump = hexDump,
+            showHexPanel = showHexPanel,
+            onToggleHexPanel = onToggleHexPanel,
+            canPrev = canPrev,
+            canNext = canNext,
+            onPrev = onPrev,
+            onNext = onNext,
+            onBack = onBack,
+            onInfo = onInfo,
+            onShare = onShare,
+            onOpenExternal = onOpenExternal
+        )
+        return
+    }
 
     val player = remember(context) {
         ExoPlayer.Builder(context).build().apply {
@@ -1075,7 +1328,7 @@ private fun BuiltInVideoPlayer(
     DisposableEffect(player, lifecycleOwner) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                errorText = error.localizedMessage ?: "Unable to decode this video format."
+                useVlcFallback = true
             }
         }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
@@ -1093,7 +1346,6 @@ private fun BuiltInVideoPlayer(
     }
 
     LaunchedEffect(uri) {
-        errorText = null
         player.setMediaItem(MediaItem.fromUri(uri))
         player.prepare()
         player.playWhenReady = true
@@ -1138,48 +1390,6 @@ private fun BuiltInVideoPlayer(
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            errorText?.let { err ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.Black.copy(alpha = 0.88f),
-                    border = BorderStroke(1.dp, Color(0xFFFF8A80).copy(alpha = 0.5f)),
-                    modifier = Modifier.align(Alignment.Center).padding(20.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val isOgv = signature?.formatId == "ogv" || MediaSignatureDetector.effectiveExtension(entry.name) == "ogv"
-                        Text(
-                            text = if (isOgv) "OGV / Ogg Theora Video Detected" else err,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        signature?.oggInfo?.let { ogg ->
-                            val meta = buildList {
-                                add(ogg.codec)
-                                if (ogg.width > 0 && ogg.height > 0) add("${ogg.width}×${ogg.height}")
-                                if (ogg.fps > 0.0) add(String.format(Locale.US, "%.2f fps", ogg.fps))
-                            }.joinToString(" • ")
-                            Text(meta, color = Color(0xFF7DD3FC), style = MaterialTheme.typography.labelSmall)
-                        }
-                        if (isOgv) {
-                            Text(
-                                "This Android build's hardware decoder does not include Ogg Theora playback. Tap HEX to inspect its header bytes or open it in an external player like VLC.",
-                                color = Color.LightGray,
-                                style = MaterialTheme.typography.bodySmall,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = onToggleHexPanel) { Text("Inspect Hex") }
-                            Button(onClick = onOpenExternal) { Text("Open in External Player") }
-                        }
-                    }
-                }
-            }
         }
 
         if (showHexPanel && signature != null) {

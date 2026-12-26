@@ -66,6 +66,15 @@ object MediaSignatureDetector {
         val destFiles: List<String> = emptyList()
     )
 
+    data class EmbeddedPayload(
+        val offset: Int,
+        val formatId: String,
+        val displayName: String,
+        val mimeType: String,
+        val suggestedExtension: String,
+        val category: MediaCategory
+    )
+
     private val KNOWN_IMAGE_EXTS = setOf(
         "jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico",
         "tif", "tiff", "heic", "heif", "avif", "raw", "psd", "tga", "dds", "ktx", "ctex", "stex"
@@ -116,7 +125,7 @@ object MediaSignatureDetector {
         if (!file.exists() || !file.isFile) {
             return detectBytes(ByteArray(0), file.name, file.length())
         }
-        val readLen = min(file.length(), 16_384L).toInt().coerceAtLeast(0)
+        val readLen = min(file.length(), 65_536L).toInt().coerceAtLeast(0)
         val header = if (readLen > 0) {
             runCatching {
                 RandomAccessFile(file, "r").use { raf ->
@@ -179,30 +188,15 @@ object MediaSignatureDetector {
         }
 
         // Godot GST2 / GDST compressed texture container — check for embedded PNG/WebP/JPEG payload
-        if (bytes.size >= 4 && matchesAscii(bytes, 0, "GST2") || (bytes.size >= 4 && matchesAscii(bytes, 0, "GDST"))) {
-            val payloadOffset = findEmbeddedImagePayloadOffset(bytes)
-            val embeddedDesc = when {
-                payloadOffset >= 0 && startsWith(bytes, payloadOffset, 0x89, 0x50, 0x4E, 0x47) -> "PNG"
-                payloadOffset >= 0 && bytes.size > payloadOffset + 12 &&
-                    matchesAscii(bytes, payloadOffset, "RIFF") && matchesAscii(bytes, payloadOffset + 8, "WEBP") -> "WebP"
-                payloadOffset >= 0 && startsWith(bytes, payloadOffset, 0xFF, 0xD8, 0xFF) -> "JPEG"
-                else -> "Compressed"
-            }
+        if (bytes.size >= 4 && (matchesAscii(bytes, 0, "GST2") || matchesAscii(bytes, 0, "GDST"))) {
+            val containerTag = if (matchesAscii(bytes, 0, "GST2")) "GST2" else "GDST"
+            val embedded = findEmbeddedMediaPayload(bytes, startOffset = 4, maxScanBytes = min(bytes.size, 65_536))
+            val embeddedDesc = embedded?.suggestedExtension?.uppercase(Locale.US) ?: "Compressed"
             return DetectedSignature(
                 formatId = "godot_ctex",
-                displayName = "Godot Texture ($embeddedDesc inside ${if (matchesAscii(bytes, 0, "GST2")) "GST2" else "GDST"})",
-                mimeType = when (embeddedDesc) {
-                    "PNG" -> "image/png"
-                    "WebP" -> "image/webp"
-                    "JPEG" -> "image/jpeg"
-                    else -> "application/octet-stream"
-                },
-                suggestedExtension = when (embeddedDesc) {
-                    "PNG" -> "png"
-                    "WebP" -> "webp"
-                    "JPEG" -> "jpg"
-                    else -> "ctex"
-                },
+                displayName = "Godot Texture ($embeddedDesc inside $containerTag)",
+                mimeType = embedded?.mimeType ?: "application/octet-stream",
+                suggestedExtension = embedded?.suggestedExtension ?: "ctex",
                 category = MediaCategory.IMAGE,
                 magicHex = magicHex,
                 isHeaderConfirmed = true,
@@ -210,8 +204,31 @@ object MediaSignatureDetector {
                 effectiveExtension = effExt,
                 isImportWrapped = wrapped,
                 extensionMismatch = false,
-                embeddedPayloadOffset = payloadOffset.coerceAtLeast(0)
+                embeddedPayloadOffset = embedded?.offset ?: 0
             )
+        }
+
+        // Godot RSRC / RSCC / .oggvorbisstr / .oggstr / .sample wrapping real Ogg, WAV, or image streams
+        val isGodotBinaryContainer = (bytes.size >= 4 && (matchesAscii(bytes, 0, "RSRC") || matchesAscii(bytes, 0, "RSCC"))) ||
+            effExt in setOf("oggvorbisstr", "oggstr", "sample", "ctex", "stex")
+        if (isGodotBinaryContainer) {
+            val embedded = findEmbeddedMediaPayload(bytes, startOffset = 4, maxScanBytes = min(bytes.size, 65_536))
+            if (embedded != null) {
+                return DetectedSignature(
+                    formatId = "godot_${embedded.formatId}",
+                    displayName = "Godot ${embedded.displayName}",
+                    mimeType = embedded.mimeType,
+                    suggestedExtension = embedded.suggestedExtension,
+                    category = embedded.category,
+                    magicHex = magicHex,
+                    isHeaderConfirmed = true,
+                    filenameExtension = rawExt,
+                    effectiveExtension = effExt,
+                    isImportWrapped = wrapped,
+                    extensionMismatch = false,
+                    embeddedPayloadOffset = embedded.offset
+                )
+            }
         }
 
         // Standard magic-byte signatures
@@ -454,38 +471,176 @@ object MediaSignatureDetector {
      */
     fun resolveCompanionFile(file: File): File? {
         val strippedName = stripImportSuffix(file.name)
+        val stem = strippedName.substringBeforeLast('.', strippedName).lowercase(Locale.US)
         val parent = file.parentFile ?: return null
         // 1. Check sibling without `.import`
         if (strippedName != file.name) {
             val direct = File(parent, strippedName)
             if (direct.exists() && direct.isFile) return direct
         }
-        // 2. Parse `.import` text descriptor for `path` / `dest_files`
-        if (isImportFile(file.name) && file.length() in 1L..65_536L) {
-            val text = runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull() ?: return null
-            val desc = parseGodotImportFile(text) ?: return null
+        // 2. Parse `.import` text descriptor for `path` / `dest_files` / `source_file`
+        val desc = if (isImportFile(file.name) && file.length() in 1L..65_536L) {
+            val text = runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull()
+            if (text != null) parseGodotImportFile(text) else null
+        } else {
+            null
+        }
+        if (desc != null) {
             val candidates = buildList {
+                desc.sourceFile?.let { add(it) }
                 desc.importedPath?.let { add(it) }
                 addAll(desc.destFiles)
-                desc.sourceFile?.let { add(it) }
             }
+            // Prefer raw source file first (if present) then imported `.ctex`/`.stex`/`.oggvorbisstr`/`.sample`
             for (resPath in candidates) {
                 val rel = resPath.removePrefix("res://").replace('/', File.separatorChar)
                 val targetName = File(rel).name
-                // Walk up a few parent directories to find the project root containing `.godot/` or `.import/`
                 var cur: File? = parent
-                repeat(5) {
+                repeat(6) {
                     if (cur != null) {
                         val candidate = File(cur, rel)
-                        if (candidate.exists() && candidate.isFile) return candidate
+                        if (candidate.exists() && candidate.isFile && candidate.absolutePath != file.absolutePath) return candidate
                         val flatSibling = File(cur, targetName)
-                        if (flatSibling.exists() && flatSibling.isFile) return flatSibling
-                        cur = cur?.parentFile
+                        if (flatSibling.exists() && flatSibling.isFile && flatSibling.absolutePath != file.absolutePath) return flatSibling
+                        cur = cur.parentFile
                     }
                 }
             }
         }
+        // 3. Fuzzy stem match inside `.godot/imported/` or `.import/` folders up the tree
+        val importedDirs = listOf(".godot${File.separator}imported", ".import")
+        val targetExts = setOf(
+            "webp", "png", "jpg", "jpeg", "gif", "bmp", "svg",
+            "ogg", "oga", "opus", "wav", "mp3", "ogv", "ogm", "mp4", "webm",
+            "ctex", "stex", "oggvorbisstr", "oggstr", "sample"
+        )
+        var cur: File? = parent
+        repeat(6) {
+            if (cur != null && stem.length >= 2) {
+                for (sub in importedDirs) {
+                    val dir = File(cur, sub)
+                    if (dir.isDirectory) {
+                        val match = dir.listFiles()?.firstOrNull { child ->
+                            if (!child.isFile) return@firstOrNull false
+                            val low = child.name.lowercase(Locale.US)
+                            val ext = low.substringAfterLast('.', "")
+                            ext in targetExts && (
+                                low.startsWith("$stem.") ||
+                                    low.startsWith("$stem-") ||
+                                    low.startsWith("${strippedName.lowercase(Locale.US)}-")
+                                )
+                        }
+                        if (match != null) return match
+                    }
+                }
+                cur = cur.parentFile
+            }
+        }
         return null
+    }
+
+    /**
+     * Resolves a Godot `.import` descriptor's real companion entry path inside a ZIP/APK/JAR archive.
+     * Supports `source_file`, `path`, `dest_files`, stripped sibling, and fuzzy `.godot/imported/` / `.import/` stem match.
+     */
+    fun resolveGodotImportCompanionInZip(
+        zipFile: File,
+        archiveInternalPath: String,
+        importText: String
+    ): String? {
+        if (!zipFile.exists()) return null
+        val normImport = archiveInternalPath.replace('\\', '/').trimStart('/')
+        val parentDir = normImport.substringBeforeLast('/', "")
+        val rawName = normImport.substringAfterLast('/')
+        val strippedName = stripImportSuffix(rawName)
+        val stem = strippedName.substringBeforeLast('.', strippedName).lowercase(Locale.US)
+        val desc = parseGodotImportFile(importText)
+
+        return runCatching {
+            java.util.zip.ZipFile(zipFile).use { zf ->
+                val allNames = zf.entries().asSequence()
+                    .filter { !it.isDirectory }
+                    .map { it.name.replace('\\', '/') }
+                    .toList()
+                val byLower = allNames.associateBy { it.lowercase(Locale.US) }
+
+                // 1. Direct sibling without `.import`
+                val siblingPath = if (parentDir.isEmpty()) strippedName else "$parentDir/$strippedName"
+                if (siblingPath != normImport) {
+                    byLower[siblingPath.lowercase(Locale.US)]?.let { return@use it }
+                }
+
+                // 2. Exact `source_file`, `path`, `dest_files` lookup (with optional archive prefix stripping)
+                if (desc != null) {
+                    val targets = buildList {
+                        desc.sourceFile?.let { add(it) }
+                        desc.importedPath?.let { add(it) }
+                        addAll(desc.destFiles)
+                    }
+                    for (resPath in targets) {
+                        val rel = resPath.removePrefix("res://").replace('\\', '/').trimStart('/')
+                        val relLow = rel.lowercase(Locale.US)
+                        byLower[relLow]?.let { if (it != normImport) return@use it }
+                        // Also match when Godot project sits inside a subfolder like `assets/` inside APK
+                        allNames.firstOrNull { name ->
+                            val nl = name.lowercase(Locale.US)
+                            nl != normImport.lowercase(Locale.US) && nl.endsWith("/$relLow")
+                        }?.let { return@use it }
+                        val targetBase = rel.substringAfterLast('/').lowercase(Locale.US)
+                        if (targetBase.isNotBlank()) {
+                            allNames.firstOrNull { name ->
+                                val nl = name.lowercase(Locale.US)
+                                nl != normImport.lowercase(Locale.US) && nl.substringAfterLast('/') == targetBase
+                            }?.let { return@use it }
+                        }
+                    }
+                }
+
+                // 3. Fuzzy stem match inside `.godot/imported/` or `.import/`
+                val targetExts = setOf(
+                    "webp", "png", "jpg", "jpeg", "gif", "bmp", "svg",
+                    "ogg", "oga", "opus", "wav", "mp3", "ogv", "ogm", "mp4", "webm",
+                    "ctex", "stex", "oggvorbisstr", "oggstr", "sample"
+                )
+                if (stem.length >= 2) {
+                    val strippedLow = strippedName.lowercase(Locale.US)
+                    allNames.firstOrNull { name ->
+                        val nl = name.lowercase(Locale.US)
+                        val isImportedFolder = nl.contains(".godot/imported/") || nl.contains(".import/")
+                        val base = nl.substringAfterLast('/')
+                        val ext = base.substringAfterLast('.', "")
+                        isImportedFolder && ext in targetExts && (
+                            base.startsWith("$strippedLow-") ||
+                                base.startsWith("$stem.") ||
+                                base.startsWith("$stem-")
+                            )
+                    }?.let { return@use it }
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Streams bytes from [source] starting at [offset] into [dest] without loading large files into RAM.
+     */
+    fun copyPayloadFromOffset(source: File, offset: Long, dest: File): Boolean {
+        if (!source.exists() || offset < 0L || offset >= source.length()) return false
+        return runCatching {
+            dest.parentFile?.mkdirs()
+            RandomAccessFile(source, "r").use { raf ->
+                raf.seek(offset)
+                dest.outputStream().use { out ->
+                    val buf = ByteArray(16_384)
+                    while (true) {
+                        val read = raf.read(buf)
+                        if (read <= 0) break
+                        out.write(buf, 0, read)
+                    }
+                }
+            }
+            dest.exists() && dest.length() > 0L
+        }.getOrDefault(false)
     }
 
     /**
@@ -670,13 +825,60 @@ object MediaSignatureDetector {
     }
 
     fun findEmbeddedImagePayloadOffset(bytes: ByteArray): Int {
-        val searchLimit = min(bytes.size, 256)
-        for (i in 4 until searchLimit - 8) {
-            if (startsWith(bytes, i, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)) return i
-            if (i + 12 <= bytes.size && matchesAscii(bytes, i, "RIFF") && matchesAscii(bytes, i + 8, "WEBP")) return i
-            if (startsWith(bytes, i, 0xFF, 0xD8, 0xFF)) return i
+        val payload = findEmbeddedMediaPayload(bytes, startOffset = 4, maxScanBytes = min(bytes.size, 65_536))
+        return if (payload?.category == MediaCategory.IMAGE) payload.offset else -1
+    }
+
+    /**
+     * Scans container headers (Godot `GST2`/`GDST`/`RSRC`/`RSCC`, `.ctex`, `.stex`, `.oggvorbisstr`,
+     * `.oggstr`, `.sample`) for real embedded PNG, WebP, JPEG, Ogg/Theora/Vorbis/Opus, or WAV payloads.
+     */
+    fun findEmbeddedMediaPayload(
+        bytes: ByteArray,
+        startOffset: Int = 4,
+        maxScanBytes: Int = min(bytes.size, 65_536)
+    ): EmbeddedPayload? {
+        val limit = min(bytes.size, maxScanBytes)
+        if (limit <= startOffset + 8) return null
+        for (i in startOffset until limit - 8) {
+            val b0 = bytes[i].toInt() and 0xFF
+            // PNG
+            if (b0 == 0x89 && startsWith(bytes, i, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)) {
+                return EmbeddedPayload(i, "png", "PNG Image", "image/png", "png", MediaCategory.IMAGE)
+            }
+            // RIFF (WEBP or WAVE)
+            if (b0 == 'R'.code && i + 12 <= bytes.size && matchesAscii(bytes, i, "RIFF")) {
+                if (matchesAscii(bytes, i + 8, "WEBP")) {
+                    return EmbeddedPayload(i, "webp", "WebP Image", "image/webp", "webp", MediaCategory.IMAGE)
+                }
+                if (matchesAscii(bytes, i + 8, "WAVE")) {
+                    return EmbeddedPayload(i, "wav", "WAV Audio", "audio/wav", "wav", MediaCategory.AUDIO)
+                }
+            }
+            // JPEG (verify marker byte after FF D8 FF to avoid random 3-byte collisions)
+            if (b0 == 0xFF && i + 4 <= bytes.size && startsWith(bytes, i, 0xFF, 0xD8, 0xFF)) {
+                val m = bytes[i + 3].toInt() and 0xFF
+                if (m in 0xE0..0xEF || m == 0xDB || m == 0xC0 || m == 0xC4) {
+                    return EmbeddedPayload(i, "jpeg", "JPEG Image", "image/jpeg", "jpg", MediaCategory.IMAGE)
+                }
+            }
+            // Ogg container (`OggS\x00` — Ogg stream version is always 0x00)
+            if (b0 == 'O'.code && i + 14 <= bytes.size && matchesAscii(bytes, i, "OggS") && bytes[i + 4].toInt() == 0) {
+                val probeEnd = min(bytes.size, i + 512)
+                val probe = bytes.copyOfRange(i, probeEnd)
+                val hasTheora = containsBytes(
+                    probe,
+                    byteArrayOf(0x80.toByte(), 't'.code.toByte(), 'h'.code.toByte(), 'e'.code.toByte(), 'o'.code.toByte(), 'r'.code.toByte(), 'a'.code.toByte())
+                )
+                val hasOpus = containsAscii(probe, "OpusHead")
+                return when {
+                    hasTheora -> EmbeddedPayload(i, "ogv", "OGV / Ogg Theora Video", "video/ogg", "ogv", MediaCategory.VIDEO)
+                    hasOpus -> EmbeddedPayload(i, "opus", "Ogg Opus Audio", "audio/ogg", "opus", MediaCategory.AUDIO)
+                    else -> EmbeddedPayload(i, "ogg", "Ogg Vorbis Audio", "audio/ogg", "ogg", MediaCategory.AUDIO)
+                }
+            }
         }
-        return -1
+        return null
     }
 
     private fun checkExtensionMismatch(
