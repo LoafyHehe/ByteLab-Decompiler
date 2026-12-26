@@ -15,9 +15,12 @@ jobs:
   reference-corpus:
     name: Validate Reference Corpus
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Generate expected structure metadata & verify compact corpus
         run: |
@@ -69,9 +72,12 @@ jobs:
   build-rust-core:
     name: Android Rust Core (libbytelab_core.so)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Set up JDK 17 (host JNI header compatibility)
         uses: actions/setup-java@v4
@@ -120,20 +126,21 @@ jobs:
         with:
           workspaces: native-rust -> target
           key: android-ndk26d
+          cache-on-failure: true
 
       - name: Install prebuilt cargo-ndk
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
 
-      - name: Verify Cargo.lock and run Rust unit tests
+      - name: Verify Cargo.lock and run Rust unit tests (release profile)
         working-directory: native-rust
         run: |
           if [ ! -f "Cargo.lock" ]; then
             echo "::error::native-rust/Cargo.lock is missing. Run 'Generate & Commit Rust Cargo.lock' first."
             exit 1
           fi
-          cargo test --locked
+          cargo test --locked --release
 
       - name: Build host libbytelab_core.so for JVM JNI tests
         working-directory: native-rust
@@ -166,6 +173,13 @@ jobs:
               "Java_com_example_core_nativecore_NativeBridge_nativeEntropyFile",
               "Java_com_example_core_nativecore_NativeBridge_nativeTriageBinaryFile",
               "Java_com_example_core_nativecore_NativeBridge_nativeScanPatternsFile",
+              "Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotPck",
+              "Java_com_example_core_nativecore_NativeBridge_nativeExtractGodotPckEntry",
+              "Java_com_example_core_nativecore_NativeBridge_nativeExtractGodotPckBatch",
+              "Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotGdc",
+              "Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotRes",
+              "Java_com_example_core_nativecore_NativeBridge_nativeDetectMediaSignature",
+              "Java_com_example_core_nativecore_NativeBridge_nativeExtractStringsAndEndpoints",
           ]
           expected_abis = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86_64": 62}
           checksums = {}
@@ -208,9 +222,12 @@ jobs:
     name: Android App (.apk)
     needs: [ reference-corpus, build-rust-core ]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -240,7 +257,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7
-          key: robolectric-android-all-16-robolectric-13921718-i7-${{ hashFiles('gradle/libs.versions.toml') }}
+          key: robolectric-android-all-16-robolectric-13921718-i7-v1
 
       - name: Pre-fetch & verify Robolectric SDK 36 runtime JAR
         run: |
@@ -303,14 +320,6 @@ jobs:
           echo "::error::Failed to download and verify ${BASE}.jar from all Maven mirrors."
           exit 1
 
-      - name: Run unit, Robolectric, and real JNI tests
-        run: |
-          bash ./gradlew :app:testDebugUnitTest \
-            -Pbytelab.nativeLibDir="${PWD}/build-artifacts/host-jni" \
-            -Pbytelab.requireNativeJni=true \
-            -Pbytelab.robolectricOfflineDir="${HOME}/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" \
-            --stacktrace
-
       - name: Ensure ephemeral debug.keystore exists for debugConfig signing
         run: |
           if [ ! -f "debug.keystore" ]; then
@@ -325,8 +334,13 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Debug APK
-        run: bash ./gradlew :app:assembleDebug --stacktrace
+      - name: Run unit, Robolectric, and real JNI tests & build Debug APK
+        run: |
+          bash ./gradlew :app:testDebugUnitTest :app:assembleDebug \
+            -Pbytelab.nativeLibDir="${PWD}/build-artifacts/host-jni" \
+            -Pbytelab.requireNativeJni=true \
+            -Pbytelab.robolectricOfflineDir="${HOME}/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" \
+            --stacktrace
 
       - name: Build Signed Release APK (when keystore secrets are configured)
         env:
@@ -428,9 +442,12 @@ jobs:
   build-windows-app:
     name: Windows Desktop GUI & CLI (.exe)
     runs-on: windows-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - name: Set up JDK 21 (Temurin + jpackage)
         uses: actions/setup-java@v4
@@ -449,12 +466,11 @@ jobs:
         with:
           workspaces: native-rust -> target
           key: windows-desktop
+          cache-on-failure: true
 
       - name: Build Windows Rust core DLL and CLI binary
         working-directory: native-rust
-        run: |
-          cargo build --release --locked --lib
-          cargo build --release --locked --bin bytelab-cli
+        run: cargo build --release --locked --lib --bin bytelab-cli
 
       - name: Run Desktop Kotlin unit tests & prepare jpackage libs
         shell: pwsh
@@ -531,7 +547,16 @@ jobs:
           }
 
           New-Item -ItemType Directory -Force -Path "desktop\build\dist" | Out-Null
-          Compress-Archive -Path "$outDir\ByteLab\*" -DestinationPath "desktop\build\dist\ByteLab-Windows-x64-Portable.zip" -Force
+          $zipPath = Join-Path (Resolve-Path "desktop\build\dist").Path "ByteLab-Windows-x64-Portable.zip"
+          if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+          $srcDir = (Resolve-Path "$outDir\ByteLab").Path
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $srcDir,
+            $zipPath,
+            [System.IO.Compression.CompressionLevel]::Fastest,
+            $false
+          )
 
       - name: Build single-file Windows Setup Installer (ByteLab-Windows-x64-Setup.exe)
         shell: pwsh

@@ -1,9 +1,10 @@
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::{
-    archive, arsc, axml, dex, diagnostics, entropy, integrity, scanner, sentinel, triage,
+    archive, arsc, axml, dex, diagnostics, entropy, godot, integrity, media, scanner, sentinel,
+    strings, triage,
 };
 
 #[no_mangle]
@@ -167,6 +168,147 @@ pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeScanP
         Err(_) => return std::ptr::null_mut(),
     };
     let json = serde_json::to_string(&scanner::scan_patterns_file(&p, &pats)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotPck(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    max_entries: jint,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let cap = if max_entries > 0 { max_entries as usize } else { 500 };
+    let json = serde_json::to_string(&godot::parse_pck_catalog(&p, cap)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeExtractGodotPckEntry(
+    mut env: JNIEnv,
+    _class: JClass,
+    pck_path: JString,
+    entry_path: JString,
+    dest_path: JString,
+) -> jboolean {
+    let pck: String = match env.get_string(&pck_path) {
+        Ok(s) => s.into(),
+        Err(_) => return JNI_FALSE,
+    };
+    let entry: String = match env.get_string(&entry_path) {
+        Ok(s) => s.into(),
+        Err(_) => return JNI_FALSE,
+    };
+    let dest: String = match env.get_string(&dest_path) {
+        Ok(s) => s.into(),
+        Err(_) => return JNI_FALSE,
+    };
+    if godot::extract_pck_entry(&pck, &entry, &dest).is_ok() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeExtractGodotPckBatch(
+    mut env: JNIEnv,
+    _class: JClass,
+    pck_path: JString,
+    dest_dir: JString,
+    prefix_filter: JString,
+    max_files: jint,
+) -> jstring {
+    let pck: String = match env.get_string(&pck_path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let dest: String = match env.get_string(&dest_dir) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let prefix: String = match env.get_string(&prefix_filter) {
+        Ok(s) => s.into(),
+        Err(_) => String::new(),
+    };
+    let cap = if max_files > 0 { max_files as usize } else { 2000 };
+    let json = serde_json::to_string(&godot::extract_pck_batch(&pck, &dest, &prefix, cap))
+        .unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotGdc(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&godot::inspect_gdc_file(&p)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotRes(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&godot::inspect_godot_binary_res(&p)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeDetectMediaSignature(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&media::detect_media_file(&p)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeExtractStringsAndEndpoints(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    max_results: jint,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let cap = if max_results > 0 { max_results as usize } else { 200 };
+    let json = serde_json::to_string(&strings::extract_strings_and_endpoints(&p, cap))
+        .unwrap_or_default();
     env.new_string(json)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())

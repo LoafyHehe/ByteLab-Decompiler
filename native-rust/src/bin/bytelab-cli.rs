@@ -1,4 +1,7 @@
-use bytelab_core::{archive, arsc, axml, dex, diagnostics, entropy, integrity, scanner, triage};
+use bytelab_core::{
+    archive, arsc, axml, dex, diagnostics, entropy, godot, integrity, media, scanner, strings,
+    triage,
+};
 use std::env;
 use std::fs;
 use std::process;
@@ -11,8 +14,13 @@ fn print_usage() {
          \x20 bytelab-cli diagnostics                Print native core diagnostics as JSON\n\
          \x20 bytelab-cli sha256 <file>              Stream SHA-256 digest of a file\n\
          \x20 bytelab-cli entropy <file>             Stream Shannon entropy & packing report as JSON\n\
-         \x20 bytelab-cli triage <file>              Fast PE/ELF/Mach-O/DEX/ZIP triage as JSON\n\
+         \x20 bytelab-cli triage <file>              Fast PE/ELF/Mach-O/DEX/Godot/ZIP triage as JSON\n\
          \x20 bytelab-cli scan <file> <p1,p2,...>    Fast multi-pattern scan (files/APKs) as JSON\n\
+         \x20 bytelab-cli strings <file>             Fast URL/webhook/IP/res:// /Base64 extractor\n\
+         \x20 bytelab-cli media-sig <file>           Hex magic-byte + Ogg/Godot media detector as JSON\n\
+         \x20 bytelab-cli godot-pck <file>           Parse Godot .pck / .sparsepck catalog as JSON\n\
+         \x20 bytelab-cli godot-extract <pck> <out>  Batch-extract non-sparse entries from .pck\n\
+         \x20 bytelab-cli godot-gdc <file>           Inspect compiled .gdc GDScript bytecode as JSON\n\
          \x20 bytelab-cli archive <file>             Inspect ZIP/APK/JAR/IPA archive entries as JSON\n\
          \x20 bytelab-cli dex <file>                 Inspect Android DEX header as JSON\n\
          \x20 bytelab-cli axml <file>                Inspect binary Android XML header as JSON\n\
@@ -140,6 +148,57 @@ fn main() {
                     eprintln!("error: read failed: {err}");
                     process::exit(1);
                 }
+            }
+        }
+        "strings" => {
+            let path = require_path(&args, "strings");
+            let report = strings::extract_strings_and_endpoints(path, 250);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "media-sig" => {
+            let path = require_path(&args, "media-sig");
+            let report = media::detect_media_file(path);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "godot-pck" => {
+            let path = require_path(&args, "godot-pck");
+            let report = godot::parse_pck_catalog(path, 5000);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "godot-extract" => {
+            let path = require_path(&args, "godot-extract");
+            if args.len() < 4 {
+                eprintln!("error: missing <dest_dir> argument for 'godot-extract'");
+                print_usage();
+                process::exit(2);
+            }
+            let prefix = args.get(4).map(|s| s.as_str()).unwrap_or("");
+            let report = godot::extract_pck_batch(path, &args[3], prefix, 10_000);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "godot-gdc" => {
+            let path = require_path(&args, "godot-gdc");
+            let report = godot::inspect_gdc_file(path);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
             }
         }
         other => {

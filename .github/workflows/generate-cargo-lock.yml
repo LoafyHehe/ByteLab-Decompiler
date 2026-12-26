@@ -19,6 +19,7 @@ jobs:
   generate-lockfile:
     name: Generate, verify, and commit native-rust/Cargo.lock
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -75,6 +76,13 @@ jobs:
 
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust crate downloads
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native-rust -> target
+          key: cargo-lock-gen
+          cache-on-failure: true
 
       - name: Generate real Cargo.lock from crates.io
         working-directory: native-rust

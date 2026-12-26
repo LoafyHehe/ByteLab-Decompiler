@@ -4,10 +4,13 @@ pub mod axml;
 pub mod dex;
 pub mod diagnostics;
 pub mod entropy;
+pub mod godot;
 pub mod integrity;
 pub mod jni_bridge;
+pub mod media;
 pub mod scanner;
 pub mod sentinel;
+pub mod strings;
 pub mod triage;
 
 pub const SENTINEL_MARKER: &str =

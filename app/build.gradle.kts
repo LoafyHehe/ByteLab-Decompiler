@@ -106,6 +106,7 @@ android {
           // JVM forbids loading the same native library into multiple ClassLoaders per process;
           // isolate each test class so Robolectric's SandboxClassLoader and JVM tests don't collide.
           it.forkEvery = 1L
+          it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(2)
         }
         val reqNative = project.findProperty("bytelab.requireNativeJni")?.toString()
         if (!reqNative.isNullOrBlank()) {

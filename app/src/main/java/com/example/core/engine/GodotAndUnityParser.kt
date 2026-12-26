@@ -20,7 +20,10 @@ object GodotAndUnityParser {
         val offset: Long,
         val sizeBytes: Long,
         val md5Hex: String,
-        val flags: Int
+        val flags: Int,
+        val isEncrypted: Boolean = (flags and 1) != 0,
+        val isRemoval: Boolean = (flags and 2) != 0,
+        val isSparseExternal: Boolean = false
     )
 
     data class GodotPckCatalog(
@@ -29,13 +32,256 @@ object GodotAndUnityParser {
         val fileBaseOffset: Long,
         val totalFiles: Int,
         val entries: List<GodotPckEntry>,
-        val error: String? = null
+        val error: String? = null,
+        val packFlags: Int = 0,
+        val dirEncrypted: Boolean = false,
+        val relFilebase: Boolean = false,
+        val isSparse: Boolean = false,
+        val hasProjectGodot: Boolean = false,
+        val hasProjectBinary: Boolean = false,
+        val gdCount: Int = 0,
+        val gdcCount: Int = 0,
+        val tscnCount: Int = 0,
+        val tresCount: Int = 0,
+        val remapCount: Int = 0,
+        val importCount: Int = 0,
+        val mediaCount: Int = 0
     )
+
+    data class GodotRemapInfo(
+        val path: String? = null,
+        val importer: String? = null,
+        val type: String? = null,
+        val uid: String? = null
+    )
+
+    data class GdcInspectReport(
+        val magic: String,
+        val formatVersion: Int,
+        val isGodot4: Boolean,
+        val isCompressed: Boolean,
+        val fileSize: Long,
+        val identifiers: List<String>,
+        val resourcePaths: List<String>,
+        val autoloadRefs: List<String>,
+        val likelyApiSymbols: List<String>,
+        val reconstructedStub: String
+    )
+
+    fun isGodotPackPath(path: String): Boolean {
+        val low = path.lowercase(Locale.US)
+        return low.endsWith(".pck") || low.endsWith(".sparsepck")
+    }
+
+    fun parseGodotRemap(text: String): GodotRemapInfo {
+        var path: String? = null
+        var importer: String? = null
+        var type: String? = null
+        var uid: String? = null
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith(";") || line.startsWith("[")) continue
+            val idx = line.indexOf('=')
+            if (idx <= 0) continue
+            val k = line.substring(0, idx).trim()
+            val v = line.substring(idx + 1).trim().trim('"')
+            when (k) {
+                "path" -> path = v
+                "importer" -> importer = v
+                "type" -> type = v
+                "uid" -> uid = v
+            }
+        }
+        return GodotRemapInfo(path = path, importer = importer, type = type, uid = uid)
+    }
+
+    fun inspectGdcFile(file: File): GdcInspectReport {
+        if (com.example.core.nativecore.NativeBridge.isAvailable) {
+            val nativeJson = com.example.core.nativecore.NativeBridge.inspectGodotGdcJson(file.absolutePath)
+            if (!nativeJson.isNullOrBlank()) {
+                parseGdcNativeJson(nativeJson)?.let { return it }
+            }
+        }
+        if (!file.exists()) {
+            return GdcInspectReport("", 0, false, false, 0L, emptyList(), emptyList(), emptyList(), emptyList(), "# Missing .gdc file")
+        }
+        val cap = min(file.length(), 512L * 1024L).toInt()
+        val bytes = RandomAccessFile(file, "r").use { raf ->
+            val buf = ByteArray(cap)
+            val n = raf.read(buf)
+            if (n <= 0) ByteArray(0) else if (n < buf.size) buf.copyOf(n) else buf
+        }
+        return inspectGdcBytes(bytes, file.name, file.length())
+    }
+
+    fun inspectGdcBytes(bytes: ByteArray, fileName: String, totalSize: Long = bytes.size.toLong()): GdcInspectReport {
+        if (bytes.size < 8) {
+            return GdcInspectReport("", 0, false, false, totalSize, emptyList(), emptyList(), emptyList(), emptyList(), "# Truncated .gdc bytecode")
+        }
+        val magic = String(bytes, 0, 4, StandardCharsets.US_ASCII)
+        val isGdsc = magic == "GDSC"
+        val formatVer = if (isGdsc) ByteBuffer.wrap(bytes, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int else 0
+        val isGodot4 = formatVer >= 100
+        val decompHint = if (isGdsc && isGodot4 && bytes.size >= 12) {
+            ByteBuffer.wrap(bytes, 8, 4).order(ByteOrder.LITTLE_ENDIAN).int
+        } else 0
+        val isCompressed = (0 until min(bytes.size - 3, 64)).any { i ->
+            val b0 = bytes[i].toInt() and 0xFF
+            val b1 = bytes[i + 1].toInt() and 0xFF
+            val b2 = bytes[i + 2].toInt() and 0xFF
+            val b3 = bytes[i + 3].toInt() and 0xFF
+            (b0 == 0x28 && b1 == 0xB5 && b2 == 0x2F && b3 == 0xFD) ||
+                (b0 == 0x78 && (b1 == 0x9C || b1 == 0xDA || b1 == 0x01))
+        } || (isGodot4 && decompHint > bytes.size)
+
+        val rawStrings = extractPrintableAssetStrings(bytes, 400)
+        val apiHints = listOf(
+            "save", "load", "unlock", "currency", "coin", "gold", "gem", "money", "score",
+            "chapter", "scene", "level", "health", "inventory", "debug", "dev", "reset",
+            "set_", "get_", "add_", "has_", "is_", "_ready", "_process", "change_scene"
+        )
+        val idents = mutableListOf<String>()
+        val resPaths = mutableListOf<String>()
+        val autoloads = mutableListOf<String>()
+        val apiSyms = mutableListOf<String>()
+        val identRegex = Regex("""^[A-Za-z_][A-Za-z0-9_]{2,63}$""")
+
+        for (s in rawStrings) {
+            val low = s.lowercase(Locale.US)
+            if (low.contains("res://") || low.contains("user://")) {
+                if (resPaths.size < 80) resPaths.add(s)
+                if (low.contains("autoload") && autoloads.size < 40) autoloads.add(s)
+                continue
+            }
+            if ((low.contains("manager") || low.contains("autoload") || low.contains("singleton")) && autoloads.size < 40) {
+                autoloads.add(s)
+            }
+            if (identRegex.matches(s)) {
+                if (idents.size < 160) idents.add(s)
+                if (apiHints.any { low.contains(it) } && apiSyms.size < 80) apiSyms.add(s)
+            }
+        }
+
+        val stub = buildString {
+            appendLine("# ByteLab Compiled GDScript Inspection — $fileName")
+            appendLine("# Magic: $magic | Format v$formatVer | Engine: ${if (isGodot4) "Godot 4.x" else "Godot 3.x / Unknown"} | Compressed: $isCompressed")
+            if (decompHint > 0) appendLine("# Decompressed Payload Hint: $decompHint bytes")
+            appendLine("# File Size: $totalSize bytes")
+            appendLine("# Note: Bytecode-extracted metadata only — original .gd source & comments are stripped on export.")
+            if (autoloads.isNotEmpty()) {
+                appendLine("\n# Autoload / Manager References:")
+                autoloads.take(25).forEach { appendLine("#   -> $it") }
+            }
+            if (resPaths.isNotEmpty()) {
+                appendLine("\n# Referenced Resource Paths:")
+                resPaths.take(40).forEach { appendLine("#   $it") }
+            }
+            if (apiSyms.isNotEmpty()) {
+                appendLine("\n# Detected Likely State / API Symbols:")
+                apiSyms.take(40).forEach { appendLine("func $it() -> Variant: pass  # bytecode symbol hint") }
+            } else if (idents.isNotEmpty()) {
+                appendLine("\n# Extracted Bytecode Identifiers (sample):")
+                idents.take(40).forEach { appendLine("#   $it") }
+            }
+        }.trimEnd()
+
+        return GdcInspectReport(
+            magic = magic,
+            formatVersion = formatVer,
+            isGodot4 = isGodot4,
+            isCompressed = isCompressed,
+            fileSize = totalSize,
+            identifiers = idents,
+            resourcePaths = resPaths,
+            autoloadRefs = autoloads,
+            likelyApiSymbols = apiSyms,
+            reconstructedStub = stub
+        )
+    }
+
+    private fun parseGdcNativeJson(raw: String): GdcInspectReport? = runCatching {
+        val obj = kotlinx.serialization.json.Json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject
+            ?: return@runCatching null
+        val ok = (obj["ok"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
+        if (!ok) return@runCatching null
+        fun str(k: String) = (obj[k] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+        fun int(k: String) = str(k).toIntOrNull() ?: 0
+        fun bool(k: String) = str(k) == "true"
+        fun list(k: String) = (obj[k] as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+            ?: emptyList()
+        GdcInspectReport(
+            magic = str("magic"),
+            formatVersion = int("format_version"),
+            isGodot4 = bool("is_godot4"),
+            isCompressed = bool("is_compressed"),
+            fileSize = str("file_size").toLongOrNull() ?: 0L,
+            identifiers = list("identifiers"),
+            resourcePaths = list("resource_paths"),
+            autoloadRefs = list("autoload_refs"),
+            likelyApiSymbols = list("likely_api_symbols"),
+            reconstructedStub = str("reconstructed_stub")
+        )
+    }.getOrNull()
+
+    private fun parsePckNativeJson(raw: String): GodotPckCatalog? = runCatching {
+        val obj = kotlinx.serialization.json.Json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject
+            ?: return@runCatching null
+        fun str(k: String) = (obj[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        fun int(k: String) = str(k)?.toIntOrNull() ?: 0
+        fun long(k: String) = str(k)?.toLongOrNull() ?: 0L
+        fun bool(k: String) = str(k) == "true"
+        val ok = bool("ok")
+        if (!ok) return@runCatching null
+        val arr = obj["entries"] as? kotlinx.serialization.json.JsonArray ?: kotlinx.serialization.json.JsonArray(emptyList())
+        val entries = arr.mapNotNull { el ->
+            val eo = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+            fun es(k: String) = (eo[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
+            GodotPckEntry(
+                path = es("path") ?: return@mapNotNull null,
+                offset = es("offset")?.toLongOrNull() ?: 0L,
+                sizeBytes = es("size_bytes")?.toLongOrNull() ?: 0L,
+                md5Hex = es("md5_hex").orEmpty(),
+                flags = es("flags")?.toIntOrNull() ?: 0,
+                isEncrypted = es("is_encrypted") == "true",
+                isRemoval = es("is_removal") == "true",
+                isSparseExternal = es("is_sparse_external") == "true"
+            )
+        }
+        GodotPckCatalog(
+            packVersion = int("pack_version"),
+            engineVersion = str("engine_version") ?: "Unknown",
+            fileBaseOffset = long("file_base_offset"),
+            totalFiles = int("total_files"),
+            entries = entries,
+            error = str("error")?.takeIf { it != "null" && it.isNotBlank() },
+            packFlags = int("pack_flags"),
+            dirEncrypted = bool("dir_encrypted"),
+            relFilebase = bool("rel_filebase"),
+            isSparse = bool("is_sparse"),
+            hasProjectGodot = bool("has_project_godot"),
+            hasProjectBinary = bool("has_project_binary"),
+            gdCount = int("gd_count"),
+            gdcCount = int("gdc_count"),
+            tscnCount = int("tscn_count"),
+            tresCount = int("tres_count"),
+            remapCount = int("remap_count"),
+            importCount = int("import_count"),
+            mediaCount = int("media_count")
+        )
+    }.getOrNull()
 
     fun parseGodotPck(file: File, maxEntries: Int = 500): GodotPckCatalog {
         if (!file.exists() || file.length() < 32L) {
-            return GodotPckCatalog(0, "Unknown", 0L, 0, emptyList(), "File too small for Godot PCK")
+            return GodotPckCatalog(0, "Unknown", 0L, 0, emptyList(), "File too small for Godot PCK/sparsepck")
         }
+        if (com.example.core.nativecore.NativeBridge.isAvailable) {
+            val nativeJson = com.example.core.nativecore.NativeBridge.inspectGodotPckJson(file.absolutePath, maxEntries)
+            if (!nativeJson.isNullOrBlank()) {
+                parsePckNativeJson(nativeJson)?.let { return it }
+            }
+        }
+        val isSparseName = file.name.lowercase(Locale.US).endsWith(".sparsepck")
         return runCatching {
             RandomAccessFile(file, "r").use { raf ->
                 val magic = ByteArray(4)
@@ -52,20 +298,29 @@ object GodotAndUnityParser {
                 val patch = hb.int
                 val engineVer = "$major.$minor.$patch"
 
+                var packFlags = 0
                 var fileBase = 0L
+                var dirEncrypted = false
+                var relFilebase = false
                 if (packVersion >= 2) {
-                    val flags = hb.int
+                    packFlags = hb.int
                     fileBase = hb.long
+                    dirEncrypted = (packFlags and 1) != 0
+                    relFilebase = (packFlags and 2) != 0
                     // Reserved 16 ints (64 bytes)
                     raf.skipBytes(16 * 4)
-                    if ((flags and 2) != 0) {
+                    if (dirEncrypted) {
                         return GodotPckCatalog(
                             packVersion = packVersion,
                             engineVersion = engineVer,
                             fileBaseOffset = fileBase,
                             totalFiles = 0,
                             entries = emptyList(),
-                            error = "PCK directory is encrypted"
+                            error = "PCK directory is encrypted",
+                            packFlags = packFlags,
+                            dirEncrypted = true,
+                            relFilebase = relFilebase,
+                            isSparse = isSparseName
                         )
                     }
                 } else {
@@ -78,13 +333,24 @@ object GodotAndUnityParser {
                 val fileCount = ByteBuffer.wrap(countBuf).order(ByteOrder.LITTLE_ENDIAN).int.coerceAtLeast(0)
                 val readCount = min(fileCount, maxEntries)
                 val entries = ArrayList<GodotPckEntry>(readCount)
+                var hasProjGodot = false
+                var hasProjBin = false
+                var gdCount = 0
+                var gdcCount = 0
+                var tscnCount = 0
+                var tresCount = 0
+                var remapCount = 0
+                var importCount = 0
+                var mediaCount = 0
+                var sawSparseExternal = false
+                val fileLen = raf.length()
 
-                for (i in 0 until readCount) {
-                    if (raf.filePointer + 4 > raf.length()) break
+                for (i in 0 until fileCount) {
+                    if (raf.filePointer + 4 > fileLen) break
                     val lenBuf = ByteArray(4)
                     raf.readFully(lenBuf)
                     val pathLen = ByteBuffer.wrap(lenBuf).order(ByteOrder.LITTLE_ENDIAN).int
-                    if (pathLen <= 0 || pathLen > 4096 || raf.filePointer + pathLen + 32 > raf.length()) break
+                    if (pathLen <= 0 || pathLen > 4096 || raf.filePointer + pathLen + 32 > fileLen) break
                     val pathBytes = ByteArray(pathLen)
                     raf.readFully(pathBytes)
                     val cleanPath = String(pathBytes, StandardCharsets.UTF_8).trimEnd('\u0000')
@@ -93,21 +359,43 @@ object GodotAndUnityParser {
                     raf.readFully(metaBuf)
                     val mb = ByteBuffer.wrap(metaBuf).order(ByteOrder.LITTLE_ENDIAN)
                     val entryOffset = mb.long + fileBase
-                    val entrySize = mb.long
+                    val entrySize = mb.long.coerceAtLeast(0L)
                     val md5 = ByteArray(16)
                     mb.get(md5)
                     val entryFlags = if (packVersion >= 2) mb.int else 0
-                    val md5Hex = md5.joinToString("") { String.format(Locale.US, "%02x", it.toInt() and 0xFF) }
+                    val isEnc = (entryFlags and 1) != 0
+                    val isRem = (entryFlags and 2) != 0
+                    val isSparseExt = !isRem && entrySize > 0L && entryOffset + entrySize > fileLen
+                    if (isSparseExt) sawSparseExternal = true
 
-                    entries.add(
-                        GodotPckEntry(
-                            path = cleanPath,
-                            offset = entryOffset,
-                            sizeBytes = entrySize.coerceAtLeast(0L),
-                            md5Hex = md5Hex,
-                            flags = entryFlags
+                    val low = cleanPath.lowercase(Locale.US)
+                    if (low.endsWith("project.godot")) hasProjGodot = true
+                    if (low.endsWith("project.binary")) hasProjBin = true
+                    when {
+                        low.endsWith(".gd") -> gdCount++
+                        low.endsWith(".gdc") -> gdcCount++
+                        low.endsWith(".tscn") || low.endsWith(".scn") -> tscnCount++
+                        low.endsWith(".tres") || low.endsWith(".res") -> tresCount++
+                        low.endsWith(".remap") -> remapCount++
+                        low.endsWith(".import") -> importCount++
+                        MediaSignatureDetector.isRenderableMediaName(cleanPath) -> mediaCount++
+                    }
+
+                    if (entries.size < readCount) {
+                        val md5Hex = md5.joinToString("") { String.format(Locale.US, "%02x", it.toInt() and 0xFF) }
+                        entries.add(
+                            GodotPckEntry(
+                                path = cleanPath,
+                                offset = entryOffset,
+                                sizeBytes = entrySize,
+                                md5Hex = md5Hex,
+                                flags = entryFlags,
+                                isEncrypted = isEnc,
+                                isRemoval = isRem,
+                                isSparseExternal = isSparseExt
+                            )
                         )
-                    )
+                    }
                 }
 
                 GodotPckCatalog(
@@ -115,7 +403,20 @@ object GodotAndUnityParser {
                     engineVersion = engineVer,
                     fileBaseOffset = fileBase,
                     totalFiles = fileCount,
-                    entries = entries
+                    entries = entries,
+                    packFlags = packFlags,
+                    dirEncrypted = dirEncrypted,
+                    relFilebase = relFilebase,
+                    isSparse = isSparseName || sawSparseExternal,
+                    hasProjectGodot = hasProjGodot,
+                    hasProjectBinary = hasProjBin,
+                    gdCount = gdCount,
+                    gdcCount = gdcCount,
+                    tscnCount = tscnCount,
+                    tresCount = tresCount,
+                    remapCount = remapCount,
+                    importCount = importCount,
+                    mediaCount = mediaCount
                 )
             }
         }.getOrElse { e ->
@@ -124,7 +425,18 @@ object GodotAndUnityParser {
     }
 
     fun extractGodotPckEntry(pckFile: File, entry: GodotPckEntry, destFile: File): Boolean {
-        if (!pckFile.exists() || entry.offset < 0 || entry.offset + entry.sizeBytes > pckFile.length()) {
+        if (!pckFile.exists()) return false
+        if (com.example.core.nativecore.NativeBridge.isAvailable) {
+            val ok = com.example.core.nativecore.NativeBridge.extractGodotPckEntry(
+                pckFile.absolutePath,
+                entry.path,
+                destFile.absolutePath
+            )
+            if (ok == true) return true
+        }
+        if (entry.isEncrypted || entry.isRemoval || entry.isSparseExternal ||
+            entry.offset < 0 || entry.offset + entry.sizeBytes > pckFile.length()
+        ) {
             return false
         }
         return runCatching {
@@ -133,7 +445,7 @@ object GodotAndUnityParser {
                 raf.seek(entry.offset)
                 destFile.outputStream().use { out ->
                     var remaining = entry.sizeBytes
-                    val buf = ByteArray(8192)
+                    val buf = ByteArray(65_536)
                     while (remaining > 0L) {
                         val toRead = min(buf.size.toLong(), remaining).toInt()
                         val got = raf.read(buf, 0, toRead)
@@ -145,6 +457,41 @@ object GodotAndUnityParser {
             }
             true
         }.getOrDefault(false)
+    }
+
+    fun extractGodotPckBatch(
+        pckFile: File,
+        destDir: File,
+        prefixFilter: String = "",
+        maxFiles: Int = 2000
+    ): Int {
+        if (com.example.core.nativecore.NativeBridge.isAvailable) {
+            val json = com.example.core.nativecore.NativeBridge.extractGodotPckBatchJson(
+                pckFile.absolutePath,
+                destDir.absolutePath,
+                prefixFilter,
+                maxFiles
+            )
+            if (!json.isNullOrBlank()) {
+                val parsed = runCatching {
+                    val obj = kotlinx.serialization.json.Json.parseToJsonElement(json) as? kotlinx.serialization.json.JsonObject
+                    (obj?.get("extracted_count") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull()
+                }.getOrNull()
+                if (parsed != null) return parsed
+            }
+        }
+        val catalog = parseGodotPck(pckFile, maxFiles.coerceAtLeast(1))
+        val normPrefix = prefixFilter.removePrefix("res://").replace('\\', '/').trimStart('/').lowercase(Locale.US)
+        var count = 0
+        for (entry in catalog.entries) {
+            if (count >= maxFiles) break
+            val rel = entry.path.removePrefix("res://").replace('\\', '/').trimStart('/')
+            if (normPrefix.isNotEmpty() && !rel.lowercase(Locale.US).startsWith(normPrefix)) continue
+            if (rel.contains("..") || rel.contains('\u0000')) continue
+            val dest = File(destDir, rel)
+            if (extractGodotPckEntry(pckFile, entry, dest)) count++
+        }
+        return count
     }
 
     // ───────── Godot .tscn / .tres / .res ─────────

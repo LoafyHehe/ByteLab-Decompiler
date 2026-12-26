@@ -368,6 +368,21 @@ pub fn triage_binary_file(path: &str) -> BinaryTriageReport {
     if hdr.starts_with(b"SQLite format 3\0") {
         return BinaryTriageReport::simple("sqlite", "database", false, file_size);
     }
+    if hdr.starts_with(b"GDPC") {
+        return BinaryTriageReport::simple("godot_pck", "godot", false, file_size);
+    }
+    if hdr.starts_with(b"GDSC") {
+        return BinaryTriageReport::simple("godot_gdc", "godot", false, file_size);
+    }
+    if hdr.starts_with(b"RSRC") || hdr.starts_with(b"RSCC") {
+        return BinaryTriageReport::simple("godot_res", "godot", false, file_size);
+    }
+    if hdr.starts_with(b"GST2") || hdr.starts_with(b"GDST") {
+        return BinaryTriageReport::simple("godot_tex", "godot", false, file_size);
+    }
+    if hdr.starts_with(b"UnityFS") || hdr.starts_with(b"UnityRaw") || hdr.starts_with(b"UnityWeb") {
+        return BinaryTriageReport::simple("unity_fs", "unity", false, file_size);
+    }
     if hdr.len() >= 8 {
         let chunk = read_u16_le(&hdr, 0).unwrap_or(0);
         if chunk == 0x0003 {

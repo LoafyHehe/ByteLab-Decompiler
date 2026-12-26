@@ -486,4 +486,122 @@ class V003FeaturesTest {
             tempDir.deleteRecursively()
         }
     }
+
+    private fun buildSyntheticGodotPckV2(entries: List<Pair<String, ByteArray>>, sparse: Boolean): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        fun writeU32(v: Int) {
+            out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array())
+        }
+        fun writeU64(v: Long) {
+            out.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(v).array())
+        }
+        out.write("GDPC".toByteArray(StandardCharsets.US_ASCII))
+        writeU32(2) // pack format v2
+        writeU32(4) // Godot major
+        writeU32(3) // Godot minor
+        writeU32(0) // Godot patch
+        writeU32(0) // pack flags
+        val fileBasePos = out.size()
+        writeU64(0L) // placeholder for file_base
+        out.write(ByteArray(64)) // reserved 16 * u32
+        writeU32(entries.size)
+
+        var relOffset = 0L
+        for ((entryPath, payload) in entries) {
+            val pb = entryPath.toByteArray(StandardCharsets.UTF_8)
+            val paddedLen = (pb.size + 3) and 3.inv()
+            writeU32(paddedLen)
+            out.write(pb)
+            if (paddedLen > pb.size) out.write(ByteArray(paddedLen - pb.size))
+            writeU64(if (sparse) 999_999L else relOffset)
+            writeU64(payload.size.toLong())
+            out.write(ByteArray(16) { 0xAB.toByte() }) // md5
+            writeU32(0) // entry flags
+            relOffset += payload.size.toLong()
+        }
+
+        val fileBase = out.size().toLong()
+        if (!sparse) {
+            for ((_, payload) in entries) {
+                out.write(payload)
+            }
+        }
+        val bytes = out.toByteArray()
+        ByteBuffer.wrap(bytes, fileBasePos, 8).order(ByteOrder.LITTLE_ENDIAN).putLong(fileBase)
+        return bytes
+    }
+
+    @Test
+    fun `GodotAndUnityParser parses v2 pck, sparsepck, remap, gdc, and batch extracts entries`() {
+        val tempDir = Files.createTempDirectory("bytelab_godot_pck_test").toFile()
+        try {
+            val pckFile = File(tempDir, "game.pck")
+            val gdcSample = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                .put("GDSC".toByteArray(StandardCharsets.US_ASCII))
+                .putInt(101) // Godot 4.x
+                .putInt(2048) // decompressed hint
+                .array() + "\u0000save_manager\u0000unlock_chapter\u0000set_currency\u0000res://scenes/main.tscn\u0000"
+                .toByteArray(StandardCharsets.US_ASCII)
+
+            pckFile.writeBytes(
+                buildSyntheticGodotPckV2(
+                    entries = listOf(
+                        "res://project.binary" to "ECFG".toByteArray(StandardCharsets.US_ASCII),
+                        "res://scripts/autoload/save_manager.gdc" to gdcSample,
+                        "res://assets/ui/MainTheme.tres.remap" to "[remap]\npath=\"res://.godot/exported/MainTheme.res\"\n".toByteArray(StandardCharsets.UTF_8)
+                    ),
+                    sparse = false
+                )
+            )
+
+            val catalog = GodotAndUnityParser.parseGodotPck(pckFile, maxEntries = 50)
+            assertNull(catalog.error)
+            assertEquals(2, catalog.packVersion)
+            assertEquals("4.3.0", catalog.engineVersion)
+            assertFalse(catalog.isSparse)
+            assertFalse(catalog.hasProjectGodot)
+            assertTrue(catalog.hasProjectBinary)
+            assertEquals(1, catalog.gdcCount)
+            assertEquals(1, catalog.remapCount)
+
+            val extractDir = File(tempDir, "extracted")
+            val extractedCount = GodotAndUnityParser.extractGodotPckBatch(
+                pckFile = pckFile,
+                destDir = extractDir,
+                prefixFilter = "scripts/",
+                maxFiles = 20
+            )
+            assertEquals(1, extractedCount)
+            assertTrue(File(extractDir, "scripts/autoload/save_manager.gdc").exists())
+
+            val sparseFile = File(tempDir, "assets.sparsepck")
+            sparseFile.writeBytes(
+                buildSyntheticGodotPckV2(
+                    entries = listOf("res://assets/hero.webp" to webpHeaderBytes()),
+                    sparse = true
+                )
+            )
+            val sparseCatalog = GodotAndUnityParser.parseGodotPck(sparseFile, maxEntries = 50)
+            assertNull(sparseCatalog.error)
+            assertTrue(sparseCatalog.isSparse)
+            assertTrue(sparseCatalog.entries.first().isSparseExternal)
+
+            val remap = GodotAndUnityParser.parseGodotRemap(
+                "[remap]\npath=\"res://.godot/exported/scene_select.scn\"\nuid=\"uid://xyz\"\n"
+            )
+            assertEquals("res://.godot/exported/scene_select.scn", remap.path)
+            assertEquals("uid://xyz", remap.uid)
+
+            val gdcReport = GodotAndUnityParser.inspectGdcBytes(gdcSample, "save_manager.gdc")
+            assertEquals("GDSC", gdcReport.magic)
+            assertTrue(gdcReport.isGodot4)
+            assertTrue(gdcReport.isCompressed)
+            assertTrue(gdcReport.autoloadRefs.any { it.contains("save_manager") })
+            assertTrue(gdcReport.likelyApiSymbols.contains("unlock_chapter"))
+            assertTrue(gdcReport.likelyApiSymbols.contains("set_currency"))
+            assertTrue(gdcReport.resourcePaths.any { it.contains("main.tscn") })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

@@ -35,14 +35,14 @@ struct CompiledPattern {
 
 struct PatternMatcher {
     patterns: Vec<CompiledPattern>,
-    first_byte_mask: [bool; 256],
+    buckets: Vec<Vec<usize>>,
     max_len: usize,
 }
 
 impl PatternMatcher {
     fn compile(raw_patterns: &[String]) -> Self {
         let mut patterns = Vec::new();
-        let mut mask = [false; 256];
+        let mut buckets: Vec<Vec<usize>> = (0..256).map(|_| Vec::new()).collect();
         let mut max_len = 0usize;
 
         for raw in raw_patterns.iter().take(MAX_PATTERNS) {
@@ -55,10 +55,11 @@ impl PatternMatcher {
                 .iter()
                 .map(|b| b.to_ascii_lowercase())
                 .collect();
+            let p_idx = patterns.len();
             let fb = lower[0];
-            mask[fb as usize] = true;
+            buckets[fb as usize].push(p_idx);
             if fb.is_ascii_lowercase() {
-                mask[fb.to_ascii_uppercase() as usize] = true;
+                buckets[fb.to_ascii_uppercase() as usize].push(p_idx);
             }
             if lower.len() > max_len {
                 max_len = lower.len();
@@ -71,7 +72,7 @@ impl PatternMatcher {
 
         Self {
             patterns,
-            first_byte_mask: mask,
+            buckets,
             max_len,
         }
     }
@@ -83,16 +84,12 @@ impl PatternMatcher {
         }
         let end = scan_limit.min(len);
         for i in 0..end {
-            let b = data[i];
-            if !self.first_byte_mask[b as usize] {
+            let bucket = &self.buckets[data[i] as usize];
+            if bucket.is_empty() {
                 continue;
             }
-            let lb = b.to_ascii_lowercase();
-            for (p_idx, pat) in self.patterns.iter().enumerate() {
-                let pb = &pat.lower_bytes;
-                if pb[0] != lb {
-                    continue;
-                }
+            for &p_idx in bucket {
+                let pb = &self.patterns[p_idx].lower_bytes;
                 let plen = pb.len();
                 if i + plen > len {
                     continue;
@@ -232,6 +229,14 @@ pub fn scan_patterns_file(path: &str, patterns_newline: &str) -> PatternScanRepo
                         || lower.ends_with(".java")
                         || lower.ends_with(".py")
                         || lower.ends_with(".lua")
+                        || lower.ends_with(".gd")
+                        || lower.ends_with(".gdc")
+                        || lower.ends_with(".tscn")
+                        || lower.ends_with(".tres")
+                        || lower.ends_with(".remap")
+                        || lower.ends_with(".import")
+                        || lower.ends_with(".pck")
+                        || lower.ends_with(".sparsepck")
                         || lower.ends_with(".plist")
                         || lower.starts_with("assets/");
                     if !interesting || entry.size() > MAX_SCAN_PER_ENTRY {

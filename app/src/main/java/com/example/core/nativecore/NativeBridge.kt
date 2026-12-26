@@ -52,6 +52,27 @@ object NativeBridge {
     @JvmStatic
     external fun nativeScanPatternsFile(path: String, patternsNewline: String): String?
 
+    @JvmStatic
+    external fun nativeInspectGodotPck(path: String, maxEntries: Int): String?
+
+    @JvmStatic
+    external fun nativeExtractGodotPckEntry(pckPath: String, entryPath: String, destPath: String): Boolean
+
+    @JvmStatic
+    external fun nativeExtractGodotPckBatch(pckPath: String, destDir: String, prefixFilter: String, maxFiles: Int): String?
+
+    @JvmStatic
+    external fun nativeInspectGodotGdc(path: String): String?
+
+    @JvmStatic
+    external fun nativeInspectGodotRes(path: String): String?
+
+    @JvmStatic
+    external fun nativeDetectMediaSignature(path: String): String?
+
+    @JvmStatic
+    external fun nativeExtractStringsAndEndpoints(path: String, maxResults: Int): String?
+
     fun scanFileForSentinel(path: String, marker: String): Boolean? = invokeNative("sentinel") {
         nativeScanFileForSentinel(path, marker)
     }
@@ -94,6 +115,35 @@ object NativeBridge {
         val joined = patterns.asSequence().map { it.trim() }.filter { it.length >= 2 }.joinToString("\n")
         if (joined.isEmpty()) return@invokeNative null
         nativeScanPatternsFile(path, joined)?.takeIf { it.isNotBlank() }
+    }
+
+    fun inspectGodotPckJson(path: String, maxEntries: Int = 2000): String? = invokeNative("godot_pck") {
+        nativeInspectGodotPck(path, maxEntries)?.takeIf { it.isNotBlank() }
+    }
+
+    fun extractGodotPckEntry(pckPath: String, entryPath: String, destPath: String): Boolean? = invokeNative("godot_extract") {
+        nativeExtractGodotPckEntry(pckPath, entryPath, destPath)
+    }
+
+    fun extractGodotPckBatchJson(pckPath: String, destDir: String, prefixFilter: String = "", maxFiles: Int = 2000): String? =
+        invokeNative("godot_extract_batch") {
+            nativeExtractGodotPckBatch(pckPath, destDir, prefixFilter, maxFiles)?.takeIf { it.isNotBlank() }
+        }
+
+    fun inspectGodotGdcJson(path: String): String? = invokeNative("godot_gdc") {
+        nativeInspectGodotGdc(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun inspectGodotResJson(path: String): String? = invokeNative("godot_res") {
+        nativeInspectGodotRes(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun detectMediaSignatureJson(path: String): String? = invokeNative("media_sig") {
+        nativeDetectMediaSignature(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun extractStringsAndEndpointsJson(path: String, maxResults: Int = 200): String? = invokeNative("strings") {
+        nativeExtractStringsAndEndpoints(path, maxResults)?.takeIf { it.isNotBlank() }
     }
 
     /**

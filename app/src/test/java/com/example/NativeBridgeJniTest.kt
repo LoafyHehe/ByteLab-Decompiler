@@ -174,4 +174,96 @@ class NativeBridgeJniTest {
         val ops = NativeBridge.executedNativeOperations()
         assertTrue(ops.containsAll(setOf("entropy", "triage", "pattern_scan")))
     }
+
+    @Test
+    fun `native godot pck gdc res media and strings engines execute end to end`() {
+        fun buildPckV2(entries: List<Pair<String, ByteArray>>): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            fun u32(v: Int) = out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array())
+            fun u64(v: Long) = out.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(v).array())
+            out.write("GDPC".toByteArray(Charsets.US_ASCII))
+            u32(2); u32(4); u32(3); u32(0); u32(0)
+            val basePos = out.size()
+            u64(0L)
+            out.write(ByteArray(64))
+            u32(entries.size)
+            var rel = 0L
+            for ((path, data) in entries) {
+                val pb = path.toByteArray(Charsets.UTF_8)
+                val pad = (pb.size + 3) and 3.inv()
+                u32(pad); out.write(pb)
+                if (pad > pb.size) out.write(ByteArray(pad - pb.size))
+                u64(rel); u64(data.size.toLong())
+                out.write(ByteArray(16) { 0x11 })
+                u32(0)
+                rel += data.size.toLong()
+            }
+            val base = out.size().toLong()
+            for ((_, data) in entries) out.write(data)
+            val arr = out.toByteArray()
+            ByteBuffer.wrap(arr, basePos, 8).order(ByteOrder.LITTLE_ENDIAN).putLong(base)
+            return arr
+        }
+
+        val gdcBytes = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .put("GDSC".toByteArray(Charsets.US_ASCII))
+            .putInt(101)
+            .putInt(1024)
+            .array() + "\u0000save_manager\u0000unlock_chapter\u0000res://scenes/main.tscn\u0000"
+            .toByteArray(Charsets.US_ASCII)
+        val pckFile = temp.newFile("demo.pck").apply {
+            writeBytes(buildPckV2(listOf("res://scripts/save_manager.gdc" to gdcBytes)))
+        }
+        val pckJson = NativeBridge.inspectGodotPckJson(pckFile.absolutePath, 100)
+        assertNotNull(pckJson)
+        assertTrue(pckJson!!.contains("\"ok\":true"))
+        assertTrue(pckJson.contains("\"gdc_count\":1"))
+
+        val singleOut = java.io.File(temp.root, "single_save_manager.gdc")
+        assertEquals(
+            true,
+            NativeBridge.extractGodotPckEntry(pckFile.absolutePath, "res://scripts/save_manager.gdc", singleOut.absolutePath)
+        )
+        assertTrue(singleOut.exists() && singleOut.length() == gdcBytes.size.toLong())
+
+        val batchDir = temp.newFolder("pck_batch")
+        val batchJson = NativeBridge.extractGodotPckBatchJson(pckFile.absolutePath, batchDir.absolutePath, "scripts/", 10)
+        assertNotNull(batchJson)
+        assertTrue(batchJson!!.contains("\"extracted_count\":1"))
+
+        val gdcJson = NativeBridge.inspectGodotGdcJson(singleOut.absolutePath)
+        assertNotNull(gdcJson)
+        assertTrue(gdcJson!!.contains("\"is_godot4\":true"))
+        assertTrue(gdcJson.contains("unlock_chapter"))
+
+        val rsrc = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RSRC".toByteArray(Charsets.US_ASCII))
+            .putInt(0).putInt(0).putInt(4).putInt(3).putInt(5)
+            .array() + byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0)
+        val resFile = temp.newFile("icon.ctex").apply { writeBytes(rsrc) }
+        val resJson = NativeBridge.inspectGodotResJson(resFile.absolutePath)
+        assertNotNull(resJson)
+        assertTrue(resJson!!.contains("\"ok\":true"))
+        assertTrue(resJson.contains("\"format_id\":\"png\""))
+
+        val mediaJson = NativeBridge.detectMediaSignatureJson(resFile.absolutePath)
+        assertNotNull(mediaJson)
+        assertTrue(mediaJson!!.contains("\"format_id\":\"godot_png\""))
+
+        val strFile = temp.newFile("endpoints.bin").apply {
+            writeBytes("hdr\u0000https://discord.com/api/webhooks/1/2\u0000res://scripts/save_manager.gdc\u000045.33.32.156\u0000".toByteArray(Charsets.US_ASCII))
+        }
+        val strJson = NativeBridge.extractStringsAndEndpointsJson(strFile.absolutePath, 50)
+        assertNotNull(strJson)
+        assertTrue(strJson!!.contains("WEBHOOK"))
+        assertTrue(strJson.contains("PUBLIC_IP"))
+        assertTrue(strJson.contains("save_manager.gdc"))
+
+        val ops = NativeBridge.executedNativeOperations()
+        assertTrue(
+            ops.containsAll(
+                setOf("godot_pck", "godot_extract", "godot_extract_batch", "godot_gdc", "godot_res", "media_sig", "strings")
+            )
+        )
+    }
 }

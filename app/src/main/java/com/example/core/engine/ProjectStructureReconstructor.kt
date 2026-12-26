@@ -483,23 +483,60 @@ class ProjectStructureReconstructor(
                     )
                 }
 
-                entry.path.endsWith(".pck") || entry.path.contains("project.godot") -> {
-                    val vPath = "Godot Project/${entry.path.substringAfterLast('/')}"
-                    val isPlain = entry.path.endsWith("project.godot")
+                entry.path.endsWith(".pck", ignoreCase = true) ||
+                    entry.path.endsWith(".sparsepck", ignoreCase = true) ||
+                    entry.path.endsWith("project.godot", ignoreCase = true) ||
+                    entry.path.endsWith("project.binary", ignoreCase = true) ||
+                    entry.path.endsWith(".gdc", ignoreCase = true) ||
+                    entry.path.endsWith(".remap", ignoreCase = true) ||
+                    entry.path.endsWith(".tscn", ignoreCase = true) ||
+                    entry.path.endsWith(".scn", ignoreCase = true) ||
+                    entry.path.endsWith(".tres", ignoreCase = true) -> {
+                    val low = entry.path.lowercase()
+                    val relName = entry.path.removePrefix("assets/").trimStart('/')
+                    val vPath = "Godot Project/$relName"
+                    val isPack = low.endsWith(".pck") || low.endsWith(".sparsepck")
+                    val isPlain = low.endsWith("project.godot") || low.endsWith(".tscn") || low.endsWith(".tres")
+                    val isGdc = low.endsWith(".gdc")
+                    val isRemap = low.endsWith(".remap")
+                    val isProjBin = low.endsWith("project.binary")
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
                             virtualPath = vPath,
                             rawArchivePath = entry.path,
                             displayName = entry.path.substringAfterLast('/'),
-                            parentPath = "Godot Project",
-                            kind = if (isPlain) NodeKind.SCRIPT_SOURCE else NodeKind.GODOT_PCK,
-                            provenance = if (isPlain) SourceProvenance.ORIGINAL_SOURCE else SourceProvenance.GENERATED_APPROXIMATION,
+                            parentPath = vPath.substringBeforeLast('/'),
+                            kind = when {
+                                isPack -> NodeKind.GODOT_PCK
+                                isPlain || isGdc -> NodeKind.SCRIPT_SOURCE
+                                else -> NodeKind.ASSET
+                            },
+                            provenance = when {
+                                isPlain -> SourceProvenance.ORIGINAL_SOURCE
+                                isGdc || isProjBin -> SourceProvenance.DECOMPILED_REPRESENTATION
+                                isRemap -> SourceProvenance.RECONSTRUCTED_METADATA
+                                else -> SourceProvenance.GENERATED_APPROXIMATION
+                            },
                             recommendedBackend = BackendType.GODOT,
                             sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
-                            confidence = if (isPlain) 0.99f else 0.76f,
+                            confidence = when {
+                                isPlain -> 0.99f
+                                isRemap -> 0.90f
+                                isGdc -> 0.72f
+                                else -> 0.80f
+                            },
                             isFrameworkGenerated = false,
-                            summary = if (isPlain) "Embedded Godot config" else "Godot PCK resource pack"
+                            summary = when {
+                                low.endsWith(".sparsepck") -> "Godot sparse PCK pack (assets.sparsepck)"
+                                low.endsWith(".pck") -> "Godot PCK resource pack"
+                                isGdc -> "Compiled GDScript bytecode (.gdc)"
+                                isRemap -> "Godot .remap stub → packed target"
+                                isProjBin -> "Godot binary project config (project.binary)"
+                                low.endsWith("project.godot") -> "Embedded Godot project config"
+                                low.endsWith(".scn") -> "Godot binary scene (.scn)"
+                                else -> "Godot resource"
+                            }
                         )
                     )
                 }
