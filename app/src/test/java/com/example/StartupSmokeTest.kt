@@ -2,9 +2,11 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.diagnostics.CrashReporter
 import org.junit.After
@@ -19,7 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "w411dp-h915dp-xxhdpi")
 class StartupSmokeTest {
 
     @get:Rule
@@ -38,6 +40,8 @@ class StartupSmokeTest {
         composeRule.onNodeWithTag("memory_gauge_strip").assertIsDisplayed()
         composeRule.onNodeWithText("ByteLab").assertIsDisplayed()
         composeRule.onNodeWithTag("exp_command_palette_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("experimental_workbench_list")
+            .performScrollToNode(hasTestTag("open_archive_button"))
         composeRule.onNodeWithTag("open_archive_button").assertIsDisplayed()
         composeRule.onNodeWithTag("exp_fab_import").assertIsDisplayed()
     }

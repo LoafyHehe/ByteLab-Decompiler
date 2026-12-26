@@ -581,16 +581,26 @@ fun ExperimentalWorkbenchScreen(
                 }
             }
 
-            // Update Banner (non-blocking)
-            item(key = "exp_update_banner") {
-                UpdateAvailableBanner(
-                    state = updateState,
-                    onDownloadAndVerify = onDownloadUpdate,
-                    onCancelDownload = onCancelDownload,
-                    onDismiss = onDismissUpdateBanner,
-                    onOpenReleasePage = onOpenReleasePage,
-                    onExportVerifiedApk = onExportVerifiedApk
-                )
+            // Update Banner (non-blocking) — only add list item when visible so no empty gap pushes hero card down
+            val hasVisibleUpdateBanner = when (val st = updateState) {
+                is UpdateCheckState.UpdateAvailable -> st.isNewerThanDismissed
+                is UpdateCheckState.Downloading,
+                is UpdateCheckState.Verifying,
+                is UpdateCheckState.VerifiedReady,
+                is UpdateCheckState.VerificationRejected -> true
+                else -> false
+            }
+            if (hasVisibleUpdateBanner) {
+                item(key = "exp_update_banner") {
+                    UpdateAvailableBanner(
+                        state = updateState,
+                        onDownloadAndVerify = onDownloadUpdate,
+                        onCancelDownload = onCancelDownload,
+                        onDismiss = onDismissUpdateBanner,
+                        onOpenReleasePage = onOpenReleasePage,
+                        onExportVerifiedApk = onExportVerifiedApk
+                    )
+                }
             }
 
             // Hero Status Card with translucent geometric decor, spacious donut ring, and zero-clipping pill buttons
