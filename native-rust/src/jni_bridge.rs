@@ -313,3 +313,19 @@ pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeExtra
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeDecodeGodotProjectBinary(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&godot::decode_project_binary_file(&p)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}

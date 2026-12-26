@@ -25,12 +25,16 @@ class GodotBackend(
 
     override fun supports(node: ReconstructedNode): Boolean {
         val raw = node.rawArchivePath?.lowercase().orEmpty()
+        val vp = node.virtualPath.lowercase()
         return node.kind == NodeKind.GODOT_PCK ||
+            vp.endsWith("bytelab_godot_recovery_report.md") ||
+            vp.endsWith("project.godot") ||
             raw.endsWith(".pck") ||
             raw.endsWith(".sparsepck") ||
             raw.endsWith(".godot") ||
             raw.endsWith("project.binary") ||
             raw.endsWith(".gd") ||
+            raw.endsWith(".gdshader") ||
             raw.endsWith(".gdc") ||
             raw.endsWith(".tscn") ||
             raw.endsWith(".scn") ||
@@ -51,9 +55,26 @@ class GodotBackend(
         val rawPath = node.rawArchivePath ?: node.virtualPath
         val lower = rawPath.lowercase()
 
-        // Plain-text Godot files recovered directly
-        if (lower.endsWith(".godot") || lower.endsWith(".gd") || lower.endsWith(".tscn") ||
-            lower.endsWith(".tres") || lower.endsWith(".import")
+        // Godot Recovery Report summarizing APK dump limitations & decoded project.binary metadata
+        if (node.virtualPath.endsWith("BYTELAB_GODOT_RECOVERY_REPORT.md", ignoreCase = true)) {
+            val report = buildGodotRecoveryReport(workspaceArchive, tempDexDir)
+            return ReconstructionOutput(
+                backend = type,
+                title = "BYTELAB_GODOT_RECOVERY_REPORT.md",
+                virtualPath = node.virtualPath,
+                content = report,
+                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                confidence = 0.96f,
+                metadataNotes = listOf("Summarized Godot export structure, project.binary decode, .remap pointers, and .gdc bytecode limits."),
+                availableBackends = listOf(BackendType.GODOT, BackendType.RAW_INFO),
+                durationMs = System.currentTimeMillis() - startMs,
+                peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
+            )
+        }
+
+        // Plain-text Godot files recovered directly (including .gdshader visual shaders)
+        if (lower.endsWith(".godot") || lower.endsWith(".gd") || lower.endsWith(".gdshader") ||
+            lower.endsWith(".tscn") || lower.endsWith(".tres") || lower.endsWith(".import")
         ) {
             val read = if (archiveReader.isZipArchive(workspaceArchive)) {
                 archiveReader.readEntryBounded(workspaceArchive, rawPath, 256 * 1024)
@@ -75,27 +96,98 @@ class GodotBackend(
             )
         }
 
-        // Godot .remap stub (MainTheme.tres.remap, scene_select.tscn.remap, etc.)
+        // project.binary (ECFG) OR synthesized project.godot -> real reconstructed project.godot INI
+        if (lower.endsWith("project.binary") || node.virtualPath.endsWith("project.godot", ignoreCase = true)) {
+            val isZip = archiveReader.isZipArchive(workspaceArchive)
+            val read = if (isZip) {
+                archiveReader.readEntryBounded(workspaceArchive, rawPath, 4 * 1024 * 1024)
+            } else {
+                StreamingArchiveReader.ReadResult(ByteArray(0), false, 0L)
+            }
+            val cfg = if (com.example.core.nativecore.NativeBridge.isAvailable && read.bytes.isNotEmpty()) {
+                val tmp = File(tempDexDir, "projbin_${rawPath.hashCode()}.binary")
+                runCatching {
+                    tmp.parentFile?.mkdirs()
+                    tmp.writeBytes(read.bytes)
+                    com.example.core.engine.GodotAndUnityParser.decodeProjectBinaryFile(tmp)
+                }.getOrElse {
+                    com.example.core.engine.GodotAndUnityParser.decodeProjectBinaryBytes(read.bytes)
+                }.also { runCatching { tmp.delete() } }
+            } else {
+                com.example.core.engine.GodotAndUnityParser.decodeProjectBinaryBytes(read.bytes)
+            }
+            val engineLabel = if (com.example.core.nativecore.NativeBridge.isAvailable) "Rust JNI" else "JVM"
+            val content = if (cfg.ok) {
+                cfg.projectGodotIni
+            } else {
+                "# ByteLab could not decode project.binary (ECFG): ${cfg.error}\n"
+            }
+            return ReconstructionOutput(
+                backend = type,
+                title = if (node.virtualPath.endsWith("project.godot", ignoreCase = true)) "project.godot" else "${node.displayName}.godot",
+                virtualPath = node.virtualPath,
+                content = content,
+                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                confidence = if (cfg.ok) 0.94f else 0.45f,
+                metadataNotes = listOf(
+                    if (cfg.ok) "Decoded ${cfg.propertyCount} properties (${cfg.autoloads.size} autoloads) from ECFG project.binary via $engineLabel."
+                    else (cfg.error ?: "Failed to decode project.binary.")
+                ),
+                availableBackends = listOf(BackendType.GODOT, BackendType.RAW_INFO),
+                durationMs = System.currentTimeMillis() - startMs,
+                peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
+            )
+        }
+
+        // Godot .remap stub (MainTheme.tres.remap, save_manager.gd.remap, scene_select.tscn.remap)
+        // Automatically resolves the target path inside the APK ZIP and inspects .gdc / .res / .scn targets!
         if (lower.endsWith(".remap")) {
-            val read = if (archiveReader.isZipArchive(workspaceArchive)) {
+            val isZip = archiveReader.isZipArchive(workspaceArchive)
+            val read = if (isZip) {
                 archiveReader.readEntryBounded(workspaceArchive, rawPath, 64 * 1024)
             } else {
                 StreamingArchiveReader.ReadResult(ByteArray(0), false, 0L)
             }
             val text = String(read.bytes, Charsets.UTF_8)
             val remap = com.example.core.engine.GodotAndUnityParser.parseGodotRemap(text)
+            val resolvedEntry = if (isZip) {
+                com.example.core.engine.GodotAndUnityParser.resolveRemapTargetInZip(workspaceArchive, rawPath, text)
+            } else null
+
+            val resolvedInspection = if (resolvedEntry != null && isZip) {
+                val targetBytes = archiveReader.readEntryBounded(workspaceArchive, resolvedEntry, 512 * 1024).bytes
+                when {
+                    resolvedEntry.endsWith(".gdc", ignoreCase = true) -> {
+                        val rep = com.example.core.engine.GodotAndUnityParser.inspectGdcBytes(
+                            targetBytes,
+                            resolvedEntry.substringAfterLast('/'),
+                            targetBytes.size.toLong()
+                        )
+                        "# ── Resolved Compiled GDScript (.gdc) Target: $resolvedEntry ──\n${rep.reconstructedStub}"
+                    }
+                    resolvedEntry.endsWith(".res", ignoreCase = true) || resolvedEntry.endsWith(".scn", ignoreCase = true) -> {
+                        val hdr = com.example.core.engine.GodotAndUnityParser.parseGodotBinaryResHeader(targetBytes)
+                        "# ── Resolved Binary Resource Target: $resolvedEntry (${targetBytes.size} bytes) ──\n$hdr"
+                    }
+                    else -> "# ── Resolved Target Found: $resolvedEntry (${targetBytes.size} bytes) ──"
+                }
+            } else {
+                "# Target payload is not stored as a loose APK entry — check assets.sparsepck / .pck inside the archive."
+            }
+
             val report = buildString {
-                appendLine("# ByteLab Godot .remap Stub Inspector")
-                appendLine("# Stub File : $rawPath")
-                appendLine("# Target    : ${remap.path ?: "(unspecified)"}")
-                remap.type?.let { appendLine("# Type      : $it") }
-                remap.importer?.let { appendLine("# Importer  : $it") }
-                remap.uid?.let { appendLine("# UID       : $it") }
+                appendLine("# ByteLab Godot .remap Stub Inspector & Target Resolver")
+                appendLine("# Stub File      : $rawPath")
+                appendLine("# Declared Target: ${remap.path ?: "(unspecified)"}")
+                appendLine("# Resolved Entry : ${resolvedEntry ?: "(not found as loose file; likely inside .sparsepck/.pck)"}")
+                remap.type?.let { appendLine("# Type           : $it") }
+                remap.importer?.let { appendLine("# Importer       : $it") }
+                remap.uid?.let { appendLine("# UID            : $it") }
                 appendLine()
-                appendLine("# Note: Godot APK exports replace original .tres/.tscn/.gd files with .remap stubs.")
-                appendLine("#       The real binary payload resides at the target path above (or inside assets.sparsepck / .pck).")
-                appendLine()
+                appendLine("# Raw .remap stub:")
                 appendLine(text.trimEnd())
+                appendLine()
+                appendLine(resolvedInspection)
             }
             return ReconstructionOutput(
                 backend = type,
@@ -103,8 +195,11 @@ class GodotBackend(
                 virtualPath = node.virtualPath,
                 content = report,
                 provenance = SourceProvenance.RECONSTRUCTED_METADATA,
-                confidence = 0.92f,
-                metadataNotes = listOf("Resolved Godot .remap stub target path."),
+                confidence = if (resolvedEntry != null) 0.90f else 0.78f,
+                metadataNotes = listOf(
+                    if (resolvedEntry != null) "Resolved .remap stub to $resolvedEntry."
+                    else "Parsed .remap stub (target likely packed in .sparsepck/.pck)."
+                ),
                 availableBackends = listOf(BackendType.GODOT, BackendType.RAW_INFO),
                 durationMs = System.currentTimeMillis() - startMs,
                 peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
@@ -145,8 +240,8 @@ class GodotBackend(
             )
         }
 
-        // Binary Godot resource (.scn / .res / project.binary)
-        if (lower.endsWith(".scn") || lower.endsWith(".res") || lower.endsWith("project.binary")) {
+        // Binary Godot resource (.scn / .res)
+        if (lower.endsWith(".scn") || lower.endsWith(".res")) {
             val read = if (archiveReader.isZipArchive(workspaceArchive)) {
                 archiveReader.readEntryBounded(workspaceArchive, rawPath, 256 * 1024)
             } else {
@@ -156,9 +251,6 @@ class GodotBackend(
             val content = buildString {
                 appendLine("# ByteLab Godot Binary Resource Inspector — ${node.displayName}")
                 appendLine(info)
-                if (lower.endsWith("project.binary")) {
-                    appendLine("\n# Note: project.binary is the compiled equivalent of project.godot inside exported APKs.")
-                }
             }
             return ReconstructionOutput(
                 backend = type,
@@ -351,6 +443,67 @@ class GodotBackend(
                 appendLine("# Embedded Resource Path Hints (${fallbackHints.size}):")
                 fallbackHints.forEach { appendLine("  $it") }
             }
+        }
+    }
+
+    private fun buildGodotRecoveryReport(workspaceArchive: File, tempDexDir: File): String {
+        val isZip = archiveReader.isZipArchive(workspaceArchive)
+        val entries = if (isZip) archiveReader.listEntriesLazily(workspaceArchive) else emptyList()
+        val hasProjGodot = entries.any { it.path.endsWith("project.godot", true) }
+        val projBinEntry = entries.firstOrNull { it.path.endsWith("project.binary", true) }
+        val gdCount = entries.count { it.path.endsWith(".gd", true) }
+        val gdcCount = entries.count { it.path.endsWith(".gdc", true) }
+        val gdShaderCount = entries.count { it.path.endsWith(".gdshader", true) }
+        val remapEntries = entries.filter { it.path.endsWith(".remap", true) }
+        val importCount = entries.count { it.path.endsWith(".import", true) }
+        val packs = entries.filter { it.path.endsWith(".pck", true) || it.path.endsWith(".sparsepck", true) }
+
+        val decodedCfg = if (projBinEntry != null && isZip) {
+            val bytes = archiveReader.readEntryBounded(workspaceArchive, projBinEntry.path, 4 * 1024 * 1024).bytes
+            com.example.core.engine.GodotAndUnityParser.decodeProjectBinaryBytes(bytes)
+        } else null
+
+        return buildString {
+            appendLine("# ByteLab Godot Export Recovery Report")
+            appendLine()
+            appendLine("## What Was Found in the Archive")
+            appendLine("- **project.godot (original plaintext)**: ${if (hasProjGodot) "Yes" else "No (compiled into `project.binary`)"}")
+            appendLine("- **project.binary (ECFG)**: ${projBinEntry?.path ?: "Not found"}")
+            if (decodedCfg?.ok == true) {
+                appendLine("  - Reconstructed into `Godot Project/project.godot` (**${decodedCfg.propertyCount}** properties, config_version=${decodedCfg.configVersion})")
+                decodedCfg.projectName?.let { appendLine("  - Project Name: `$it`") }
+                decodedCfg.mainScene?.let { appendLine("  - Main Scene: `$it`") }
+                if (decodedCfg.features.isNotEmpty()) appendLine("  - Features: ${decodedCfg.features.joinToString(", ")}")
+                if (decodedCfg.autoloads.isNotEmpty()) {
+                    appendLine("  - Autoloads (${decodedCfg.autoloads.size}):")
+                    decodedCfg.autoloads.forEach { (name, target) -> appendLine("    - `$name` → `$target`") }
+                }
+            }
+            appendLine("- **GDScript source (`.gd`)**: $gdCount")
+            appendLine("- **Compiled GDScript bytecode (`.gdc`)**: $gdcCount")
+            appendLine("- **Shaders (`.gdshader`)**: $gdShaderCount")
+            appendLine("- **Remap stubs (`.remap`)**: ${remapEntries.size}")
+            appendLine("- **Import descriptors (`.import`)**: $importCount")
+            appendLine("- **Resource packs (`.pck` / `.sparsepck`)**: ${packs.size}")
+            packs.forEach { p -> appendLine("  - `${p.path}` (${p.uncompressedSize} bytes)") }
+
+            if (remapEntries.isNotEmpty() && isZip) {
+                appendLine()
+                appendLine("## Sample `.remap` Resolutions (up to 40)")
+                remapEntries.take(40).forEach { entry ->
+                    val txt = String(archiveReader.readEntryBounded(workspaceArchive, entry.path, 16 * 1024).bytes, Charsets.UTF_8)
+                    val remap = com.example.core.engine.GodotAndUnityParser.parseGodotRemap(txt)
+                    val resolved = com.example.core.engine.GodotAndUnityParser.resolveRemapTargetInZip(workspaceArchive, entry.path, txt)
+                    appendLine("- `${entry.path}` → `${remap.path ?: "?"}`" + (resolved?.let { " (found: `$it`)" } ?: " (inside pack)"))
+                }
+            }
+
+            appendLine()
+            appendLine("## Important Export Limitation (Honest Provenance)")
+            appendLine("Exported Godot APKs do **not** ship original editable `.gd` source files or comments:")
+            appendLine("- Godot compiles `.gd` scripts into `.gdc` (`GDSC`) bytecode and replaces original `.tres`/`.tscn`/`.gd` entries with `.remap` pointers.")
+            appendLine("- Android wrapper classes (`com.godot.game.GodotApp`, `androidx.*`, `kotlin.*`) are separated under `Android Wrapper (Java)/` and `Libraries & Framework/` so they do not pollute `Godot Project/`.")
+            appendLine("- To open/inspect a compiled project, start with the reconstructed `Godot Project/project.godot`, inspect `.remap` / `.gdc` metadata stubs for autoloads and likely API symbols, and check `assets.sparsepck`/`.pck` for packed binaries.")
         }
     }
 

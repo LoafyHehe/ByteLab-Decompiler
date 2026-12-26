@@ -213,6 +213,7 @@ class StreamingProjectExporter(
             .removePrefix("App Source (Flutter)/")
             .removePrefix("App Source (JS)/")
             .removePrefix("App Source/")
+            .removePrefix("Android Wrapper (Java)/")
             .removePrefix("Libraries & Framework/")
             .removePrefix("Unity Assets/")
             .removePrefix("Godot Project/")
@@ -282,8 +283,13 @@ class StreamingProjectExporter(
             appRootPrefix: String?
         ): Int {
             if (node.kind == NodeKind.MANIFEST || node.kind == NodeKind.GRADLE_META) return 0
+            if (node.virtualPath.startsWith("Godot Project/") &&
+                (node.virtualPath.endsWith("project.godot", true) ||
+                    node.virtualPath.endsWith("BYTELAB_GODOT_RECOVERY_REPORT.md", true))
+            ) return 0
             if (node.provenance == SourceProvenance.ORIGINAL_SOURCE) return 1
-            if (node.isFrameworkGenerated) return 7
+            if (node.virtualPath.startsWith("Godot Project/") && !node.isFrameworkGenerated) return 1
+            if (node.isFrameworkGenerated || node.virtualPath.startsWith("Android Wrapper (Java)/")) return 7
             if (isCodeNode(node)) {
                 val pkg = extractPackageFromVirtualPath(node.virtualPath)
                 if (matchesAppPackage(pkg, appPkg, appRootPrefix)) return 2

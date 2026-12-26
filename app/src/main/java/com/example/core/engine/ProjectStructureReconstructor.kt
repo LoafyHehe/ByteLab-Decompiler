@@ -155,6 +155,14 @@ class ProjectStructureReconstructor(
 
         // 2. Archive entries (APK, AAB, IPA, ZIP, or standalone binary)
         val appPrefix = signals.ipaAppDir
+        val isGodotArchive = framework.primaryFramework.contains("Godot", ignoreCase = true) ||
+            entries.any {
+                val p = it.path.lowercase()
+                p.endsWith(".pck") || p.endsWith(".sparsepck") || p.endsWith("project.godot") ||
+                    p.endsWith("project.binary") || p.endsWith(".gdc") || p.endsWith(".gdshader") || p.endsWith(".remap")
+            }
+        val hasPlainProjectGodot = entries.any { it.path.endsWith("project.godot", ignoreCase = true) }
+        val projectBinaryEntry = entries.firstOrNull { it.path.endsWith("project.binary", ignoreCase = true) }
         for (entry in entries) {
             if (entry.isDirectory) continue
             when {
@@ -487,8 +495,11 @@ class ProjectStructureReconstructor(
                     entry.path.endsWith(".sparsepck", ignoreCase = true) ||
                     entry.path.endsWith("project.godot", ignoreCase = true) ||
                     entry.path.endsWith("project.binary", ignoreCase = true) ||
+                    entry.path.endsWith(".gd", ignoreCase = true) ||
+                    entry.path.endsWith(".gdshader", ignoreCase = true) ||
                     entry.path.endsWith(".gdc", ignoreCase = true) ||
                     entry.path.endsWith(".remap", ignoreCase = true) ||
+                    (isGodotArchive && entry.path.endsWith(".import", ignoreCase = true)) ||
                     entry.path.endsWith(".tscn", ignoreCase = true) ||
                     entry.path.endsWith(".scn", ignoreCase = true) ||
                     entry.path.endsWith(".tres", ignoreCase = true) -> {
@@ -496,7 +507,9 @@ class ProjectStructureReconstructor(
                     val relName = entry.path.removePrefix("assets/").trimStart('/')
                     val vPath = "Godot Project/$relName"
                     val isPack = low.endsWith(".pck") || low.endsWith(".sparsepck")
-                    val isPlain = low.endsWith("project.godot") || low.endsWith(".tscn") || low.endsWith(".tres")
+                    val isPlain = low.endsWith("project.godot") || low.endsWith(".tscn") ||
+                        low.endsWith(".tres") || low.endsWith(".gd") ||
+                        low.endsWith(".gdshader") || low.endsWith(".import")
                     val isGdc = low.endsWith(".gdc")
                     val isRemap = low.endsWith(".remap")
                     val isProjBin = low.endsWith("project.binary")
@@ -523,6 +536,7 @@ class ProjectStructureReconstructor(
                             confidence = when {
                                 isPlain -> 0.99f
                                 isRemap -> 0.90f
+                                isProjBin -> 0.94f
                                 isGdc -> 0.72f
                                 else -> 0.80f
                             },
@@ -530,9 +544,11 @@ class ProjectStructureReconstructor(
                             summary = when {
                                 low.endsWith(".sparsepck") -> "Godot sparse PCK pack (assets.sparsepck)"
                                 low.endsWith(".pck") -> "Godot PCK resource pack"
+                                low.endsWith(".gdshader") -> "Godot shader source (.gdshader)"
+                                low.endsWith(".import") -> "Godot asset import descriptor"
                                 isGdc -> "Compiled GDScript bytecode (.gdc)"
-                                isRemap -> "Godot .remap stub → packed target"
-                                isProjBin -> "Godot binary project config (project.binary)"
+                                isRemap -> "Godot .remap stub → auto-resolved target"
+                                isProjBin -> "Godot binary config (decodes to project.godot)"
                                 low.endsWith("project.godot") -> "Embedded Godot project config"
                                 low.endsWith(".scn") -> "Godot binary scene (.scn)"
                                 else -> "Godot resource"
@@ -621,6 +637,44 @@ class ProjectStructureReconstructor(
                     )
                 }
             }
+        }
+
+        // 2-godot. Synthesize reconstructed project.godot (from project.binary) and honest recovery report
+        if (isGodotArchive) {
+            if (!hasPlainProjectGodot && projectBinaryEntry != null) {
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = "Godot Project/project.godot",
+                        rawArchivePath = projectBinaryEntry.path,
+                        displayName = "project.godot",
+                        parentPath = "Godot Project",
+                        kind = NodeKind.GRADLE_META,
+                        provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                        recommendedBackend = BackendType.GODOT,
+                        sizeBytes = projectBinaryEntry.uncompressedSize.coerceAtLeast(0L),
+                        confidence = 0.94f,
+                        isFrameworkGenerated = false,
+                        summary = "Reconstructed from compiled project.binary (ECFG)"
+                    )
+                )
+            }
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = "Godot Project/BYTELAB_GODOT_RECOVERY_REPORT.md",
+                    rawArchivePath = null,
+                    displayName = "BYTELAB_GODOT_RECOVERY_REPORT.md",
+                    parentPath = "Godot Project",
+                    kind = NodeKind.GRADLE_META,
+                    provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                    recommendedBackend = BackendType.GODOT,
+                    sizeBytes = 0L,
+                    confidence = 0.96f,
+                    isFrameworkGenerated = false,
+                    summary = "Godot APK structure, .remap targets & .gdc bytecode limits"
+                )
+            )
         }
 
         // 2a. Reconstruct JVM bytecode classes (.jar, .war, .ear, .aar, .class)

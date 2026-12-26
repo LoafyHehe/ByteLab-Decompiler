@@ -604,4 +604,177 @@ class V003FeaturesTest {
             tempDir.deleteRecursively()
         }
     }
+
+    private fun buildSyntheticProjectBinary(): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        fun u32(v: Int) = out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array())
+        fun writeProp(key: String, variantBytes: ByteArray) {
+            val kb = key.toByteArray(StandardCharsets.UTF_8)
+            u32(kb.size)
+            out.write(kb)
+            u32(variantBytes.size)
+            out.write(variantBytes)
+        }
+        fun strVariant(s: String): ByteArray {
+            val b = s.toByteArray(StandardCharsets.UTF_8)
+            val pad = (b.size + 3) and 3.inv()
+            val v = java.io.ByteArrayOutputStream()
+            v.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(4).array()) // STRING
+            v.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(b.size).array())
+            v.write(b)
+            if (pad > b.size) v.write(ByteArray(pad - b.size))
+            return v.toByteArray()
+        }
+        fun packedStrArrayVariant(items: List<String>): ByteArray {
+            val v = java.io.ByteArrayOutputStream()
+            v.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(34).array()) // PACKED_STRING_ARRAY
+            v.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(items.size).array())
+            for (s in items) {
+                val b = s.toByteArray(StandardCharsets.UTF_8)
+                val pad = (b.size + 3) and 3.inv()
+                v.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(b.size).array())
+                v.write(b)
+                if (pad > b.size) v.write(ByteArray(pad - b.size))
+            }
+            return v.toByteArray()
+        }
+
+        out.write("ECFG".toByteArray(StandardCharsets.US_ASCII))
+        u32(5)
+        writeProp("application/config/name", strVariant("MsssDemo"))
+        writeProp("application/run/main_scene", strVariant("res://scenes/scene_select.tscn"))
+        writeProp("application/config/features", packedStrArrayVariant(listOf("4.3", "Mobile")))
+        writeProp("autoload/SaveManager", strVariant("*res://scripts/autoload/save_manager.gd"))
+        writeProp("autoload/UnlockManager", strVariant("*res://scripts/autoload/unlock_manager.gd"))
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `Godot APK reconstruction decodes project_binary, resolves remaps, and isolates Android wrapper classes`() {
+        val tempDir = Files.createTempDirectory("bytelab_godot_apk_fix").toFile()
+        try {
+            val ecfg = buildSyntheticProjectBinary()
+            val cfg = GodotAndUnityParser.decodeProjectBinaryBytes(ecfg)
+            assertTrue(cfg.ok)
+            assertEquals(5, cfg.configVersion)
+            assertEquals("MsssDemo", cfg.projectName)
+            assertEquals("res://scenes/scene_select.tscn", cfg.mainScene)
+            assertEquals(2, cfg.autoloads.size)
+            assertTrue(cfg.projectGodotIni.contains("config_version=5"))
+            assertTrue(cfg.projectGodotIni.contains("[application]"))
+            assertTrue(cfg.projectGodotIni.contains("[autoload]"))
+            assertTrue(cfg.projectGodotIni.contains("SaveManager=\"*res://scripts/autoload/save_manager.gd\""))
+            assertTrue(cfg.projectGodotIni.contains("PackedStringArray(\"4.3\", \"Mobile\")"))
+
+            // Verify wrapper packages are classified as framework code
+            assertTrue(com.example.core.engine.DexBinaryParser.isFrameworkPackage("com.godot.game"))
+            assertTrue(com.example.core.engine.DexBinaryParser.isFrameworkPackage("androidx"))
+            assertTrue(com.example.core.engine.DexBinaryParser.isFrameworkPackage("kotlin"))
+            assertTrue(com.example.core.engine.DexBinaryParser.isFrameworkPackage("org.godotengine.godot"))
+
+            // Verify Godot APK structure separates Android wrapper from Godot Project
+            val corpus = com.example.core.engine.ReferenceCorpusManager(null)
+            assertEquals("Android Wrapper (Java)", corpus.suggestSourceRoot("Godot Engine", isKotlin = false, isFrameworkCode = false))
+
+            val reconstructor = com.example.core.engine.ProjectStructureReconstructor(corpus)
+            val entries = listOf(
+                com.example.core.engine.ArchiveEntryMeta("assets/project.binary", 64, ecfg.size.toLong(), 0, 0, false),
+                com.example.core.engine.ArchiveEntryMeta("assets/assets.sparsepck", 1024, 2048, 0, 0, false),
+                com.example.core.engine.ArchiveEntryMeta("assets/scripts/autoload/save_manager.gd.remap", 32, 64, 0, 0, false),
+                com.example.core.engine.ArchiveEntryMeta("assets/scripts/autoload/save_manager.gdc", 64, 128, 0, 0, false),
+                com.example.core.engine.ArchiveEntryMeta("assets/assets/ui/MainTheme.tres.remap", 32, 64, 0, 0, false),
+                com.example.core.engine.ArchiveEntryMeta("assets/shaders/glow.gdshader", 32, 96, 0, 0, false)
+            )
+            val dexClasses = listOf(
+                com.example.core.engine.DexClassSummary(
+                    descriptor = "Lcom/godot/game/GodotApp;",
+                    binaryName = "com.godot.game.GodotApp",
+                    packageName = "com.godot.game",
+                    simpleName = "GodotApp",
+                    dexEntryName = "classes.dex",
+                    accessFlags = 1,
+                    superDescriptor = "Landroid/app/Activity;",
+                    interfaceCount = 0,
+                    fieldCount = 1,
+                    methodCount = 2,
+                    hasKotlinMetadata = false,
+                    isComposeGenerated = false,
+                    isFrameworkCode = com.example.core.engine.DexBinaryParser.isFrameworkPackage("com.godot.game")
+                )
+            )
+            val fw = com.example.core.engine.FrameworkDetectionResult(
+                primaryFramework = "Godot Engine",
+                detectedFrameworks = listOf("Godot Engine"),
+                confidenceByFramework = mapOf("Godot Engine" to 0.96f),
+                evidence = emptyList()
+            )
+            val signals = com.example.core.engine.SourceMetadataAnalyzer.ArchiveSignals(
+                dexEntries = emptyList(),
+                nativeLibs = emptyList(),
+                xmlResources = emptyList(),
+                assets = entries,
+                originalTextSources = emptyList(),
+                hasManifest = true,
+                hasArsc = false,
+                hasFlutterAot = false,
+                hasUnityIl2Cpp = false,
+                hasUnityMono = false,
+                hasReactNative = false,
+                hasGodot = true,
+                hasHermes = false,
+                jsBundles = emptyList(),
+                pckFiles = listOf(entries[1]),
+                abis = listOf("arm64-v8a")
+            )
+            val nodes = reconstructor.reconstruct("p_godot", entries, dexClasses, signals, fw)
+            val paths = nodes.map { it.virtualPath }.toSet()
+            assertTrue("Expected synthesized Godot Project/project.godot", paths.contains("Godot Project/project.godot"))
+            assertTrue("Expected BYTELAB_GODOT_RECOVERY_REPORT.md", paths.contains("Godot Project/BYTELAB_GODOT_RECOVERY_REPORT.md"))
+            assertTrue("Expected glow.gdshader inside Godot Project", paths.contains("Godot Project/shaders/glow.gdshader"))
+            assertFalse("GodotApp must NOT pollute Godot Project/", paths.any { it.startsWith("Godot Project/") && it.contains("GodotApp") })
+
+            val prioritized = com.example.core.engine.StreamingProjectExporter.prioritizeExportNodes(nodes, "{}")
+            val topPaths = prioritized.take(5).map { it.virtualPath }
+            assertTrue(topPaths.contains("Godot Project/project.godot"))
+            assertTrue(topPaths.contains("Godot Project/BYTELAB_GODOT_RECOVERY_REPORT.md"))
+
+            // Verify .remap target resolution inside APK ZIP
+            val apkZip = File(tempDir, "godot_game.apk")
+            val gdcSample = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                .put("GDSC".toByteArray(StandardCharsets.US_ASCII))
+                .putInt(101).putInt(1024).array() +
+                "\u0000save_manager\u0000unlock_chapter\u0000".toByteArray(StandardCharsets.US_ASCII)
+            ZipOutputStream(apkZip.outputStream()).use { zos ->
+                zos.putNextEntry(ZipEntry("assets/project.binary"))
+                zos.write(ecfg)
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("assets/scripts/autoload/save_manager.gd.remap"))
+                zos.write("[remap]\npath=\"res://scripts/autoload/save_manager.gdc\"\n".toByteArray(StandardCharsets.UTF_8))
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("assets/scripts/autoload/save_manager.gdc"))
+                zos.write(gdcSample)
+                zos.closeEntry()
+            }
+            val resolved = GodotAndUnityParser.resolveRemapTargetInZip(
+                apkZip,
+                "assets/scripts/autoload/save_manager.gd.remap",
+                "[remap]\npath=\"res://scripts/autoload/save_manager.gdc\"\n"
+            )
+            assertEquals("assets/scripts/autoload/save_manager.gdc", resolved)
+
+            // Verify GodotBackend decodes synthesized project.godot and resolves .remap -> .gdc
+            val backend = com.example.core.engine.backends.GodotBackend(com.example.core.engine.StreamingArchiveReader())
+            val projNode = nodes.first { it.virtualPath == "Godot Project/project.godot" }
+            val projOut = kotlinx.coroutines.runBlocking { backend.reconstruct(apkZip, tempDir, projNode, null) }
+            assertTrue(projOut.content.contains("MsssDemo"))
+            assertTrue(projOut.content.contains("[autoload]"))
+
+            val remapNode = nodes.first { it.virtualPath == "Godot Project/scripts/autoload/save_manager.gd.remap" }
+            val remapOut = kotlinx.coroutines.runBlocking { backend.reconstruct(apkZip, tempDir, remapNode, null) }
+            assertTrue(remapOut.content.contains("assets/scripts/autoload/save_manager.gdc"))
+            assertTrue(remapOut.content.contains("unlock_chapter"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

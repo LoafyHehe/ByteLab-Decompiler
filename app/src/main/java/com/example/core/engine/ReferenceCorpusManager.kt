@@ -151,7 +151,7 @@ class ReferenceCorpusManager(
             framework.contains("Flutter", ignoreCase = true) -> "App Source (Flutter)"
             framework.contains("React Native", ignoreCase = true) -> "App Source (JS)"
             framework.contains("Unity", ignoreCase = true) -> "Unity Assets"
-            framework.contains("Godot", ignoreCase = true) -> "Godot Project"
+            framework.contains("Godot", ignoreCase = true) -> "Android Wrapper (Java)"
             else -> "App Source"
         }
     }

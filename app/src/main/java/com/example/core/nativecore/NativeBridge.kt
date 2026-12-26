@@ -73,6 +73,9 @@ object NativeBridge {
     @JvmStatic
     external fun nativeExtractStringsAndEndpoints(path: String, maxResults: Int): String?
 
+    @JvmStatic
+    external fun nativeDecodeGodotProjectBinary(path: String): String?
+
     fun scanFileForSentinel(path: String, marker: String): Boolean? = invokeNative("sentinel") {
         nativeScanFileForSentinel(path, marker)
     }
@@ -144,6 +147,10 @@ object NativeBridge {
 
     fun extractStringsAndEndpointsJson(path: String, maxResults: Int = 200): String? = invokeNative("strings") {
         nativeExtractStringsAndEndpoints(path, maxResults)?.takeIf { it.isNotBlank() }
+    }
+
+    fun decodeGodotProjectBinaryJson(path: String): String? = invokeNative("godot_project_binary") {
+        nativeDecodeGodotProjectBinary(path)?.takeIf { it.isNotBlank() }
     }
 
     /**

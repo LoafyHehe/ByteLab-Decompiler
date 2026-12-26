@@ -180,6 +180,7 @@ jobs:
               "Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotRes",
               "Java_com_example_core_nativecore_NativeBridge_nativeDetectMediaSignature",
               "Java_com_example_core_nativecore_NativeBridge_nativeExtractStringsAndEndpoints",
+              "Java_com_example_core_nativecore_NativeBridge_nativeDecodeGodotProjectBinary",
           ]
           expected_abis = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86_64": 62}
           checksums = {}

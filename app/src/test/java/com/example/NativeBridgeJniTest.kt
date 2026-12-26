@@ -259,10 +259,28 @@ class NativeBridgeJniTest {
         assertTrue(strJson.contains("PUBLIC_IP"))
         assertTrue(strJson.contains("save_manager.gdc"))
 
+        val ecfgOut = java.io.ByteArrayOutputStream()
+        fun ecfgU32(v: Int) = ecfgOut.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array())
+        ecfgOut.write("ECFG".toByteArray(Charsets.US_ASCII))
+        ecfgU32(1)
+        val k = "application/config/name".toByteArray(Charsets.UTF_8)
+        ecfgU32(k.size); ecfgOut.write(k)
+        val vStr = "Demo".toByteArray(Charsets.UTF_8)
+        ecfgU32(8 + vStr.size)
+        ecfgU32(4); ecfgU32(vStr.size); ecfgOut.write(vStr)
+        val ecfgFile = temp.newFile("project.binary").apply { writeBytes(ecfgOut.toByteArray()) }
+        val cfgJson = NativeBridge.decodeGodotProjectBinaryJson(ecfgFile.absolutePath)
+        assertNotNull(cfgJson)
+        assertTrue(cfgJson!!.contains("\"ok\":true"))
+        assertTrue(cfgJson.contains("Demo"))
+
         val ops = NativeBridge.executedNativeOperations()
         assertTrue(
             ops.containsAll(
-                setOf("godot_pck", "godot_extract", "godot_extract_batch", "godot_gdc", "godot_res", "media_sig", "strings")
+                setOf(
+                    "godot_pck", "godot_extract", "godot_extract_batch",
+                    "godot_gdc", "godot_res", "media_sig", "strings", "godot_project_binary"
+                )
             )
         )
     }

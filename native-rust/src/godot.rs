@@ -147,6 +147,19 @@ pub struct GodotBinaryResReport {
     pub error: Option<String>,
 }
 
+#[derive(Serialize, Clone, Debug)]
+pub struct GodotProjectConfigReport {
+    pub ok: bool,
+    pub config_version: u32,
+    pub project_name: Option<String>,
+    pub main_scene: Option<String>,
+    pub features: Vec<String>,
+    pub autoloads: Vec<(String, String)>,
+    pub property_count: usize,
+    pub project_godot_ini: String,
+    pub error: Option<String>,
+}
+
 #[inline]
 fn read_u32_le(b: &[u8], off: usize) -> Option<u32> {
     let s = b.get(off..off + 4)?;
@@ -983,6 +996,323 @@ pub fn inspect_godot_binary_res(path: &str) -> GodotBinaryResReport {
     }
 }
 
+fn read_f32_le(b: &[u8], off: usize) -> Option<f32> {
+    let s = b.get(off..off + 4)?;
+    Some(f32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+fn read_f64_le(b: &[u8], off: usize) -> Option<f64> {
+    let s = b.get(off..off + 8)?;
+    Some(f64::from_le_bytes([
+        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+    ]))
+}
+
+fn align4(n: usize) -> usize {
+    (n + 3) & !3
+}
+
+fn escape_godot_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn format_godot_variant(data: &[u8], pos: &mut usize) -> Option<(String, Option<String>, Vec<String>)> {
+    let header = read_u32_le(data, *pos)?;
+    *pos += 4;
+    let vtype = header & 0xFFFF;
+    let flags = header >> 16;
+    let is_64 = (flags & 1) != 0;
+
+    match vtype {
+        0 => Some(("null".to_string(), None, Vec::new())),
+        1 => {
+            let v = read_u32_le(data, *pos)? != 0;
+            *pos += 4;
+            Some((if v { "true" } else { "false" }.to_string(), None, Vec::new()))
+        }
+        2 => {
+            if is_64 {
+                let s = data.get(*pos..*pos + 8)?;
+                let v = i64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]);
+                *pos += 8;
+                Some((v.to_string(), None, Vec::new()))
+            } else {
+                let s = data.get(*pos..*pos + 4)?;
+                let v = i32::from_le_bytes([s[0], s[1], s[2], s[3]]);
+                *pos += 4;
+                Some((v.to_string(), None, Vec::new()))
+            }
+        }
+        3 => {
+            if is_64 {
+                let v = read_f64_le(data, *pos)?;
+                *pos += 8;
+                Some((format!("{v}"), None, Vec::new()))
+            } else {
+                let v = read_f32_le(data, *pos)?;
+                *pos += 4;
+                Some((format!("{v}"), None, Vec::new()))
+            }
+        }
+        4 | 21 => {
+            let len = read_u32_le(data, *pos)? as usize;
+            *pos += 4;
+            if len > 1024 * 1024 || *pos + len > data.len() {
+                return None;
+            }
+            let raw = String::from_utf8_lossy(&data[*pos..*pos + len]).to_string();
+            *pos += align4(len);
+            let formatted = format!("\"{}\"", escape_godot_string(&raw));
+            Some((formatted, Some(raw), Vec::new()))
+        }
+        5 => {
+            let (x, y) = if is_64 {
+                let x = read_f64_le(data, *pos)?;
+                let y = read_f64_le(data, *pos + 8)?;
+                *pos += 16;
+                (x, y)
+            } else {
+                let x = read_f32_le(data, *pos)? as f64;
+                let y = read_f32_le(data, *pos + 4)? as f64;
+                *pos += 8;
+                (x, y)
+            };
+            Some((format!("Vector2({x}, {y})"), None, Vec::new()))
+        }
+        6 => {
+            let x = read_u32_le(data, *pos)? as i32;
+            let y = read_u32_le(data, *pos + 4)? as i32;
+            *pos += 8;
+            Some((format!("Vector2i({x}, {y})"), None, Vec::new()))
+        }
+        20 => {
+            let r = read_f32_le(data, *pos)?;
+            let g = read_f32_le(data, *pos + 4)?;
+            let b = read_f32_le(data, *pos + 8)?;
+            let a = read_f32_le(data, *pos + 12)?;
+            *pos += 16;
+            Some((format!("Color({r}, {g}, {b}, {a})"), None, Vec::new()))
+        }
+        34 => {
+            let count = read_u32_le(data, *pos)? as usize;
+            *pos += 4;
+            if count > 4096 {
+                return None;
+            }
+            let mut items = Vec::with_capacity(count.min(64));
+            let mut formatted = Vec::with_capacity(count.min(64));
+            for _ in 0..count {
+                let slen = read_u32_le(data, *pos)? as usize;
+                *pos += 4;
+                if slen > 65_536 || *pos + slen > data.len() {
+                    return None;
+                }
+                let s = String::from_utf8_lossy(&data[*pos..*pos + slen]).to_string();
+                *pos += align4(slen);
+                formatted.push(format!("\"{}\"", escape_godot_string(&s)));
+                items.push(s);
+            }
+            Some((format!("PackedStringArray({})", formatted.join(", ")), None, items))
+        }
+        28 => {
+            let count = read_u32_le(data, *pos)? as usize;
+            *pos += 4;
+            if count > 2048 {
+                return None;
+            }
+            let mut formatted = Vec::with_capacity(count.min(64));
+            for _ in 0..count {
+                let (val_str, _, _) = format_godot_variant(data, pos)?;
+                formatted.push(val_str);
+            }
+            Some((format!("[{}]", formatted.join(", ")), None, Vec::new()))
+        }
+        27 => {
+            let count = (read_u32_le(data, *pos)? & 0x7FFF_FFFF) as usize;
+            *pos += 4;
+            if count > 2048 {
+                return None;
+            }
+            let mut pairs = Vec::with_capacity(count.min(64));
+            for _ in 0..count {
+                let (k_str, _, _) = format_godot_variant(data, pos)?;
+                let (v_str, _, _) = format_godot_variant(data, pos)?;
+                pairs.push(format!("{k_str}: {v_str}"));
+            }
+            Some((format!("{{ {} }}", pairs.join(", ")), None, Vec::new()))
+        }
+        _ => None,
+    }
+}
+
+/// Decodes a Godot 3/4 `ECFG` (`project.binary`) file back into readable `project.godot` INI text.
+pub fn decode_project_binary_bytes(bytes: &[u8]) -> GodotProjectConfigReport {
+    if bytes.len() < 8 || &bytes[0..4] != b"ECFG" {
+        return GodotProjectConfigReport {
+            ok: false,
+            config_version: 0,
+            project_name: None,
+            main_scene: None,
+            features: Vec::new(),
+            autoloads: Vec::new(),
+            property_count: 0,
+            project_godot_ini: String::new(),
+            error: Some("Missing ECFG magic header in project.binary".to_string()),
+        };
+    }
+
+    let count = read_u32_le(bytes, 4).unwrap_or(0) as usize;
+    if count > 20_000 {
+        return GodotProjectConfigReport {
+            ok: false,
+            config_version: 0,
+            project_name: None,
+            main_scene: None,
+            features: Vec::new(),
+            autoloads: Vec::new(),
+            property_count: 0,
+            project_godot_ini: String::new(),
+            error: Some(format!("Out-of-bounds ECFG property count: {count}")),
+        };
+    }
+
+    let mut pos = 8usize;
+    let mut sections: std::collections::BTreeMap<String, Vec<(String, String)>> =
+        std::collections::BTreeMap::new();
+    let mut project_name = None;
+    let mut main_scene = None;
+    let mut features = Vec::new();
+    let mut autoloads = Vec::new();
+    let mut decoded_count = 0usize;
+
+    for _ in 0..count {
+        let Some(key_len) = read_u32_le(bytes, pos) else { break };
+        pos += 4;
+        let klen = key_len as usize;
+        if klen == 0 || klen > 2048 || pos + klen + 4 > bytes.len() {
+            break;
+        }
+        let key = String::from_utf8_lossy(&bytes[pos..pos + klen]).to_string();
+        pos += klen;
+
+        let Some(val_len) = read_u32_le(bytes, pos) else { break };
+        pos += 4;
+        let vlen = val_len as usize;
+        if pos + vlen > bytes.len() {
+            break;
+        }
+        let val_slice = &bytes[pos..pos + vlen];
+        pos += vlen;
+
+        let mut vpos = 0usize;
+        let (ini_val, raw_str, str_list) = match format_godot_variant(val_slice, &mut vpos) {
+            Some(t) => t,
+            None => (format!("\"<binary_variant:{vlen}B>\""), None, Vec::new()),
+        };
+
+        if key == "application/config/name" {
+            project_name = raw_str.clone();
+        } else if key == "application/run/main_scene" {
+            main_scene = raw_str.clone();
+        } else if key == "application/config/features" && !str_list.is_empty() {
+            features = str_list;
+        } else if let Some(auto_name) = key.strip_prefix("autoload/") {
+            if let Some(target) = raw_str.clone() {
+                autoloads.push((auto_name.to_string(), target));
+            }
+        }
+
+        let (sec, prop) = match key.split_once('/') {
+            Some((s, p)) => (s.to_string(), p.to_string()),
+            None => (String::new(), key),
+        };
+        sections.entry(sec).or_default().push((prop, ini_val));
+        decoded_count += 1;
+    }
+
+    let is_godot4 = features.iter().any(|f| f.starts_with("4."))
+        || sections.contains_key("rendering")
+        || decoded_count > 0 && sections.get("application").map(|v| v.iter().any(|(k, _)| k == "config/features")).unwrap_or(false);
+    let config_version = if is_godot4 { 5 } else { 4 };
+
+    let mut out = String::new();
+    out.push_str("; Reconstructed by ByteLab from compiled project.binary (ECFG)\n");
+    out.push_str("; Engine configuration file.\n\n");
+    out.push_str(&format!("config_version={config_version}\n"));
+
+    if let Some(root_props) = sections.get("") {
+        for (k, v) in root_props {
+            out.push_str(&format!("{k}={v}\n"));
+        }
+    }
+    for (sec, props) in &sections {
+        if sec.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("\n[{sec}]\n\n"));
+        for (k, v) in props {
+            out.push_str(&format!("{k}={v}\n"));
+        }
+    }
+
+    GodotProjectConfigReport {
+        ok: true,
+        config_version,
+        project_name,
+        main_scene,
+        features,
+        autoloads,
+        property_count: decoded_count,
+        project_godot_ini: out,
+        error: None,
+    }
+}
+
+pub fn decode_project_binary_file(path: &str) -> GodotProjectConfigReport {
+    let mut file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            return GodotProjectConfigReport {
+                ok: false,
+                config_version: 0,
+                project_name: None,
+                main_scene: None,
+                features: Vec::new(),
+                autoloads: Vec::new(),
+                property_count: 0,
+                project_godot_ini: String::new(),
+                error: Some(format!("open error: {e}")),
+            }
+        }
+    };
+    let mut buf = Vec::new();
+    if let Err(e) = file.take(4 * 1024 * 1024).read_to_end(&mut buf) {
+        return GodotProjectConfigReport {
+            ok: false,
+            config_version: 0,
+            project_name: None,
+            main_scene: None,
+            features: Vec::new(),
+            autoloads: Vec::new(),
+            property_count: 0,
+            project_godot_ini: String::new(),
+            error: Some(format!("read error: {e}")),
+        };
+    }
+    decode_project_binary_bytes(&buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1095,5 +1425,37 @@ mod tests {
         assert!(rep.autoload_refs.iter().any(|s| s.contains("save_manager")));
         assert!(rep.likely_api_symbols.iter().any(|s| s == "unlock_chapter"));
         assert!(rep.resource_paths.iter().any(|s| s.contains("main.tscn")));
+    }
+
+    #[test]
+    fn decodes_project_binary_ecfg_to_ini() {
+        fn push_prop_str(buf: &mut Vec<u8>, key: &str, val: &str) {
+            buf.extend_from_slice(&(key.len() as u32).to_le_bytes());
+            buf.extend_from_slice(key.as_bytes());
+            let padded = align4(val.len());
+            let mut v = Vec::new();
+            v.extend_from_slice(&4u32.to_le_bytes()); // Variant::STRING
+            v.extend_from_slice(&(val.len() as u32).to_le_bytes());
+            v.extend_from_slice(val.as_bytes());
+            v.resize(v.len() + (padded - val.len()), 0);
+            buf.extend_from_slice(&(v.len() as u32).to_le_bytes());
+            buf.extend_from_slice(&v);
+        }
+
+        let mut ecfg = Vec::new();
+        ecfg.extend_from_slice(b"ECFG");
+        ecfg.extend_from_slice(&3u32.to_le_bytes());
+        push_prop_str(&mut ecfg, "application/config/name", "DemoGame");
+        push_prop_str(&mut ecfg, "application/run/main_scene", "res://scenes/main.tscn");
+        push_prop_str(&mut ecfg, "autoload/SaveManager", "*res://scripts/autoload/save_manager.gd");
+
+        let rep = decode_project_binary_bytes(&ecfg);
+        assert!(rep.ok);
+        assert_eq!(rep.project_name.as_deref(), Some("DemoGame"));
+        assert_eq!(rep.main_scene.as_deref(), Some("res://scenes/main.tscn"));
+        assert_eq!(rep.autoloads.len(), 1);
+        assert!(rep.project_godot_ini.contains("[application]"));
+        assert!(rep.project_godot_ini.contains("[autoload]"));
+        assert!(rep.project_godot_ini.contains("SaveManager=\"*res://scripts/autoload/save_manager.gd\""));
     }
 }

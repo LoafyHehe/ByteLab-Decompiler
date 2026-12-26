@@ -465,10 +465,10 @@ class DexBinaryParser {
         }
 
         fun isFrameworkPackage(pkg: String): Boolean {
-            return pkg.startsWith("androidx.") ||
-                pkg.startsWith("android.") ||
-                pkg.startsWith("kotlin.") ||
-                pkg.startsWith("kotlinx.") ||
+            return pkg == "androidx" || pkg.startsWith("androidx.") ||
+                pkg == "android" || pkg.startsWith("android.") ||
+                pkg == "kotlin" || pkg.startsWith("kotlin.") ||
+                pkg == "kotlinx" || pkg.startsWith("kotlinx.") ||
                 pkg.startsWith("java.") ||
                 pkg.startsWith("javax.") ||
                 pkg.startsWith("com.google.") ||
@@ -478,7 +478,8 @@ class DexBinaryParser {
                 pkg.startsWith("io.flutter.") ||
                 pkg.startsWith("com.facebook.react.") ||
                 pkg.startsWith("com.unity3d.") ||
-                pkg.startsWith("org.godotengine.") ||
+                pkg == "org.godotengine" || pkg.startsWith("org.godotengine.") ||
+                pkg == "com.godot" || pkg.startsWith("com.godot.") ||
                 pkg.startsWith("jadx.") ||
                 pkg.startsWith("com.android.tools.smali.")
         }

@@ -95,6 +95,361 @@ object GodotAndUnityParser {
         return GodotRemapInfo(path = path, importer = importer, type = type, uid = uid)
     }
 
+    data class GodotProjectConfigReport(
+        val ok: Boolean,
+        val configVersion: Int,
+        val projectName: String?,
+        val mainScene: String?,
+        val features: List<String>,
+        val autoloads: List<Pair<String, String>>,
+        val propertyCount: Int,
+        val projectGodotIni: String,
+        val error: String? = null
+    )
+
+    private fun align4(n: Int): Int = (n + 3) and 3.inv()
+
+    private fun escapeGodotString(s: String): String = buildString(s.length) {
+        for (ch in s) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(ch)
+            }
+        }
+    }
+
+    private data class DecodedVariant(
+        val formatted: String,
+        val rawString: String? = null,
+        val stringList: List<String> = emptyList()
+    )
+
+    private fun readGodotVariant(bytes: ByteArray, posBox: IntArray): DecodedVariant? {
+        val p = posBox[0]
+        if (p + 4 > bytes.size) return null
+        val header = ByteBuffer.wrap(bytes, p, 4).order(ByteOrder.LITTLE_ENDIAN).int
+        posBox[0] = p + 4
+        val vtype = header and 0xFFFF
+        val flags = header ushr 16
+        val is64 = (flags and 1) != 0
+
+        return when (vtype) {
+            0 -> DecodedVariant("null")
+            1 -> {
+                if (posBox[0] + 4 > bytes.size) return null
+                val v = ByteBuffer.wrap(bytes, posBox[0], 4).order(ByteOrder.LITTLE_ENDIAN).int != 0
+                posBox[0] += 4
+                DecodedVariant(if (v) "true" else "false")
+            }
+            2 -> {
+                if (is64) {
+                    if (posBox[0] + 8 > bytes.size) return null
+                    val v = ByteBuffer.wrap(bytes, posBox[0], 8).order(ByteOrder.LITTLE_ENDIAN).long
+                    posBox[0] += 8
+                    DecodedVariant(v.toString())
+                } else {
+                    if (posBox[0] + 4 > bytes.size) return null
+                    val v = ByteBuffer.wrap(bytes, posBox[0], 4).order(ByteOrder.LITTLE_ENDIAN).int
+                    posBox[0] += 4
+                    DecodedVariant(v.toString())
+                }
+            }
+            3 -> {
+                if (is64) {
+                    if (posBox[0] + 8 > bytes.size) return null
+                    val v = ByteBuffer.wrap(bytes, posBox[0], 8).order(ByteOrder.LITTLE_ENDIAN).double
+                    posBox[0] += 8
+                    DecodedVariant(v.toString())
+                } else {
+                    if (posBox[0] + 4 > bytes.size) return null
+                    val v = ByteBuffer.wrap(bytes, posBox[0], 4).order(ByteOrder.LITTLE_ENDIAN).float
+                    posBox[0] += 4
+                    DecodedVariant(v.toString())
+                }
+            }
+            4, 21 -> {
+                if (posBox[0] + 4 > bytes.size) return null
+                val len = ByteBuffer.wrap(bytes, posBox[0], 4).order(ByteOrder.LITTLE_ENDIAN).int
+                posBox[0] += 4
+                if (len < 0 || len > 1024 * 1024 || posBox[0] + len > bytes.size) return null
+                val raw = String(bytes, posBox[0], len, StandardCharsets.UTF_8)
+                posBox[0] += align4(len)
+                DecodedVariant("\"${escapeGodotString(raw)}\"", rawString = raw)
+            }
+            5 -> {
+                val (x, y) = if (is64) {
+                    if (posBox[0] + 16 > bytes.size) return null
+                    val bb = ByteBuffer.wrap(bytes, posBox[0], 16).order(ByteOrder.LITTLE_ENDIAN)
+                    posBox[0] += 16
+                    bb.double to bb.double
+                } else {
+                    if (posBox[0] + 8 > bytes.size) return null
+                    val bb = ByteBuffer.wrap(bytes, posBox[0], 8).order(ByteOrder.LITTLE_ENDIAN)
+                    posBox[0] += 8
+                    bb.float.toDouble() to bb.float.toDouble()
+                }
+                DecodedVariant("Vector2($x, $y)")
+            }
+            6 -> {
+                if (posBox[0] + 8 > bytes.size) return null
+                val bb = ByteBuffer.wrap(bytes, posBox[0], 8).order(ByteOrder.LITTLE_ENDIAN)
+                posBox[0] += 8
+                DecodedVariant("Vector2i(${bb.int}, ${bb.int})")
+            }
+            20 -> {
+                if (posBox[0] + 16 > bytes.size) return null
+                val bb = ByteBuffer.wrap(bytes, posBox[0], 16).order(ByteOrder.LITTLE_ENDIAN)
+                posBox[0] += 16
+                DecodedVariant("Color(${bb.float}, ${bb.float}, ${bb.float}, ${bb.float})")
+            }
+            34 -> {
+                if (posBox[0] + 4 > bytes.size) return null
+                val count = ByteBuffer.wrap(bytes, posBox[0], 4).order(ByteOrder.LITTLE_ENDIAN).int
+                posBox[0] += 4
+                if (count < 0 || count > 4096) return null
+                val rawItems = ArrayList<String>(min(count, 64))
+                val fmtItems = ArrayList<String>(min(count, 64))
+                for (i in 0 until count) {
+                    if (posBox[0] + 4 > bytes.size) return null
+                    val slen = ByteBuffer.wrap(bytes, posBox[0], 4).order(ByteOrder.LITTLE_ENDIAN).int
+                    posBox[0] += 4
+                    if (slen < 0 || slen > 65_536 || posBox[0] + slen > bytes.size) return null
+                    val s = String(bytes, posBox[0], slen, StandardCharsets.UTF_8)
+                    posBox[0] += align4(slen)
+                    rawItems.add(s)
+                    fmtItems.add("\"${escapeGodotString(s)}\"")
+                }
+                DecodedVariant("PackedStringArray(${fmtItems.joinToString(", ")})", stringList = rawItems)
+            }
+            28 -> {
+                if (posBox[0] + 4 > bytes.size) return null
+                val count = ByteBuffer.wrap(bytes, posBox[0], 4).order(ByteOrder.LITTLE_ENDIAN).int
+                posBox[0] += 4
+                if (count < 0 || count > 2048) return null
+                val items = ArrayList<String>(min(count, 64))
+                for (i in 0 until count) {
+                    val v = readGodotVariant(bytes, posBox) ?: return null
+                    items.add(v.formatted)
+                }
+                DecodedVariant("[${items.joinToString(", ")}]")
+            }
+            27 -> {
+                if (posBox[0] + 4 > bytes.size) return null
+                val count = ByteBuffer.wrap(bytes, posBox[0], 4).order(ByteOrder.LITTLE_ENDIAN).int and 0x7FFF_FFFF
+                posBox[0] += 4
+                if (count < 0 || count > 2048) return null
+                val pairs = ArrayList<String>(min(count, 64))
+                for (i in 0 until count) {
+                    val k = readGodotVariant(bytes, posBox) ?: return null
+                    val v = readGodotVariant(bytes, posBox) ?: return null
+                    pairs.add("${k.formatted}: ${v.formatted}")
+                }
+                DecodedVariant("{ ${pairs.joinToString(", ")} }")
+            }
+            else -> null
+        }
+    }
+
+    fun decodeProjectBinaryFile(file: File): GodotProjectConfigReport {
+        if (com.example.core.nativecore.NativeBridge.isAvailable && file.exists()) {
+            val raw = com.example.core.nativecore.NativeBridge.decodeGodotProjectBinaryJson(file.absolutePath)
+            if (!raw.isNullOrBlank()) {
+                parseProjectBinaryNativeJson(raw)?.let { return it }
+            }
+        }
+        if (!file.exists()) {
+            return GodotProjectConfigReport(false, 0, null, null, emptyList(), emptyList(), 0, "", "Missing project.binary")
+        }
+        val cap = min(file.length(), 4L * 1024L * 1024L).toInt()
+        val bytes = RandomAccessFile(file, "r").use { raf ->
+            val buf = ByteArray(cap)
+            val n = raf.read(buf)
+            if (n <= 0) ByteArray(0) else if (n < buf.size) buf.copyOf(n) else buf
+        }
+        return decodeProjectBinaryBytes(bytes)
+    }
+
+    private fun parseProjectBinaryNativeJson(raw: String): GodotProjectConfigReport? = runCatching {
+        val obj = kotlinx.serialization.json.Json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject
+            ?: return@runCatching null
+        fun str(k: String) = (obj[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        val ok = str("ok") == "true"
+        if (!ok) return@runCatching null
+        val features = (obj["features"] as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+            ?: emptyList()
+        val autoloads = (obj["autoloads"] as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { el ->
+                val pair = el as? kotlinx.serialization.json.JsonArray ?: return@mapNotNull null
+                val k = (pair.getOrNull(0) as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+                val v = (pair.getOrNull(1) as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+                k to v
+            }
+            ?: emptyList()
+        GodotProjectConfigReport(
+            ok = true,
+            configVersion = str("config_version")?.toIntOrNull() ?: 5,
+            projectName = str("project_name")?.takeIf { it != "null" },
+            mainScene = str("main_scene")?.takeIf { it != "null" },
+            features = features,
+            autoloads = autoloads,
+            propertyCount = str("property_count")?.toIntOrNull() ?: 0,
+            projectGodotIni = str("project_godot_ini").orEmpty(),
+            error = null
+        )
+    }.getOrNull()
+
+    fun decodeProjectBinaryBytes(bytes: ByteArray): GodotProjectConfigReport {
+        if (bytes.size < 8 || String(bytes, 0, 4, StandardCharsets.US_ASCII) != "ECFG") {
+            return GodotProjectConfigReport(
+                ok = false,
+                configVersion = 0,
+                projectName = null,
+                mainScene = null,
+                features = emptyList(),
+                autoloads = emptyList(),
+                propertyCount = 0,
+                projectGodotIni = "",
+                error = "Missing ECFG magic header in project.binary"
+            )
+        }
+        val count = ByteBuffer.wrap(bytes, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+        if (count < 0 || count > 20_000) {
+            return GodotProjectConfigReport(
+                ok = false,
+                configVersion = 0,
+                projectName = null,
+                mainScene = null,
+                features = emptyList(),
+                autoloads = emptyList(),
+                propertyCount = 0,
+                projectGodotIni = "",
+                error = "Out-of-bounds ECFG property count: $count"
+            )
+        }
+
+        var pos = 8
+        val sections = java.util.TreeMap<String, MutableList<Pair<String, String>>>()
+        var projectName: String? = null
+        var mainScene: String? = null
+        var features: List<String> = emptyList()
+        val autoloads = mutableListOf<Pair<String, String>>()
+        var decodedCount = 0
+
+        for (i in 0 until count) {
+            if (pos + 4 > bytes.size) break
+            val klen = ByteBuffer.wrap(bytes, pos, 4).order(ByteOrder.LITTLE_ENDIAN).int
+            pos += 4
+            if (klen <= 0 || klen > 2048 || pos + klen + 4 > bytes.size) break
+            val key = String(bytes, pos, klen, StandardCharsets.UTF_8)
+            pos += klen
+
+            val vlen = ByteBuffer.wrap(bytes, pos, 4).order(ByteOrder.LITTLE_ENDIAN).int
+            pos += 4
+            if (vlen < 0 || pos + vlen > bytes.size) break
+            val valSlice = bytes.copyOfRange(pos, pos + vlen)
+            pos += vlen
+
+            val decoded = readGodotVariant(valSlice, intArrayOf(0))
+            val iniVal = decoded?.formatted ?: "\"<binary_variant:${vlen}B>\""
+
+            when {
+                key == "application/config/name" -> projectName = decoded?.rawString
+                key == "application/run/main_scene" -> mainScene = decoded?.rawString
+                key == "application/config/features" && !decoded?.stringList.isNullOrEmpty() ->
+                    features = decoded.stringList
+                key.startsWith("autoload/") && decoded?.rawString != null ->
+                    autoloads.add(key.removePrefix("autoload/") to decoded.rawString)
+            }
+
+            val slash = key.indexOf('/')
+            val sec = if (slash > 0) key.substring(0, slash) else ""
+            val prop = if (slash > 0) key.substring(slash + 1) else key
+            sections.getOrPut(sec) { mutableListOf() }.add(prop to iniVal)
+            decodedCount++
+        }
+
+        val isGodot4 = features.any { it.startsWith("4.") } ||
+            sections.containsKey("rendering") ||
+            sections["application"]?.any { it.first == "config/features" } == true
+        val configVersion = if (isGodot4) 5 else 4
+
+        val ini = buildString {
+            appendLine("; Reconstructed by ByteLab from compiled project.binary (ECFG)")
+            appendLine("; Engine configuration file.")
+            appendLine()
+            appendLine("config_version=$configVersion")
+            sections[""]?.forEach { (k, v) -> appendLine("$k=$v") }
+            for ((sec, props) in sections) {
+                if (sec.isEmpty()) continue
+                appendLine()
+                appendLine("[$sec]")
+                appendLine()
+                props.forEach { (k, v) -> appendLine("$k=$v") }
+            }
+        }
+
+        return GodotProjectConfigReport(
+            ok = true,
+            configVersion = configVersion,
+            projectName = projectName,
+            mainScene = mainScene,
+            features = features,
+            autoloads = autoloads,
+            propertyCount = decodedCount,
+            projectGodotIni = ini,
+            error = null
+        )
+    }
+
+    /**
+     * Resolves a Godot `.remap` target `path="res://..."` to an actual entry inside an APK/ZIP.
+     * Falls back to fuzzy stem matching for `.gdc`/`.scn`/`.res` targets inside `assets/`.
+     */
+    fun resolveRemapTargetInZip(zipFile: File, remapEntryPath: String, remapText: String): String? {
+        if (!zipFile.exists()) return null
+        val remap = parseGodotRemap(remapText)
+        val rawTarget = remap.path?.trim().orEmpty()
+        return runCatching {
+            java.util.zip.ZipFile(zipFile).use { zip ->
+                val names = zip.entries().asSequence().filter { !it.isDirectory }.map { it.name }.toList()
+                val lowerMap = HashMap<String, String>(names.size * 2)
+                for (n in names) lowerMap.putIfAbsent(n.lowercase(Locale.US), n)
+
+                if (rawTarget.isNotEmpty()) {
+                    val rel = rawTarget.removePrefix("res://").replace('\\', '/').trimStart('/')
+                    for (cand in listOf("assets/$rel", rel)) {
+                        lowerMap[cand.lowercase(Locale.US)]?.let { return@use it }
+                    }
+                    val targetName = rel.substringAfterLast('/').lowercase(Locale.US)
+                    if (targetName.isNotEmpty()) {
+                        names.firstOrNull { it.substringAfterLast('/').equals(targetName, ignoreCase = true) }
+                            ?.let { return@use it }
+                    }
+                }
+
+                // Fallback: foo.gd.remap -> foo.gdc, foo.tscn.remap -> foo.scn, foo.tres.remap -> foo.res
+                val withoutRemap = remapEntryPath.removeSuffix(".remap")
+                val fallbackCandidates = listOfNotNull(
+                    if (withoutRemap.endsWith(".gd", true)) withoutRemap.dropLast(3) + ".gdc" else null,
+                    if (withoutRemap.endsWith(".tscn", true)) withoutRemap.dropLast(5) + ".scn" else null,
+                    if (withoutRemap.endsWith(".tres", true)) withoutRemap.dropLast(5) + ".res" else null
+                )
+                for (fb in fallbackCandidates) {
+                    lowerMap[fb.lowercase(Locale.US)]?.let { return@use it }
+                    val fbName = fb.substringAfterLast('/')
+                    names.firstOrNull { it.substringAfterLast('/').equals(fbName, ignoreCase = true) }
+                        ?.let { return@use it }
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
     fun inspectGdcFile(file: File): GdcInspectReport {
         if (com.example.core.nativecore.NativeBridge.isAvailable) {
             val nativeJson = com.example.core.nativecore.NativeBridge.inspectGodotGdcJson(file.absolutePath)

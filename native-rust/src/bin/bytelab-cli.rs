@@ -21,6 +21,7 @@ fn print_usage() {
          \x20 bytelab-cli godot-pck <file>           Parse Godot .pck / .sparsepck catalog as JSON\n\
          \x20 bytelab-cli godot-extract <pck> <out>  Batch-extract non-sparse entries from .pck\n\
          \x20 bytelab-cli godot-gdc <file>           Inspect compiled .gdc GDScript bytecode as JSON\n\
+         \x20 bytelab-cli godot-project-binary <f>   Decode project.binary (ECFG) into project.godot\n\
          \x20 bytelab-cli archive <file>             Inspect ZIP/APK/JAR/IPA archive entries as JSON\n\
          \x20 bytelab-cli dex <file>                 Inspect Android DEX header as JSON\n\
          \x20 bytelab-cli axml <file>                Inspect binary Android XML header as JSON\n\
@@ -195,6 +196,15 @@ fn main() {
         "godot-gdc" => {
             let path = require_path(&args, "godot-gdc");
             let report = godot::inspect_gdc_file(path);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "godot-project-binary" => {
+            let path = require_path(&args, "godot-project-binary");
+            let report = godot::decode_project_binary_file(path);
             let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
             println!("{out}");
             if !report.ok {
