@@ -170,17 +170,17 @@ object DeviceFileTools {
     }
 
     fun isImageFile(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = MediaSignatureDetector.effectiveExtension(name)
         return ext in DeviceFileBrowser.IMAGE_EXTS
     }
 
     fun isVideoFile(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = MediaSignatureDetector.effectiveExtension(name)
         return ext in DeviceFileBrowser.VIDEO_EXTS
     }
 
     fun isAudioFile(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = MediaSignatureDetector.effectiveExtension(name)
         return ext in DeviceFileBrowser.AUDIO_EXTS
     }
 
@@ -188,16 +188,17 @@ object DeviceFileTools {
         isImageFile(name) || isVideoFile(name) || isAudioFile(name)
 
     fun mimeTypeFor(name: String): String {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = MediaSignatureDetector.effectiveExtension(name)
         return when (ext) {
             "mp3" -> "audio/mpeg"
             "wav" -> "audio/wav"
-            "ogg", "opus" -> "audio/ogg"
+            "ogg", "oga", "opus", "oggvorbisstr" -> "audio/ogg"
             "m4a" -> "audio/mp4"
             "aac" -> "audio/aac"
             "flac" -> "audio/flac"
             "wma" -> "audio/x-ms-wma"
             "mp4", "m4v" -> "video/mp4"
+            "ogv", "ogm" -> "video/ogg"
             "mkv" -> "video/x-matroska"
             "webm" -> "video/webm"
             "avi" -> "video/x-msvideo"
@@ -209,11 +210,12 @@ object DeviceFileTools {
             "webp" -> "image/webp"
             "bmp" -> "image/bmp"
             "svg" -> "image/svg+xml"
+            "avif" -> "image/avif"
             "heic", "heif" -> "image/heif"
             "pdf" -> "application/pdf"
             "apk", "apks", "xapk" -> "application/vnd.android.package-archive"
             "zip" -> "application/zip"
-            "txt", "log", "md", "csv", "json", "xml", "java", "kt", "py", "cs", "js", "html", "css" -> "text/plain"
+            "txt", "log", "md", "csv", "json", "xml", "java", "kt", "py", "cs", "js", "html", "css", "tscn", "tres", "gd", "import" -> "text/plain"
             else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
         }
     }

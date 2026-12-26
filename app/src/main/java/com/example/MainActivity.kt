@@ -89,15 +89,21 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.core.diagnostics.CrashReporter
 import com.example.core.engine.AnalysisProgress
+import com.example.core.engine.BatchAssetExtractor
 import com.example.core.engine.DeviceCategoryFilter
 import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.ExplorerOrganizer
+import com.example.core.engine.LiveScanProfiler
+import com.example.core.engine.ScanCheckpoint
+import com.example.core.engine.ScanCheckpointStore
 import com.example.core.diagnostics.RuntimeStatusReport
 import com.example.core.engine.apps.InstalledAppEntry
 import com.example.core.updater.GitHubReleaseInfo
 import com.example.core.updater.GitHubUpdateManager
 import com.example.core.ai.configureAppCheck
 import com.example.ui.components.ChristmasSnowOverlay
+import com.example.ui.components.LiveScanProfilerOverlay
+import com.example.ui.components.NewYearConfettiOverlay
 import com.example.ui.components.observeSnowInteractions
 import com.example.ui.components.rememberSnowInteractionState
 import com.example.ui.screens.AiVoiceChatScreen
@@ -128,6 +134,7 @@ import com.example.ui.theme.AlertRose
 import com.example.ui.theme.AppUiConfig
 import com.example.ui.theme.ByteLabTheme
 import com.example.ui.theme.ChristmasVisualConfig
+import com.example.ui.theme.NewYearVisualConfig
 import com.example.ui.theme.ProvenanceEmerald
 import com.example.ui.theme.ThemeDisplayMode
 import com.example.ui.viewmodel.AiWorkspaceViewModel
@@ -181,6 +188,10 @@ class MainActivity : ComponentActivity() {
                 snowEnabled = appUiConfig.christmasSnowEnabled,
                 lightsEnabled = appUiConfig.christmasLightsEnabled
             )
+            val newYearConfig = NewYearVisualConfig(
+                active = appUiConfig.isNewYearActive(),
+                confettiEnabled = appUiConfig.newYearConfettiEnabled
+            )
 
             ByteLabTheme(
                 darkTheme = isDarkTheme,
@@ -189,6 +200,7 @@ class MainActivity : ComponentActivity() {
                 customHeroStartHex = appUiConfig.customHeroStartHex,
                 customHeroEndHex = appUiConfig.customHeroEndHex,
                 christmasConfig = christmasConfig,
+                newYearConfig = newYearConfig,
                 codeFontChoice = codeEditorSettings.fontChoice,
                 compactDensity = appUiConfig.compactDensity,
                 glassmorphismEnabled = appUiConfig.glassmorphismEnabled,
@@ -304,6 +316,43 @@ private fun ByteLabRoot(
     val isRepacking by viewModel.isRepacking.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val checkpointStore = remember(context) {
+        ScanCheckpointStore(java.io.File(context.filesDir, "pending_scan_checkpoint.json"))
+    }
+    var pendingCheckpoint by remember { mutableStateOf<ScanCheckpoint?>(null) }
+    val liveProfiler = remember { LiveScanProfiler() }
+    var profilerSnapshot by remember { mutableStateOf(liveProfiler.snapshot()) }
+
+    LaunchedEffect(Unit) {
+        pendingCheckpoint = checkpointStore.loadPending()
+    }
+    LaunchedEffect(isScanningMalware, progress) {
+        if (isScanningMalware) {
+            if (!profilerSnapshot.isActive) liveProfiler.start("Malware Scan")
+            activeProject?.let { p ->
+                liveProfiler.recordBytes(p.fileSizeBytes.coerceAtLeast(1024L), 1)
+                checkpointStore.save(
+                    ScanCheckpoint(
+                        checkpointId = p.projectId,
+                        displayName = p.displayName,
+                        filePath = p.workspacePath,
+                        projectId = p.projectId,
+                        totalSizeBytes = p.fileSizeBytes,
+                        lastPhase = "Malware Scan"
+                    )
+                )
+            }
+        } else if (progress is AnalysisProgress.Working) {
+            val w = progress as AnalysisProgress.Working
+            if (!profilerSnapshot.isActive) liveProfiler.start(w.stage) else liveProfiler.updatePhase(w.stage)
+            liveProfiler.recordBytes(16_384L, 1)
+        } else if (profilerSnapshot.isActive) {
+            liveProfiler.finish()
+            checkpointStore.clear()
+        }
+        profilerSnapshot = liveProfiler.snapshot()
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1166,6 +1215,24 @@ private fun ByteLabRoot(
                             viewModel.selectProject(pid)
                             navController.navigate(RouteExplorer) { launchSingleTop = true }
                         },
+                        onBatchExtractAssets = { filter ->
+                            val proj = activeProject
+                            if (proj != null) {
+                                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    val outDir = java.io.File(
+                                        context.getExternalFilesDir(null) ?: context.filesDir,
+                                        "extracted_assets/${proj.projectId}"
+                                    )
+                                    val res = BatchAssetExtractor.extractFromArchive(
+                                        archiveFile = java.io.File(proj.workspacePath),
+                                        outputDir = outDir,
+                                        filter = filter
+                                    )
+                                    val fixNote = if (res.mismatchedFixedCount > 0) " (${res.mismatchedFixedCount} extension mismatches fixed)" else ""
+                                    snackbarHostState.showSnackbar("Extracted ${res.extractedCount} ${filter.label.lowercase()}$fixNote")
+                                }
+                            }
+                        },
                         onBack = { navController.popBackStack() },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
@@ -1330,10 +1397,66 @@ private fun ByteLabRoot(
                 )
             }
 
+            pendingCheckpoint?.let { cp ->
+                AlertDialog(
+                    onDismissRequest = {
+                        checkpointStore.clear()
+                        pendingCheckpoint = null
+                    },
+                    title = { Text("Resume Interrupted Scan?") },
+                    text = {
+                        Text(
+                            "A previous scan of ${cp.displayName} (${cp.lastPhase}) was interrupted. Would you like to resume it now?"
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val pid = cp.projectId
+                                checkpointStore.clear()
+                                pendingCheckpoint = null
+                                if (pid != null) {
+                                    viewModel.selectProject(pid)
+                                    viewModel.scanActiveProjectForMalware()
+                                    navController.navigate(RouteMalwareAnalysis(0)) { launchSingleTop = true }
+                                } else {
+                                    val file = java.io.File(cp.filePath)
+                                    if (file.exists()) {
+                                        viewModel.analyzeDocumentUri(android.net.Uri.fromFile(file), cp.displayName)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("resume_checkpoint_button")
+                        ) { Text("Resume Scan") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            checkpointStore.clear()
+                            pendingCheckpoint = null
+                        }) { Text("Discard") }
+                    }
+                )
+            }
+
+            if (uiConfig.profilerOverlayEnabled) {
+                LiveScanProfilerOverlay(
+                    snapshot = profilerSnapshot,
+                    onDismiss = { viewModel.updateAppUiConfig(uiConfig.copy(profilerOverlayEnabled = false)) },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                )
+            }
+
             ChristmasSnowOverlay(
                 enabled = snowEnabled,
                 darkTheme = isDarkTheme,
                 interactionState = snowState
+            )
+
+            NewYearConfettiOverlay(
+                enabled = uiConfig.isNewYearActive() && uiConfig.newYearConfettiEnabled,
+                darkTheme = isDarkTheme
             )
         }
     }

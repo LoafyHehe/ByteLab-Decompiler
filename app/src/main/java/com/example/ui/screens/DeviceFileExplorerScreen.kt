@@ -1458,25 +1458,59 @@ private fun DeviceFileGridTile(
         } else if (entry.isDirectory) {
             CxFolderIcon(iconSize = 56.dp)
         } else if (isImage && thumbModel != null) {
-            AsyncImage(
-                model = thumbModel,
-                contentDescription = entry.name,
-                contentScale = ContentScale.Crop,
+            Box(
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer)
-            )
+            ) {
+                AsyncImage(
+                    model = thumbModel,
+                    contentDescription = entry.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (entry.name.lowercase().endsWith(".import")) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.68f),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp)
+                    ) {
+                        Text(
+                            text = "IMP",
+                            fontSize = 8.sp,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
         } else {
             val (icon, tint) = iconForDeviceFile(entry)
             Box(
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(tint.copy(alpha = 0.13f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(28.dp))
+                Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(30.dp))
+                if (entry.name.lowercase().endsWith(".ogv") || entry.name.lowercase().endsWith(".import")) {
+                    Surface(
+                        color = tint.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                    ) {
+                        Text(
+                            text = if (entry.name.lowercase().endsWith(".import")) "IMP" else "OGV",
+                            fontSize = 8.sp,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                        )
+                    }
+                }
             }
         }
         Spacer(modifier = Modifier.height(6.dp))

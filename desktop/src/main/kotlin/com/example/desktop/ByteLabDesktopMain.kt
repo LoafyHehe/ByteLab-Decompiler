@@ -121,6 +121,7 @@ import com.example.desktop.ui.DesktopBatchAndGameScreen
 import com.example.desktop.ui.DesktopCallGraphXrefScreen
 import com.example.desktop.ui.DesktopChristmasConfig
 import com.example.desktop.ui.DesktopChristmasSnowOverlay
+import com.example.desktop.ui.DesktopNewYearConfettiOverlay
 import com.example.desktop.ui.observeDesktopSnowInteractions
 import com.example.desktop.ui.rememberDesktopSnowInteractionState
 import com.example.desktop.ui.DesktopCodeConsoleScreen
@@ -1852,6 +1853,11 @@ fun main(args: Array<String>) {
                         enabled = snowEnabled,
                         darkTheme = isDarkResolved,
                         interactionState = snowState
+                    )
+
+                    DesktopNewYearConfettiOverlay(
+                        enabled = prefs.isNewYearActive() && prefs.newYearConfettiEnabled,
+                        darkTheme = isDarkResolved
                     )
 
                     // Floating Toast / Status Pill

@@ -373,6 +373,34 @@ fun DesktopSettingsScreen(
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    DesktopSettingsSwitch(
+                        title = "New Year 2027 Gold Theme",
+                        subtitle = HolidayThemePolicy.NEW_YEAR_LABEL,
+                        checked = prefs.newYearThemeEnabled,
+                        onCheckedChange = { onUpdatePrefs(prefs.copy(newYearThemeEnabled = it)) }
+                    )
+                    if (prefs.newYearThemeEnabled) {
+                        DesktopSettingsSwitch(
+                            title = "Preview New Year Theme Now",
+                            subtitle = "Enable gold accents & confetti early before Jan 1, 2027",
+                            checked = prefs.newYearPreviewForced,
+                            onCheckedChange = { onUpdatePrefs(prefs.copy(newYearPreviewForced = it)) }
+                        )
+                        DesktopSettingsSwitch(
+                            title = "Gold Confetti Overlay",
+                            subtitle = "Subtle floating champagne & gold confetti across Desktop",
+                            checked = prefs.newYearConfettiEnabled,
+                            onCheckedChange = { onUpdatePrefs(prefs.copy(newYearConfettiEnabled = it)) }
+                        )
+                    }
+                    DesktopSettingsSwitch(
+                        title = "Live Scan & Memory Profiler Overlay",
+                        subtitle = "Show throughput, cache hits, and JVM heap usage during scans",
+                        checked = prefs.profilerOverlayEnabled,
+                        onCheckedChange = { onUpdatePrefs(prefs.copy(profilerOverlayEnabled = it)) }
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     DesktopSettingsRow(
                         title = "Code & Text Editor Preferences",
                         subtitle = "${prefs.editorSettings.fontChoice.label} • ${prefs.editorSettings.fontSizeSp}sp • ${if (prefs.editorSettings.syntaxHighlighting) "Syntax ON" else "Syntax OFF"} • Tab ${prefs.editorSettings.tabSize}",

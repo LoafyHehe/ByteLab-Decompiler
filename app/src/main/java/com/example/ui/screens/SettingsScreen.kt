@@ -486,6 +486,38 @@ fun SettingsScreen(
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchItem(
+                        title = "New Year 2027 Gold Theme",
+                        subtitle = HolidayThemePolicy.NEW_YEAR_LABEL,
+                        checked = uiConfig.newYearThemeEnabled,
+                        onCheckedChange = { onUpdateUiConfig(uiConfig.copy(newYearThemeEnabled = it)) },
+                        testTag = "settings_new_year_theme"
+                    )
+                    if (uiConfig.newYearThemeEnabled) {
+                        SettingsSwitchItem(
+                            title = "Preview New Year Theme Now",
+                            subtitle = "Switch on the subtle gold palette & confetti early before Jan 1, 2027",
+                            checked = uiConfig.newYearPreviewForced,
+                            onCheckedChange = { onUpdateUiConfig(uiConfig.copy(newYearPreviewForced = it)) },
+                            testTag = "settings_new_year_preview"
+                        )
+                        SettingsSwitchItem(
+                            title = "Gold Confetti Overlay",
+                            subtitle = "Subtle floating champagne & gold confetti across screens",
+                            checked = uiConfig.newYearConfettiEnabled,
+                            onCheckedChange = { onUpdateUiConfig(uiConfig.copy(newYearConfettiEnabled = it)) },
+                            testTag = "settings_new_year_confetti"
+                        )
+                    }
+                    SettingsSwitchItem(
+                        title = "Live Scan & Memory Profiler Overlay",
+                        subtitle = "Display live MB/s speed, cache hit rate, parse time & JVM heap overlay during scans",
+                        checked = uiConfig.profilerOverlayEnabled,
+                        onCheckedChange = { onUpdateUiConfig(uiConfig.copy(profilerOverlayEnabled = it)) },
+                        testTag = "settings_profiler_overlay"
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsClickableRow(
                         title = "File size unit",
                         subtitle = when (uiConfig.fileSizeUnit) {
@@ -660,7 +692,7 @@ fun SettingsScreen(
                     SettingsClickableRow(
                         title = "Threat Database (${threatDbRuleCount} rules / ${threatDbModules.size} modules)",
                         subtitle = "Streaming asset modules with 24-entry LRU cache — tap to browse rules",
-                        onClick = { onOpenMalwareAnalysis(2) },
+                        onClick = { onOpenMalwareAnalysis(3) },
                         testTag = "settings_threat_db_browse"
                     )
                     OutlinedButton(

@@ -467,3 +467,52 @@ fun DesktopFestiveRiskBadge(
         }
     }
 }
+
+/**
+ * Subtle gold & champagne New Year confetti overlay for Desktop (#1).
+ * Purely visual (no pointerInput) so clicks pass straight through.
+ */
+@Composable
+fun DesktopNewYearConfettiOverlay(
+    enabled: Boolean,
+    darkTheme: Boolean,
+    modifier: Modifier = Modifier,
+    count: Int = 42
+) {
+    if (!enabled) return
+    val particles = remember(count, darkTheme) {
+        val palette = if (darkTheme) {
+            listOf(Color(0xFFFDE68A), Color(0xFFF59E0B), Color(0xFFFEF3C7), Color(0xFFD4AF37))
+        } else {
+            listOf(Color(0xFFD97706), Color(0xFFF59E0B), Color(0xFFB45309), Color(0xFFCA8A04))
+        }
+        List(count) { i ->
+            val h1 = ((i * 79 + 13) % 1000) / 1000f
+            val h2 = ((i * 191 + 37) % 1000) / 1000f
+            val h3 = ((i * 307 + 11) % 1000) / 1000f
+            val h4 = ((i * 463 + 71) % 1000) / 1000f
+            Triple(Offset(h1, h2), Size(2.8f + h3 * 3.8f, 1.8f + h4 * 2.2f), palette[i % palette.size].copy(alpha = 0.34f + h4 * 0.28f))
+        }
+    }
+    val tick by rememberInfiniteTransition(label = "desktop_ny_confetti").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 16_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "desktop_ny_tick"
+    )
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        particles.forEachIndexed { idx, (pos, sz, col) ->
+            val speed = 0.45f + ((idx * 37) % 100) / 200f
+            val yf = (pos.y + tick * speed) % 1f
+            val sway = sin((yf * 2f * PI + idx).toDouble()).toFloat() * 12.dp.toPx()
+            val x = (pos.x * w + sway).coerceIn(0f, w)
+            val y = yf * (h + 24f) - 12f
+            drawRect(color = col, topLeft = Offset(x, y), size = Size(sz.width.dp.toPx(), sz.height.dp.toPx()))
+        }
+    }
+}

@@ -62,21 +62,27 @@ object GameAssetInspector {
                     if (lower.contains("unity") || lower.endsWith(".assets") || lower.endsWith(".ress") || name == "global-metadata.dat") {
                         hasUnity = true
                     }
-                    if (lower.endsWith(".pck")) hasGodot = true
+                    if (lower.endsWith(".pck") || lower.endsWith(".tscn") || lower.endsWith(".tres") || lower.endsWith(".res") || lower.endsWith(".ctex") || lower.endsWith(".stex")) {
+                        hasGodot = true
+                    }
                     if (lower.endsWith(".pak") && lower.contains("ue4")) hasUnreal = true
+
+                    val effectiveName = MediaSignatureDetector.stripImportSuffix(name)
+                    val effLower = effectiveName.lowercase()
 
                     val kind: AssetKind? = when {
                         name == "global-metadata.dat" -> AssetKind.UNITY_METADATA
-                        lower.endsWith(".assets") || lower.endsWith(".unity3d") || lower.endsWith(".bundle") || lower.endsWith(".ress") -> AssetKind.UNITY_BUNDLE
-                        lower.endsWith(".pck") -> AssetKind.GODOT_PACK
-                        lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
-                            lower.endsWith(".webp") || lower.endsWith(".ktx") || lower.endsWith(".astc") ||
-                            lower.endsWith(".dds") || lower.endsWith(".tga") -> AssetKind.TEXTURE
-                        lower.endsWith(".ogg") || lower.endsWith(".wav") || lower.endsWith(".mp3") ||
-                            lower.endsWith(".aac") || lower.endsWith(".flac") || lower.endsWith(".bank") -> AssetKind.AUDIO
-                        lower.endsWith(".shader") || lower.endsWith(".glsl") || lower.endsWith(".hlsl") ||
-                            lower.endsWith(".spv") || lower.endsWith(".frag") || lower.endsWith(".vert") -> AssetKind.SHADER
-                        lower.endsWith(".obj") || lower.endsWith(".fbx") || lower.endsWith(".glb") || lower.endsWith(".gltf") -> AssetKind.MESH_OR_DATA
+                        effLower.endsWith(".assets") || effLower.endsWith(".unity3d") || effLower.endsWith(".bundle") || effLower.endsWith(".ress") -> AssetKind.UNITY_BUNDLE
+                        effLower.endsWith(".pck") || effLower.endsWith(".tscn") || effLower.endsWith(".tres") || effLower.endsWith(".res") -> AssetKind.GODOT_PACK
+                        effLower.endsWith(".png") || effLower.endsWith(".jpg") || effLower.endsWith(".jpeg") ||
+                            effLower.endsWith(".webp") || effLower.endsWith(".ktx") || effLower.endsWith(".astc") ||
+                            effLower.endsWith(".dds") || effLower.endsWith(".tga") || effLower.endsWith(".ctex") || effLower.endsWith(".stex") -> AssetKind.TEXTURE
+                        effLower.endsWith(".ogg") || effLower.endsWith(".wav") || effLower.endsWith(".mp3") ||
+                            effLower.endsWith(".aac") || effLower.endsWith(".flac") || effLower.endsWith(".bank") ||
+                            effLower.endsWith(".ogv") || effLower.endsWith(".oggvorbisstr") -> AssetKind.AUDIO
+                        effLower.endsWith(".shader") || effLower.endsWith(".glsl") || effLower.endsWith(".hlsl") ||
+                            effLower.endsWith(".spv") || effLower.endsWith(".frag") || effLower.endsWith(".vert") -> AssetKind.SHADER
+                        effLower.endsWith(".obj") || effLower.endsWith(".fbx") || effLower.endsWith(".glb") || effLower.endsWith(".gltf") -> AssetKind.MESH_OR_DATA
                         else -> null
                     }
                     if (kind == null) continue
@@ -87,19 +93,38 @@ object GameAssetInspector {
                             parseIl2CppHeaderSummary(header)
                         }
                         AssetKind.UNITY_BUNDLE -> {
-                            val header = zf.getInputStream(entry).use { it.readNBytes(64) }
-                            val ufs = parseUnityFsHeader(header)
-                            if (detectedUnityVer == null) detectedUnityVer = ufs.second
-                            ufs.first
+                            val header = zf.getInputStream(entry).use { it.readNBytes(256) }
+                            val uSummary = GodotAndUnityParser.parseUnityHeader(header, entry.size.coerceAtLeast(0L))
+                            if (detectedUnityVer == null) detectedUnityVer = uSummary.unityVersion
+                            uSummary.formatLabel + (uSummary.unityVersion?.let { " • Unity $it" } ?: "")
                         }
-                        AssetKind.GODOT_PACK -> {
+                        AssetKind.GODOT_PACK -> when {
+                            effLower.endsWith(".tscn") || effLower.endsWith(".tres") -> {
+                                val text = zf.getInputStream(entry).use { String(it.readNBytes(4096), StandardCharsets.UTF_8) }
+                                val scene = GodotAndUnityParser.parseGodotTextResource(text)
+                                "${scene.headerKind} • ${scene.nodes.size} nodes, ${scene.extResources.size} ext refs"
+                            }
+                            effLower.endsWith(".res") -> {
+                                val header = zf.getInputStream(entry).use { it.readNBytes(64) }
+                                GodotAndUnityParser.parseGodotBinaryResHeader(header).lineSequence().firstOrNull() ?: "Godot binary resource"
+                            }
+                            else -> {
+                                val header = zf.getInputStream(entry).use { it.readNBytes(32) }
+                                parseGodotPckHeader(header)
+                            }
+                        }
+                        AssetKind.TEXTURE -> {
                             val header = zf.getInputStream(entry).use { it.readNBytes(32) }
-                            parseGodotPckHeader(header)
+                            val sig = MediaSignatureDetector.detectBytes(header, name, entry.size.coerceAtLeast(0L))
+                            if (sig.extensionMismatch) "⚠ ${sig.mismatchNote}" else "${sig.displayName} (${sig.magicHex.take(11)})"
                         }
-                        AssetKind.TEXTURE -> "${name.substringAfterLast('.').uppercase()} texture asset"
-                        AssetKind.AUDIO -> "${name.substringAfterLast('.').uppercase()} audio clip"
-                        AssetKind.SHADER -> "${name.substringAfterLast('.').uppercase()} GPU shader"
-                        AssetKind.MESH_OR_DATA -> "${name.substringAfterLast('.').uppercase()} 3D asset"
+                        AssetKind.AUDIO -> {
+                            val header = zf.getInputStream(entry).use { it.readNBytes(256) }
+                            val sig = MediaSignatureDetector.detectBytes(header, name, entry.size.coerceAtLeast(0L))
+                            if (sig.extensionMismatch) "⚠ ${sig.mismatchNote}" else sig.displayName
+                        }
+                        AssetKind.SHADER -> "${effectiveName.substringAfterLast('.').uppercase()} GPU shader"
+                        AssetKind.MESH_OR_DATA -> "${effectiveName.substringAfterLast('.').uppercase()} 3D asset"
                     }
                     items.add(
                         GameAssetEntry(

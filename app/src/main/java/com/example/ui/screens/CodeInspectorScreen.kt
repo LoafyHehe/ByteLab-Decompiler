@@ -56,6 +56,8 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -111,6 +113,8 @@ import com.example.core.engine.DeviceFileBrowser
 import com.example.core.engine.DeviceFileEntry
 import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.ExplorerOrganizer
+import com.example.core.engine.GodotAndUnityParser
+import com.example.core.engine.StringDecoderAndNetworkExtractor
 import com.example.ui.components.CxTopBar
 import com.example.ui.components.ProvenanceBadge
 import com.example.ui.components.SyntaxHighlighter
@@ -174,6 +178,11 @@ fun CodeInspectorScreen(
     var findOpen by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var activeMatchIndex by remember { mutableIntStateOf(0) }
+    var splitViewEnabled by remember { mutableStateOf(false) }
+    var splitTabIndex by remember(openTabs.size) { mutableIntStateOf(if (openTabs.size > 1) 1 else 0) }
+    var showStringDecoder by remember { mutableStateOf(false) }
+    var xorInputText by remember { mutableStateOf("") }
+    var showGodotTree by remember(output?.title) { mutableStateOf(false) }
 
     val lines = remember(output?.content) {
         output?.content?.lines()?.take(MAX_RENDERED_LINES).orEmpty()
@@ -302,6 +311,37 @@ fun CodeInspectorScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+                    }
+                    if (openTabs.size > 1) {
+                        IconButton(
+                            onClick = {
+                                tickHaptic()
+                                splitViewEnabled = !splitViewEnabled
+                            },
+                            modifier = Modifier.testTag("inspector_split_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VerticalSplit,
+                                contentDescription = "Toggle split-screen dual viewer",
+                                tint = if (splitViewEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        enabled = output != null,
+                        onClick = {
+                            tickHaptic()
+                            showStringDecoder = true
+                        },
+                        modifier = Modifier.testTag("inspector_string_decoder_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Translate,
+                            contentDescription = "Auto string decoder (Base64/Hex/XOR/URL)",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                     IconButton(
                         enabled = output != null,
@@ -816,6 +856,77 @@ fun CodeInspectorScreen(
                     val isSmali = output.backend == BackendType.SMALI
                     val q = findQuery.trim()
                     val highlightedMatchLine = matchingLineIndices.getOrNull(activeMatchIndex)
+                    val isGodotText = remember(output.title, output.content) {
+                        val lower = output.title.lowercase()
+                        lower.endsWith(".tscn") || lower.endsWith(".tres") || output.content.trimStart().startsWith("[gd_scene") || output.content.trimStart().startsWith("[gd_resource")
+                    }
+                    if (showStringDecoder) {
+                        val decodedCandidates = remember(output.content) {
+                            StringDecoderAndNetworkExtractor.detectAndDecodeStrings(output.content, maxResults = 40)
+                        }
+                        val xorResults = remember(xorInputText) {
+                            if (xorInputText.length >= 2) StringDecoderAndNetworkExtractor.bruteForceSingleByteXor(xorInputText, 6) else emptyList()
+                        }
+                        AlertDialog(
+                            onDismissRequest = { showStringDecoder = false },
+                            title = { Text("Auto String Decoder") },
+                            text = {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        "${decodedCandidates.size} encoded candidates detected (Base64, Hex, URL, Unicode).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedTextField(
+                                        value = xorInputText,
+                                        onValueChange = { xorInputText = it },
+                                        label = { Text("Test 1-byte XOR (hex or text)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("xor_decoder_input")
+                                    )
+                                    if (xorResults.isNotEmpty()) {
+                                        Text("XOR Matches", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                        xorResults.forEach { xr ->
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(modifier = Modifier.padding(8.dp)) {
+                                                    Text("Key ${xr.keyHint}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                                    Text(xr.decoded, fontFamily = codeFontFamily, fontSize = 11.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    decodedCandidates.take(25).forEach { cand ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(8.dp)) {
+                                                Text(cand.kind.label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                                Text(cand.encoded, fontFamily = codeFontFamily, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(cand.decoded, fontFamily = codeFontFamily, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showStringDecoder = false }) { Text("Close") }
+                            }
+                        )
+                    }
+                    val secondaryTab = remember(openTabs, splitTabIndex, state.node?.virtualPath) {
+                        openTabs.getOrNull(splitTabIndex.coerceIn(0, (openTabs.size - 1).coerceAtLeast(0)))
+                            ?: openTabs.firstOrNull { it.node.virtualPath != state.node?.virtualPath }
+                    }
                     val codeModifier = if (wordWrap) {
                         Modifier
                             .fillMaxSize()
@@ -826,6 +937,98 @@ fun CodeInspectorScreen(
                             .background(MaterialTheme.colorScheme.surface)
                             .horizontalScroll(hScroll)
                     }
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (isGodotText) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = showGodotTree,
+                                    onClick = { showGodotTree = !showGodotTree },
+                                    label = { Text(if (showGodotTree) "Godot Scene Tree" else "Show Godot Tree") },
+                                    modifier = Modifier.testTag("godot_tree_toggle")
+                                )
+                            }
+                        }
+                        if (isGodotText && showGodotTree) {
+                            val formattedTree = remember(output.content) {
+                                GodotAndUnityParser.formatGodotResourcePreview(output.content)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = formattedTree,
+                                    fontFamily = codeFontFamily,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier
+                                        .padding(10.dp)
+                                        .horizontalScroll(rememberScrollState())
+                                )
+                            }
+                        }
+                        if (splitViewEnabled && secondaryTab != null) {
+                            Row(modifier = Modifier.fillMaxSize().testTag("inspector_split_container")) {
+                                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        itemsIndexed(lines, key = { idx, _ -> idx }) { idx, rawLine ->
+                                            Row(modifier = Modifier.fillMaxWidth()) {
+                                                Text("${idx + 1}", fontFamily = codeFontFamily, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), modifier = Modifier.width(26.dp))
+                                                Text(rawLine, fontFamily = codeFontFamily, fontSize = (fontSizeSp - 1.5f).coerceAtLeast(8.5f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                }
+                                Box(modifier = Modifier.width(1.dp).fillMaxSize().background(MaterialTheme.colorScheme.outline))
+                                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 6.dp, vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            secondaryTab.output?.title ?: secondaryTab.node.displayName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (openTabs.size > 1) {
+                                            TextButton(onClick = { splitTabIndex = (splitTabIndex + 1) % openTabs.size }) {
+                                                Text("Next", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                    val rightContent = secondaryTab.output?.content.orEmpty()
+                                    val rightLines = remember(rightContent) { rightContent.lines().take(MAX_RENDERED_LINES) }
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        itemsIndexed(rightLines, key = { idx, _ -> idx }) { idx, rawLine ->
+                                            Row(modifier = Modifier.fillMaxWidth()) {
+                                                Text("${idx + 1}", fontFamily = codeFontFamily, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), modifier = Modifier.width(26.dp))
+                                                Text(rawLine, fontFamily = codeFontFamily, fontSize = (fontSizeSp - 1.5f).coerceAtLeast(8.5f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
                     LazyColumn(
                         state = listState,
                         modifier = codeModifier,
@@ -864,6 +1067,8 @@ fun CodeInspectorScreen(
                                 )
                             }
                         }
+                    }
+                    }
                     }
                 }
             }

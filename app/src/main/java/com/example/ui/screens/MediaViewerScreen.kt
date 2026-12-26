@@ -52,6 +52,8 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Hexagon
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -115,6 +117,10 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.core.engine.DeviceFileEntry
 import com.example.core.engine.DeviceFileTools
+import com.example.core.engine.MediaSignatureDetector
+import com.example.ui.components.AudioWaveformAndLoopBar
+import com.example.ui.components.HexSignatureInspectorPanel
+import com.example.ui.components.SpriteSheetSlicerDialog
 import com.example.ui.components.bounceClick
 import com.example.ui.components.formatBytes
 import com.example.ui.theme.CxSkyBottom
@@ -159,7 +165,7 @@ fun MediaViewerScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val kind = remember(entry.name) {
+    val initialKind = remember(entry.name) {
         when {
             DeviceFileTools.isImageFile(entry.name) -> MediaViewerKind.IMAGE
             DeviceFileTools.isVideoFile(entry.name) -> MediaViewerKind.VIDEO
@@ -168,13 +174,72 @@ fun MediaViewerScreen(
     }
 
     var resolvedUri by remember(entry.id) { mutableStateOf<Uri?>(null) }
+    var resolvedKind by remember(entry.id) { mutableStateOf(initialKind) }
+    var detectedSig by remember(entry.id) { mutableStateOf<MediaSignatureDetector.DetectedSignature?>(null) }
+    var hexDumpText by remember(entry.id) { mutableStateOf("") }
+    var showHexPanel by remember { mutableStateOf(false) }
     var resolving by remember(entry.id) { mutableStateOf(true) }
     var showInfo by remember { mutableStateOf(false) }
 
     LaunchedEffect(entry.id) {
         resolving = true
-        resolvedUri = withContext(Dispatchers.IO) {
-            DeviceFileTools.resolvePlayableUri(context, entry, context.cacheDir)
+        val outcome = withContext(Dispatchers.IO) {
+            val baseUri = DeviceFileTools.resolvePlayableUri(context, entry, context.cacheDir)
+            if (baseUri == null) return@withContext null
+            val rawBytes = runCatching {
+                context.contentResolver.openInputStream(baseUri)?.use { it.readNBytes(65_536) }
+            }.getOrNull() ?: ByteArray(0)
+            var sig = MediaSignatureDetector.detectBytes(rawBytes, entry.name, entry.sizeBytes.coerceAtLeast(rawBytes.size.toLong()))
+            var finalUri = baseUri
+            var hexBytes = rawBytes
+
+            // If this is a real local file, parse deeper Ogg/OGV info & resolve Godot .import companion
+            if (baseUri.scheme == "file" && baseUri.path != null) {
+                val f = File(baseUri.path!!)
+                sig = MediaSignatureDetector.detectFile(f)
+                if (sig.formatId == "godot_import") {
+                    val companion = MediaSignatureDetector.resolveCompanionFile(f)
+                    if (companion != null) {
+                        val compSig = MediaSignatureDetector.detectFile(companion)
+                        sig = compSig.copy(isImportWrapped = true, godotImport = sig.godotImport)
+                        val compBytes = runCatching { companion.inputStream().use { it.readNBytes(65_536) } }.getOrNull() ?: ByteArray(0)
+                        hexBytes = compBytes
+                        finalUri = Uri.fromFile(companion)
+                        if (compSig.embeddedPayloadOffset > 0) {
+                            val full = runCatching { companion.readBytes() }.getOrNull()
+                            if (full != null && compSig.embeddedPayloadOffset < full.size) {
+                                val unwrapped = File(context.cacheDir, "unwrapped_${companion.name}.${compSig.suggestedExtension}")
+                                unwrapped.writeBytes(full.copyOfRange(compSig.embeddedPayloadOffset, full.size))
+                                finalUri = Uri.fromFile(unwrapped)
+                            }
+                        }
+                    }
+                } else if (sig.embeddedPayloadOffset > 0 && f.length() < 32_000_000L) {
+                    val full = runCatching { f.readBytes() }.getOrNull()
+                    if (full != null && sig.embeddedPayloadOffset < full.size) {
+                        val unwrapped = File(context.cacheDir, "unwrapped_${f.name}.${sig.suggestedExtension}")
+                        unwrapped.writeBytes(full.copyOfRange(sig.embeddedPayloadOffset, full.size))
+                        finalUri = Uri.fromFile(unwrapped)
+                    }
+                }
+            }
+
+            val hex = MediaSignatureDetector.formatHexDump(hexBytes, bytesPerRow = 8, maxBytes = 512)
+            val realKind = when (sig.category) {
+                MediaSignatureDetector.MediaCategory.IMAGE -> MediaViewerKind.IMAGE
+                MediaSignatureDetector.MediaCategory.VIDEO -> MediaViewerKind.VIDEO
+                MediaSignatureDetector.MediaCategory.AUDIO -> MediaViewerKind.AUDIO
+                else -> initialKind
+            }
+            Triple(finalUri, sig, hex) to realKind
+        }
+        if (outcome != null) {
+            resolvedUri = outcome.first.first
+            detectedSig = outcome.first.second
+            hexDumpText = outcome.first.third
+            resolvedKind = outcome.second
+        } else {
+            resolvedUri = null
         }
         resolving = false
     }
@@ -218,7 +283,7 @@ fun MediaViewerScreen(
                 ) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     Text(
-                        text = "Loading ${entry.name}…",
+                        text = "Inspecting hex header & loading ${entry.name}…",
                         color = Color.White.copy(alpha = 0.85f),
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -243,11 +308,15 @@ fun MediaViewerScreen(
                     }
                 }
             }
-            kind == MediaViewerKind.IMAGE -> {
+            resolvedKind == MediaViewerKind.IMAGE -> {
                 BuiltInImageViewer(
                     entry = entry,
                     uri = resolvedUri!!,
                     positionLabel = if (playlist.size > 1) "${currentIndex + 1} / ${playlist.size}" else null,
+                    signature = detectedSig,
+                    hexDump = hexDumpText,
+                    showHexPanel = showHexPanel,
+                    onToggleHexPanel = { showHexPanel = !showHexPanel },
                     canPrev = canPrev,
                     canNext = canNext,
                     onPrev = { if (canPrev) onSelectItem(playlist[currentIndex - 1]) },
@@ -258,13 +327,17 @@ fun MediaViewerScreen(
                     onOpenExternal = { onOpenExternal(entry) }
                 )
             }
-            kind == MediaViewerKind.AUDIO -> {
+            resolvedKind == MediaViewerKind.AUDIO -> {
                 BuiltInAudioPlayer(
                     entry = entry,
                     uri = resolvedUri!!,
                     playlist = playlist,
                     currentIndex = currentIndex,
                     fileSizeUnit = fileSizeUnit,
+                    signature = detectedSig,
+                    hexDump = hexDumpText,
+                    showHexPanel = showHexPanel,
+                    onToggleHexPanel = { showHexPanel = !showHexPanel },
                     onBack = onBack,
                     onSelectItem = onSelectItem,
                     onInfo = { showInfo = true },
@@ -272,10 +345,14 @@ fun MediaViewerScreen(
                     onOpenExternal = { onOpenExternal(entry) }
                 )
             }
-            kind == MediaViewerKind.VIDEO -> {
+            resolvedKind == MediaViewerKind.VIDEO -> {
                 BuiltInVideoPlayer(
                     entry = entry,
                     uri = resolvedUri!!,
+                    signature = detectedSig,
+                    hexDump = hexDumpText,
+                    showHexPanel = showHexPanel,
+                    onToggleHexPanel = { showHexPanel = !showHexPanel },
                     canPrev = canPrev,
                     canNext = canNext,
                     onPrev = { if (canPrev) onSelectItem(playlist[currentIndex - 1]) },
@@ -295,6 +372,10 @@ private fun BuiltInImageViewer(
     entry: DeviceFileEntry,
     uri: Uri,
     positionLabel: String?,
+    signature: MediaSignatureDetector.DetectedSignature?,
+    hexDump: String,
+    showHexPanel: Boolean,
+    onToggleHexPanel: () -> Unit,
     canPrev: Boolean,
     canNext: Boolean,
     onPrev: () -> Unit,
@@ -304,14 +385,27 @@ private fun BuiltInImageViewer(
     onShare: () -> Unit,
     onOpenExternal: () -> Unit
 ) {
+    val context = LocalContext.current
     var scale by remember(uri) { mutableFloatStateOf(1f) }
     var offsetX by remember(uri) { mutableFloatStateOf(0f) }
     var offsetY by remember(uri) { mutableFloatStateOf(0f) }
     var rotation by remember(uri) { mutableFloatStateOf(0f) }
     var chromeVisible by remember { mutableStateOf(true) }
+    var slicerBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    slicerBitmap?.let { bmp ->
+        SpriteSheetSlicerDialog(
+            sourceName = entry.name,
+            bitmap = bmp,
+            imageBitmap = remember(bmp) { bmp.asImageBitmap() },
+            outputDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "sliced_sprites"),
+            onExportComplete = { _, _ -> },
+            onDismiss = { slicerBitmap = null }
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -343,21 +437,35 @@ private fun BuiltInImageViewer(
                 }
             }
     ) {
-        AsyncImage(
-            model = uri,
-            contentDescription = entry.name,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offsetX
-                    translationY = offsetY
-                    rotationZ = rotation
-                }
-                .testTag("image_viewer_canvas")
-        )
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                AsyncImage(
+                    model = uri,
+                    contentDescription = entry.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offsetX
+                            translationY = offsetY
+                            rotationZ = rotation
+                        }
+                        .testTag("image_viewer_canvas")
+                )
+            }
+            if (showHexPanel && signature != null) {
+                HexSignatureInspectorPanel(
+                    signature = signature,
+                    hexDump = hexDump,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(230.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
 
         AnimatedVisibility(
             visible = chromeVisible,
@@ -365,9 +473,13 @@ private fun BuiltInImageViewer(
             exit = fadeOut(tween(160)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
+            val subtitle = buildString {
+                append(signature?.displayName ?: positionLabel ?: entry.subtitleHint)
+                if (signature?.extensionMismatch == true) append(" • ⚠ Mismatch")
+            }
             ViewerTopBar(
                 title = entry.name,
-                subtitle = positionLabel ?: entry.subtitleHint,
+                subtitle = subtitle,
                 statusTop = statusTop,
                 onBack = onBack,
                 onInfo = onInfo,
@@ -385,8 +497,8 @@ private fun BuiltInImageViewer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(top = 8.dp, bottom = navBottom + 8.dp, start = 16.dp, end = 16.dp),
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(top = 6.dp, bottom = navBottom + 6.dp, start = 8.dp, end = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -401,6 +513,32 @@ private fun BuiltInImageViewer(
                     Icon(
                         Icons.AutoMirrored.Rounded.RotateRight,
                         contentDescription = "Rotate 90 degrees",
+                        tint = Color.White
+                    )
+                }
+                IconButton(
+                    onClick = onToggleHexPanel,
+                    modifier = Modifier.testTag("media_hex_toggle")
+                ) {
+                    Icon(
+                        Icons.Rounded.Hexagon,
+                        contentDescription = "Toggle hex signature panel",
+                        tint = if (showHexPanel) MaterialTheme.colorScheme.primary else Color.White
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { stream ->
+                                BitmapFactory.decodeStream(stream)
+                            }
+                        }.getOrNull()?.let { slicerBitmap = it }
+                    },
+                    modifier = Modifier.testTag("image_sprite_slicer_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.GridOn,
+                        contentDescription = "Open sprite sheet slicer",
                         tint = Color.White
                     )
                 }
@@ -430,6 +568,10 @@ private fun BuiltInAudioPlayer(
     playlist: List<DeviceFileEntry>,
     currentIndex: Int,
     fileSizeUnit: String,
+    signature: MediaSignatureDetector.DetectedSignature?,
+    hexDump: String,
+    showHexPanel: Boolean,
+    onToggleHexPanel: () -> Unit,
     onBack: () -> Unit,
     onSelectItem: (DeviceFileEntry) -> Unit,
     onInfo: () -> Unit,
@@ -451,6 +593,9 @@ private fun BuiltInAudioPlayer(
     var speed by remember { mutableFloatStateOf(1f) }
     var errorText by remember(uri) { mutableStateOf<String?>(null) }
     var showQueue by remember { mutableStateOf(false) }
+    var loopStartMs by remember(uri) { mutableStateOf<Long?>(null) }
+    var loopEndMs by remember(uri) { mutableStateOf<Long?>(null) }
+    var waveformBars by remember(uri) { mutableStateOf<List<Float>>(emptyList()) }
 
     val canPrev = playlist.size > 1 && currentIndex > 0
     val canNext = playlist.size > 1 && currentIndex < playlist.lastIndex
@@ -458,6 +603,22 @@ private fun BuiltInAudioPlayer(
     LaunchedEffect(uri) {
         metadata = withContext(Dispatchers.IO) {
             readAudioMetadata(context, uri)
+        }
+        waveformBars = withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(120_000) } ?: ByteArray(0)
+                if (bytes.isEmpty()) emptyList() else {
+                    val buckets = 48
+                    val step = (bytes.size / buckets).coerceAtLeast(1)
+                    List(buckets) { i ->
+                        var sum = 0L
+                        val start = i * step
+                        val end = (start + step).coerceAtMost(bytes.size)
+                        for (j in start until end) sum += kotlin.math.abs(bytes[j].toInt())
+                        ((sum.toFloat() / (end - start).coerceAtLeast(1)) / 90f).coerceIn(0.10f, 1f)
+                    }
+                }
+            }.getOrDefault(emptyList())
         }
     }
 
@@ -521,15 +682,21 @@ private fun BuiltInAudioPlayer(
         player.volume = if (muted) 0f else 1f
     }
 
-    LaunchedEffect(player, isPlaying, isSeeking) {
+    LaunchedEffect(player, isPlaying, isSeeking, loopStartMs, loopEndMs) {
         while (true) {
             if (!isSeeking) {
-                positionMs = player.currentPosition.coerceAtLeast(0L)
+                val cur = player.currentPosition.coerceAtLeast(0L)
+                positionMs = cur
                 if (durationMs <= 0L && player.duration > 0L) {
                     durationMs = player.duration
                 }
+                val a = loopStartMs
+                val b = loopEndMs
+                if (a != null && b != null && b > a + 200L && cur >= b) {
+                    player.seekTo(a)
+                }
             }
-            delay(250L)
+            delay(200L)
         }
     }
 
@@ -719,6 +886,28 @@ private fun BuiltInAudioPlayer(
                 ),
                 modifier = Modifier.fillMaxWidth().testTag("audio_seek_slider")
             )
+            AudioWaveformAndLoopBar(
+                amplitudes = waveformBars,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                loopStartMs = loopStartMs,
+                loopEndMs = loopEndMs,
+                onSeekTo = { player.seekTo(it) },
+                onSetLoopA = { loopStartMs = positionMs },
+                onSetLoopB = {
+                    val b = positionMs
+                    if (loopStartMs == null) loopStartMs = 0L
+                    if (b > (loopStartMs ?: 0L)) loopEndMs = b
+                },
+                onClearLoop = { loopStartMs = null; loopEndMs = null }
+            )
+            if (showHexPanel && signature != null) {
+                HexSignatureInspectorPanel(
+                    signature = signature,
+                    hexDump = hexDump,
+                    modifier = Modifier.fillMaxWidth().height(170.dp)
+                )
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
                     text = DeviceFileTools.formatDurationMs(positionMs),
@@ -830,6 +1019,13 @@ private fun BuiltInAudioPlayer(
                         tint = if (muted) CxTileOrange else Color.White.copy(alpha = 0.7f)
                     )
                 }
+                IconButton(onClick = onToggleHexPanel, modifier = Modifier.testTag("audio_hex_toggle")) {
+                    Icon(
+                        imageVector = Icons.Rounded.Hexagon,
+                        contentDescription = "Toggle hex signature panel",
+                        tint = if (showHexPanel) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.75f)
+                    )
+                }
                 IconButton(onClick = { showQueue = true }, enabled = playlist.size > 1) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
@@ -846,6 +1042,10 @@ private fun BuiltInAudioPlayer(
 private fun BuiltInVideoPlayer(
     entry: DeviceFileEntry,
     uri: Uri,
+    signature: MediaSignatureDetector.DetectedSignature?,
+    hexDump: String,
+    showHexPanel: Boolean,
+    onToggleHexPanel: () -> Unit,
     canPrev: Boolean,
     canNext: Boolean,
     onPrev: () -> Unit,
@@ -909,7 +1109,7 @@ private fun BuiltInVideoPlayer(
     ) {
         ViewerTopBar(
             title = entry.name,
-            subtitle = entry.subtitleHint,
+            subtitle = signature?.displayName ?: entry.subtitleHint,
             statusTop = statusTop,
             onBack = onBack,
             onInfo = onInfo,
@@ -941,20 +1141,56 @@ private fun BuiltInVideoPlayer(
             errorText?.let { err ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color.Black.copy(alpha = 0.85f),
+                    color = Color.Black.copy(alpha = 0.88f),
                     border = BorderStroke(1.dp, Color(0xFFFF8A80).copy(alpha = 0.5f)),
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                    modifier = Modifier.align(Alignment.Center).padding(20.dp)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(err, color = Color.White, style = MaterialTheme.typography.bodySmall)
-                        Button(onClick = onOpenExternal) { Text("Open in External Player") }
+                        val isOgv = signature?.formatId == "ogv" || MediaSignatureDetector.effectiveExtension(entry.name) == "ogv"
+                        Text(
+                            text = if (isOgv) "OGV / Ogg Theora Video Detected" else err,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        signature?.oggInfo?.let { ogg ->
+                            val meta = buildList {
+                                add(ogg.codec)
+                                if (ogg.width > 0 && ogg.height > 0) add("${ogg.width}×${ogg.height}")
+                                if (ogg.fps > 0.0) add(String.format(Locale.US, "%.2f fps", ogg.fps))
+                            }.joinToString(" • ")
+                            Text(meta, color = Color(0xFF7DD3FC), style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (isOgv) {
+                            Text(
+                                "This Android build's hardware decoder does not include Ogg Theora playback. Tap HEX to inspect its header bytes or open it in an external player like VLC.",
+                                color = Color.LightGray,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = onToggleHexPanel) { Text("Inspect Hex") }
+                            Button(onClick = onOpenExternal) { Text("Open in External Player") }
+                        }
                     }
                 }
             }
+        }
+
+        if (showHexPanel && signature != null) {
+            HexSignatureInspectorPanel(
+                signature = signature,
+                hexDump = hexDump,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
         }
 
         Row(
@@ -995,6 +1231,13 @@ private fun BuiltInVideoPlayer(
                     Icons.Rounded.AspectRatio,
                     contentDescription = "Toggle fit or fill",
                     tint = if (resizeZoom) MaterialTheme.colorScheme.primary else Color.White
+                )
+            }
+            IconButton(onClick = onToggleHexPanel, modifier = Modifier.testTag("video_hex_toggle")) {
+                Icon(
+                    Icons.Rounded.Hexagon,
+                    contentDescription = "Toggle hex signature panel",
+                    tint = if (showHexPanel) MaterialTheme.colorScheme.primary else Color.White
                 )
             }
             IconButton(onClick = {

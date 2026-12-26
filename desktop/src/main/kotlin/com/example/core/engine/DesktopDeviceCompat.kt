@@ -21,32 +21,33 @@ object DeviceFileBrowser {
     )
     val IMAGE_EXTS = setOf(
         "jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico",
-        "tif", "tiff", "heic", "heif", "raw"
+        "tif", "tiff", "heic", "heif", "avif", "raw", "ctex", "stex"
     )
-    val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "avi", "mov", "wmv", "3gp", "flv", "m4v", "ts")
-    val AUDIO_EXTS = setOf("mp3", "wav", "ogg", "m4a", "aac", "flac", "opus", "wma", "mid", "midi")
+    val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "avi", "mov", "wmv", "3gp", "flv", "m4v", "ts", "ogv", "ogm")
+    val AUDIO_EXTS = setOf("mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus", "wma", "mid", "midi", "oggvorbisstr", "sample")
     val CODE_EXTS = setOf(
         "java", "kt", "kts", "py", "pyc", "pyo", "cs", "fs", "fsi", "fsx",
         "vb", "cpp", "cc", "c", "cxx", "hpp", "h", "js", "jsx", "ts", "tsx",
         "html", "htm", "css", "scss", "json", "xml", "yaml", "yml", "toml",
         "lua", "luac", "lub", "rs", "go", "swf", "rb", "php", "sh", "bat",
-        "ps1", "sql", "smali", "swift", "plist"
+        "ps1", "sql", "smali", "swift", "plist", "tscn", "tres", "gd"
     )
 
     fun isInspectableBinary(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = MediaSignatureDetector.effectiveExtension(name)
         return ext in APK_EXTS || ext in DOTNET_EXTS || ext in IOS_EXTS ||
             ext in ARCHIVE_CONTAINER_EXTS || ext in CODE_EXTS ||
-            ext == "so" || ext == "dylib" || ext == "class" || ext == "elf"
+            ext == "so" || ext == "dylib" || ext == "class" || ext == "elf" ||
+            ext == "res" || ext == "assets" || ext == "bundle"
     }
 
     fun isArchiveFile(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = MediaSignatureDetector.effectiveExtension(name)
         return ext in ARCHIVE_CONTAINER_EXTS
     }
 
     fun categoryBadgeFor(name: String): String? {
-        return when (name.substringAfterLast('.', "").lowercase(Locale.US)) {
+        return when (MediaSignatureDetector.effectiveExtension(name)) {
             "apk", "apks", "xapk", "apkm" -> "APK"
             "aab" -> "AAB"
             "aar" -> "AAR"
@@ -72,10 +73,12 @@ object DeviceFileBrowser {
             "plist" -> "PLIST"
             "so" -> "ELF"
             "pck" -> "PCK"
+            "tscn", "tres", "res" -> "GODOT"
+            "assets", "bundle" -> "UNITY"
             "zip", "tar", "gz", "7z", "rar" -> "ARC"
-            "mp3", "wav", "flac", "ogg", "m4a" -> "AUDIO"
-            "mp4", "mkv", "webm", "avi", "mov" -> "VIDEO"
-            "jpg", "jpeg", "png", "webp", "gif", "bmp", "ico" -> "IMG"
+            "mp3", "wav", "flac", "ogg", "oga", "opus", "m4a" -> "AUDIO"
+            "mp4", "mkv", "webm", "avi", "mov", "ogv", "ogm" -> "VIDEO"
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "ico", "avif", "ctex", "stex" -> "IMG"
             "txt", "md", "json", "xml", "yaml", "yml" -> "TEXT"
             else -> null
         }
@@ -84,17 +87,17 @@ object DeviceFileBrowser {
 
 object DeviceFileTools {
     fun isImageFile(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = MediaSignatureDetector.effectiveExtension(name)
         return ext in DeviceFileBrowser.IMAGE_EXTS
     }
 
     fun isVideoFile(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = MediaSignatureDetector.effectiveExtension(name)
         return ext in DeviceFileBrowser.VIDEO_EXTS
     }
 
     fun isAudioFile(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = MediaSignatureDetector.effectiveExtension(name)
         return ext in DeviceFileBrowser.AUDIO_EXTS
     }
 

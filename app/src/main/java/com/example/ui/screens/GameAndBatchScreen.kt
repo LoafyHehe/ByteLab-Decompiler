@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -41,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.engine.BatchAssetExtractor
 import com.example.core.engine.BatchJobStatus
 import com.example.core.engine.BatchQueueItem
 import com.example.core.engine.GameAssetInspector
@@ -62,6 +64,7 @@ fun GameAndBatchScreen(
     onClearCompletedBatch: () -> Unit,
     onOpenBatchResult: (String) -> Unit,
     onBack: () -> Unit,
+    onBatchExtractAssets: ((BatchAssetExtractor.ExtractFilter) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -131,6 +134,37 @@ fun GameAndBatchScreen(
                             Icon(Icons.Rounded.SportsEsports, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("Scan")
+                        }
+                    }
+                }
+                if (onBatchExtractAssets != null && activeProjectName != null) {
+                    item(key = "batch_asset_extractor") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth().testTag("batch_asset_extractor_card")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Rounded.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Text("One-Tap Asset Extractor (Hex Verified)", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(onClick = { onBatchExtractAssets(BatchAssetExtractor.ExtractFilter.ALL_MEDIA) }, modifier = Modifier.weight(1f).height(48.dp).testTag("extract_all_media_btn")) {
+                                        Text("All", maxLines = 1)
+                                    }
+                                    OutlinedButton(onClick = { onBatchExtractAssets(BatchAssetExtractor.ExtractFilter.IMAGES) }, modifier = Modifier.weight(1f).height(48.dp).testTag("extract_images_btn")) {
+                                        Text("Images", maxLines = 1)
+                                    }
+                                    OutlinedButton(onClick = { onBatchExtractAssets(BatchAssetExtractor.ExtractFilter.AUDIO) }, modifier = Modifier.weight(1f).height(48.dp).testTag("extract_audio_btn")) {
+                                        Text("Audio", maxLines = 1)
+                                    }
+                                    OutlinedButton(onClick = { onBatchExtractAssets(BatchAssetExtractor.ExtractFilter.VIDEOS) }, modifier = Modifier.weight(1f).height(48.dp).testTag("extract_videos_btn")) {
+                                        Text("Video", maxLines = 1)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

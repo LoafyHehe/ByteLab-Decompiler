@@ -135,12 +135,19 @@ data class AppUiConfig(
     val christmasThemeEnabled: Boolean = true,
     val christmasSnowEnabled: Boolean = true,
     val christmasLightsEnabled: Boolean = true,
+    val newYearThemeEnabled: Boolean = true,
+    val newYearConfettiEnabled: Boolean = true,
+    val newYearPreviewForced: Boolean = false,
+    val profilerOverlayEnabled: Boolean = false,
     val pinnedProjectIds: Set<String> = emptySet(),
     val recentFilePaths: List<String> = emptyList(),
     val savedThemePresets: List<CustomThemePreset> = emptyList()
 ) {
     fun isChristmasActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
-        christmasThemeEnabled && HolidayThemePolicy.isChristmasSeasonAvailable(nowEpochMs)
+        christmasThemeEnabled && HolidayThemePolicy.isChristmasSeasonAvailable(nowEpochMs) && !newYearPreviewForced
+
+    fun isNewYearActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        newYearThemeEnabled && (newYearPreviewForced || HolidayThemePolicy.isNewYearSeasonAvailable(nowEpochMs))
 }
 
 object AppUiPreferences {
@@ -183,11 +190,17 @@ data class ChristmasVisualConfig(
     val lightsEnabled: Boolean = true
 )
 
+data class NewYearVisualConfig(
+    val active: Boolean = false,
+    val confettiEnabled: Boolean = true
+)
+
 val LocalIsDarkTheme = staticCompositionLocalOf { true }
 val LocalAccentColor = staticCompositionLocalOf { ByteLabAccentColor.CRIMSON_RED }
 val LocalCustomAccentHex = staticCompositionLocalOf<String?> { null }
 val LocalHeroGradientColors = staticCompositionLocalOf<Pair<Color, Color>?> { null }
 val LocalChristmasConfig = staticCompositionLocalOf { ChristmasVisualConfig() }
+val LocalNewYearConfig = staticCompositionLocalOf { NewYearVisualConfig() }
 val LocalCodeFontChoice = staticCompositionLocalOf { CodeFontChoice.JETBRAINS_MONO }
 val LocalCompactDensity = staticCompositionLocalOf { false }
 val LocalGlassmorphismEnabled = staticCompositionLocalOf { false }
@@ -197,21 +210,26 @@ fun buildByteLabColorScheme(
     darkTheme: Boolean,
     accent: ByteLabAccentColor,
     customPrimaryHex: String? = null,
-    christmasActive: Boolean = false
+    christmasActive: Boolean = false,
+    newYearActive: Boolean = false
 ): ColorScheme {
     val customPrimary = customPrimaryHex?.let { hex ->
         ThemePresetCodec.normalizeHexColor(hex)?.let { Color(ThemePresetCodec.parseColorLong(it)) }
     }
-    val primary = customPrimary ?: Color(if (darkTheme) accent.primaryDark else accent.primaryLight)
-    val primaryContainer = if (customPrimary != null) {
-        customPrimary.copy(alpha = if (darkTheme) 0.22f else 0.14f)
-    } else {
-        Color(if (darkTheme) accent.containerDark else accent.containerLight)
+    val primary = when {
+        customPrimary != null -> customPrimary
+        newYearActive -> if (darkTheme) Color(0xFFF5B82E) else Color(0xFFB47800)
+        else -> Color(if (darkTheme) accent.primaryDark else accent.primaryLight)
     }
-    val festiveTertiary = if (christmasActive) {
-        if (darkTheme) Color(0xFF34D399) else Color(0xFF0B7A4B)
-    } else {
-        if (darkTheme) ProvenanceEmeraldDark else ProvenanceEmerald
+    val primaryContainer = when {
+        customPrimary != null -> customPrimary.copy(alpha = if (darkTheme) 0.22f else 0.14f)
+        newYearActive -> if (darkTheme) Color(0xFF3B2B08) else Color(0xFFFEF3C7)
+        else -> Color(if (darkTheme) accent.containerDark else accent.containerLight)
+    }
+    val festiveTertiary = when {
+        newYearActive -> if (darkTheme) Color(0xFFFDE68A) else Color(0xFFD97706)
+        christmasActive -> if (darkTheme) Color(0xFF34D399) else Color(0xFF0B7A4B)
+        else -> if (darkTheme) ProvenanceEmeraldDark else ProvenanceEmerald
     }
     return if (darkTheme) {
         darkColorScheme(
@@ -295,6 +313,7 @@ fun ByteLabTheme(
     customHeroStartHex: String? = null,
     customHeroEndHex: String? = null,
     christmasConfig: ChristmasVisualConfig = ChristmasVisualConfig(),
+    newYearConfig: NewYearVisualConfig = NewYearVisualConfig(),
     codeFontChoice: CodeFontChoice = CodeFontChoice.JETBRAINS_MONO,
     compactDensity: Boolean = false,
     glassmorphismEnabled: Boolean = false,
@@ -305,7 +324,8 @@ fun ByteLabTheme(
         darkTheme = darkTheme,
         accent = accentColor,
         customPrimaryHex = customPrimaryHex,
-        christmasActive = christmasConfig.active
+        christmasActive = christmasConfig.active,
+        newYearActive = newYearConfig.active
     )
     val heroOverride = if (customHeroStartHex != null && customHeroEndHex != null) {
         Color(ThemePresetCodec.parseColorLong(customHeroStartHex, accentColor.heroStartLight)) to
@@ -313,6 +333,8 @@ fun ByteLabTheme(
     } else if (customPrimaryHex != null) {
         val c = scheme.primary
         c.copy(alpha = 0.92f) to c
+    } else if (newYearConfig.active) {
+        if (darkTheme) Color(0xFF3A2506) to Color(0xFF8C6214) else Color(0xFF9A6700) to Color(0xFFD99A16)
     } else {
         null
     }
@@ -322,6 +344,7 @@ fun ByteLabTheme(
         LocalCustomAccentHex provides customPrimaryHex,
         LocalHeroGradientColors provides heroOverride,
         LocalChristmasConfig provides christmasConfig,
+        LocalNewYearConfig provides newYearConfig,
         LocalCodeFontChoice provides codeFontChoice,
         LocalCompactDensity provides compactDensity,
         LocalGlassmorphismEnabled provides glassmorphismEnabled,

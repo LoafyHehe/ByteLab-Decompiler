@@ -907,26 +907,26 @@ class DeviceFileBrowser(private val context: Context) {
         val IOS_EXTS = setOf("ipa", "dylib", "mobileprovision", "plist")
         val ARCHIVE_CONTAINER_EXTS = setOf("zip", "jar", "war", "ear", "aar", "apk", "xapk", "apks", "apkm", "aab", "tar", "gz", "7z", "rar", "bz2", "xz", "tgz", "zst", "asar", "pck")
         val DOC_EXTS = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "odt", "ods", "odp", "csv", "tsv", "log", "md", "markdown")
-        val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff", "heic", "heif", "raw")
-        val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "avi", "mov", "wmv", "3gp", "flv", "m4v", "ts")
-        val AUDIO_EXTS = setOf("mp3", "wav", "ogg", "m4a", "aac", "flac", "opus", "wma", "mid", "midi")
-        val CODE_EXTS = setOf("java", "kt", "kts", "py", "pyc", "pyo", "cs", "fs", "fsi", "fsx", "vb", "cpp", "cc", "c", "cxx", "hpp", "h", "js", "jsx", "ts", "tsx", "html", "htm", "css", "scss", "json", "xml", "yaml", "yml", "toml", "lua", "luac", "lub", "rs", "go", "swf", "rb", "php", "sh", "bat", "ps1", "sql")
-        val EDITABLE_TEXT_EXTS = setOf("txt", "log", "md", "markdown", "csv", "tsv", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf", "properties", "gradle", "kts", "kt", "java", "py", "js", "jsx", "ts", "tsx", "html", "htm", "css", "scss", "sh", "bat", "ps1", "sql", "cpp", "cc", "c", "h", "hpp", "cs", "rs", "go", "rb", "php", "lua", "smali", "pro")
+        val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "ico", "tif", "tiff", "heic", "heif", "avif", "raw", "ctex", "stex")
+        val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "avi", "mov", "wmv", "3gp", "flv", "m4v", "ts", "ogv", "ogm")
+        val AUDIO_EXTS = setOf("mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus", "wma", "mid", "midi", "oggvorbisstr", "sample")
+        val CODE_EXTS = setOf("java", "kt", "kts", "py", "pyc", "pyo", "cs", "fs", "fsi", "fsx", "vb", "cpp", "cc", "c", "cxx", "hpp", "h", "js", "jsx", "ts", "tsx", "html", "htm", "css", "scss", "json", "xml", "yaml", "yml", "toml", "lua", "luac", "lub", "rs", "go", "swf", "rb", "php", "sh", "bat", "ps1", "sql", "tscn", "tres", "gd")
+        val EDITABLE_TEXT_EXTS = setOf("txt", "log", "md", "markdown", "csv", "tsv", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf", "properties", "gradle", "kts", "kt", "java", "py", "js", "jsx", "ts", "tsx", "html", "htm", "css", "scss", "sh", "bat", "ps1", "sql", "cpp", "cc", "c", "h", "hpp", "cs", "rs", "go", "rb", "php", "lua", "smali", "pro", "tscn", "tres", "gd", "import")
 
         private val BINARY_EXTENSIONS = APK_EXTS + DOTNET_EXTS + IOS_EXTS + ARCHIVE_CONTAINER_EXTS + setOf("so", "dylib", "class", "bin", "o", "obj", "elf")
 
         fun isInspectableBinary(name: String): Boolean {
-            val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
-            return ext in APK_EXTS || ext in DOTNET_EXTS || ext in IOS_EXTS || ext in ARCHIVE_CONTAINER_EXTS || ext in CODE_EXTS || ext == "so" || ext == "dylib"
+            val ext = MediaSignatureDetector.effectiveExtension(name)
+            return ext in APK_EXTS || ext in DOTNET_EXTS || ext in IOS_EXTS || ext in ARCHIVE_CONTAINER_EXTS || ext in CODE_EXTS || ext == "so" || ext == "dylib" || ext == "res" || ext == "assets" || ext == "bundle"
         }
 
         fun isArchiveFile(name: String): Boolean {
-            val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+            val ext = MediaSignatureDetector.effectiveExtension(name)
             return ext in ARCHIVE_CONTAINER_EXTS
         }
 
         fun classifyCategory(name: String, ext: String): FileCategory {
-            val e = ext.lowercase(Locale.US)
+            val e = MediaSignatureDetector.effectiveExtension(name).ifBlank { ext.lowercase(Locale.US) }
             return when {
                 e in APK_EXTS -> FileCategory.APKS
                 e in DOTNET_EXTS -> FileCategory.DOTNET_PE
@@ -941,7 +941,7 @@ class DeviceFileBrowser(private val context: Context) {
         }
 
         fun matchesCategory(name: String, ext: String, category: DeviceCategoryFilter): Boolean {
-            val e = ext.lowercase(Locale.US)
+            val e = MediaSignatureDetector.effectiveExtension(name).ifBlank { ext.lowercase(Locale.US) }
             return when (category) {
                 DeviceCategoryFilter.ALL -> true
                 DeviceCategoryFilter.APKS -> e in APK_EXTS
@@ -956,7 +956,7 @@ class DeviceFileBrowser(private val context: Context) {
         }
 
         fun categoryBadgeFor(name: String): String? {
-            return when (name.substringAfterLast('.', "").lowercase(Locale.US)) {
+            return when (MediaSignatureDetector.effectiveExtension(name)) {
                 "apk", "apks", "xapk", "apkm" -> "APK"
                 "aab" -> "AAB"
                 "aar" -> "AAR"

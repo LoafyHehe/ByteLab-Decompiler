@@ -201,11 +201,18 @@ data class DesktopPreferences(
     val christmasThemeEnabled: Boolean = true,
     val christmasSnowEnabled: Boolean = true,
     val christmasLightsEnabled: Boolean = true,
+    val newYearThemeEnabled: Boolean = true,
+    val newYearConfettiEnabled: Boolean = true,
+    val newYearPreviewForced: Boolean = false,
+    val profilerOverlayEnabled: Boolean = false,
     val pinnedProjectIds: Set<String> = emptySet(),
     val recentFilePaths: List<String> = emptyList(),
     val savedThemePresets: List<CustomThemePreset> = emptyList(),
     val editorSettings: DesktopCodeEditorSettings = DesktopCodeEditorSettings()
 ) {
     fun isChristmasActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
-        christmasThemeEnabled && HolidayThemePolicy.isChristmasSeasonAvailable(nowEpochMs)
+        christmasThemeEnabled && HolidayThemePolicy.isChristmasSeasonAvailable(nowEpochMs) && !newYearPreviewForced
+
+    fun isNewYearActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        newYearThemeEnabled && (newYearPreviewForced || HolidayThemePolicy.isNewYearSeasonAvailable(nowEpochMs))
 }
