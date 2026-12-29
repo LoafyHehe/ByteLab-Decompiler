@@ -1,5 +1,13 @@
 package com.example.core.engine
 
+import com.example.core.nativecore.NativeBridge
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.util.zip.ZipFile
 
@@ -189,36 +197,69 @@ object PackageDiffEngine {
         val rightIsZip = archiveReader.isZipArchive(rightFile)
         val notes = ArrayList<String>()
 
-        val leftEntries = if (leftIsZip) {
-            archiveReader.listEntriesLazily(leftFile).filter { !it.isDirectory }.associateBy { it.path }
-        } else {
-            mapOf(leftFile.name to ArchiveEntryMeta(leftFile.name, leftFile.length(), leftFile.length(), leftFile.length(), 0, false))
-        }
-        val rightEntries = if (rightIsZip) {
-            archiveReader.listEntriesLazily(rightFile).filter { !it.isDirectory }.associateBy { it.path }
-        } else {
-            mapOf(rightFile.name to ArchiveEntryMeta(rightFile.name, rightFile.length(), rightFile.length(), rightFile.length(), 0, false))
-        }
-
         val added = ArrayList<ArchiveEntryDiff>()
         val removed = ArrayList<ArchiveEntryDiff>()
         val modified = ArrayList<ArchiveEntryDiff>()
         var unchanged = 0
 
-        for ((path, rMeta) in rightEntries) {
-            val lMeta = leftEntries[path]
-            if (lMeta == null) {
-                added.add(ArchiveEntryDiff(path, ArchiveEntryDiffStatus.ADDED, 0L, rMeta.uncompressedSize))
-            } else if (lMeta.crc32 != rMeta.crc32 || lMeta.uncompressedSize != rMeta.uncompressedSize) {
-                modified.add(ArchiveEntryDiff(path, ArchiveEntryDiffStatus.MODIFIED, lMeta.uncompressedSize, rMeta.uncompressedSize))
-            } else {
-                unchanged++
+        var usedRustDiff = false
+        if (leftIsZip && rightIsZip && NativeBridge.isAvailable) {
+            val raw = NativeBridge.diffArchivesJson(leftFile.absolutePath, rightFile.absolutePath)
+            if (raw != null) {
+                val parsed = runCatching {
+                    val obj = Json.parseToJsonElement(raw).jsonObject
+                    if (obj["ok"]?.jsonPrimitive?.booleanOrNull == true) {
+                        fun parseList(key: String, status: ArchiveEntryDiffStatus): List<ArchiveEntryDiff> =
+                            obj[key]?.jsonArray?.mapNotNull { el ->
+                                val item = el.jsonObject
+                                val p = item["path"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                                ArchiveEntryDiff(
+                                    path = p,
+                                    status = status,
+                                    oldSize = item["old_size"]?.jsonPrimitive?.longOrNull ?: 0L,
+                                    newSize = item["new_size"]?.jsonPrimitive?.longOrNull ?: 0L
+                                )
+                            }.orEmpty()
+                        added.addAll(parseList("added_entries", ArchiveEntryDiffStatus.ADDED))
+                        removed.addAll(parseList("removed_entries", ArchiveEntryDiffStatus.REMOVED))
+                        modified.addAll(parseList("modified_entries", ArchiveEntryDiffStatus.MODIFIED))
+                        unchanged = obj["unchanged_count"]?.jsonPrimitive?.intOrNull ?: 0
+                        true
+                    } else false
+                }.getOrDefault(false)
+                usedRustDiff = parsed
             }
         }
-        for ((path, lMeta) in leftEntries) {
-            if (!rightEntries.containsKey(path)) {
-                removed.add(ArchiveEntryDiff(path, ArchiveEntryDiffStatus.REMOVED, lMeta.uncompressedSize, 0L))
+
+        if (!usedRustDiff) {
+            val leftEntries = if (leftIsZip) {
+                archiveReader.listEntriesLazily(leftFile).filter { !it.isDirectory }.associateBy { it.path }
+            } else {
+                mapOf(leftFile.name to ArchiveEntryMeta(leftFile.name, leftFile.length(), leftFile.length(), leftFile.length(), 0, false))
             }
+            val rightEntries = if (rightIsZip) {
+                archiveReader.listEntriesLazily(rightFile).filter { !it.isDirectory }.associateBy { it.path }
+            } else {
+                mapOf(rightFile.name to ArchiveEntryMeta(rightFile.name, rightFile.length(), rightFile.length(), rightFile.length(), 0, false))
+            }
+
+            for ((path, rMeta) in rightEntries) {
+                val lMeta = leftEntries[path]
+                if (lMeta == null) {
+                    added.add(ArchiveEntryDiff(path, ArchiveEntryDiffStatus.ADDED, 0L, rMeta.uncompressedSize))
+                } else if (lMeta.crc32 != rMeta.crc32 || lMeta.uncompressedSize != rMeta.uncompressedSize) {
+                    modified.add(ArchiveEntryDiff(path, ArchiveEntryDiffStatus.MODIFIED, lMeta.uncompressedSize, rMeta.uncompressedSize))
+                } else {
+                    unchanged++
+                }
+            }
+            for ((path, lMeta) in leftEntries) {
+                if (!rightEntries.containsKey(path)) {
+                    removed.add(ArchiveEntryDiff(path, ArchiveEntryDiffStatus.REMOVED, lMeta.uncompressedSize, 0L))
+                }
+            }
+        } else {
+            notes.add("Diff computed by native Rust central-directory engine")
         }
 
         val leftPerms = extractManifestPermissions(leftFile, leftIsZip, archiveReader)

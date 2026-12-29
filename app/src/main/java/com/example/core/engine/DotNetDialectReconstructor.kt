@@ -45,11 +45,28 @@ object DotNetDialectReconstructor {
 
     fun renderTypeAsFSharp(
         peParser: DotNetPeParser,
+        prepared: DotNetPeParser.PreparedAssembly,
+        typeFullName: String
+    ): String {
+        val cs = peParser.decompileTypeToCSharp(prepared, typeFullName)
+        return formatTypeAsFSharp(prepared.parsed, typeFullName, cs)
+    }
+
+    fun renderTypeAsFSharp(
+        peParser: DotNetPeParser,
         bytes: ByteArray,
         parsed: DotNetPeParser.PeInspectionResult,
         typeFullName: String
     ): String {
         val cs = peParser.decompileTypeToCSharp(bytes, typeFullName)
+        return formatTypeAsFSharp(parsed, typeFullName, cs)
+    }
+
+    private fun formatTypeAsFSharp(
+        parsed: DotNetPeParser.PeInspectionResult,
+        typeFullName: String,
+        cs: String
+    ): String {
         val type = parsed.types.firstOrNull { it.fullName == typeFullName }
             ?: parsed.types.firstOrNull { it.name == typeFullName }
             ?: return cs
@@ -110,11 +127,28 @@ object DotNetDialectReconstructor {
 
     fun renderTypeAsVisualBasic(
         peParser: DotNetPeParser,
+        prepared: DotNetPeParser.PreparedAssembly,
+        typeFullName: String
+    ): String {
+        val cs = peParser.decompileTypeToCSharp(prepared, typeFullName)
+        return formatTypeAsVisualBasic(prepared.parsed, typeFullName, cs)
+    }
+
+    fun renderTypeAsVisualBasic(
+        peParser: DotNetPeParser,
         bytes: ByteArray,
         parsed: DotNetPeParser.PeInspectionResult,
         typeFullName: String
     ): String {
         val cs = peParser.decompileTypeToCSharp(bytes, typeFullName)
+        return formatTypeAsVisualBasic(parsed, typeFullName, cs)
+    }
+
+    private fun formatTypeAsVisualBasic(
+        parsed: DotNetPeParser.PeInspectionResult,
+        typeFullName: String,
+        cs: String
+    ): String {
         val type = parsed.types.firstOrNull { it.fullName == typeFullName }
             ?: parsed.types.firstOrNull { it.name == typeFullName }
             ?: return cs

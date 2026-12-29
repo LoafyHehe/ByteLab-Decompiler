@@ -840,31 +840,29 @@ fun main(args: Array<String>) {
                 val res = runCatching {
                     val dexLookup = com.example.core.engine.StreamingProjectExporter.buildDexClassLookup(bundle.dexClasses)
                     targetFile.parentFile?.mkdirs()
-                    targetFile.outputStream().use { out ->
-                        engine.exporter.exportProjectZip(
-                            sourceFile = archiveFile,
-                            projectName = bundle.displayName,
-                            nodes = bundle.nodes,
-                            metadataJson = bundle.metadataJson,
-                            outputStream = out,
-                            renderNodeContent = { n ->
-                                val summary = dexLookup.findForNode(n)
-                                engine.backendManager.reconstructNode(
-                                    workspaceArchive = archiveFile,
-                                    tempDexDir = tempDexDir,
-                                    node = n,
-                                    classSummary = summary,
-                                    requestedBackend = n.recommendedBackend,
-                                    projectMetaJson = bundle.metadataJson,
-                                    bypassCache = true
-                                )
-                            },
-                            onProgress = { idx, total, item ->
-                                val frac = (idx.toFloat() / total.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                progress = AnalysisProgress.Working("Exporting ZIP ($idx/$total)", item, frac)
-                            }
-                        )
-                    }
+                    engine.exporter.exportProjectZipFastToFile(
+                        sourceFile = archiveFile,
+                        targetZipFile = targetFile,
+                        projectName = bundle.displayName,
+                        nodes = bundle.nodes,
+                        metadataJson = bundle.metadataJson,
+                        renderNodeContent = { n ->
+                            val summary = dexLookup.findForNode(n)
+                            engine.backendManager.reconstructNode(
+                                workspaceArchive = archiveFile,
+                                tempDexDir = tempDexDir,
+                                node = n,
+                                classSummary = summary,
+                                requestedBackend = n.recommendedBackend,
+                                projectMetaJson = bundle.metadataJson,
+                                bypassCache = true
+                            )
+                        },
+                        onProgress = { idx, total, item ->
+                            val frac = (idx.toFloat() / total.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            progress = AnalysisProgress.Working("Exporting ZIP ($idx/$total)", item, frac)
+                        }
+                    )
                 }
 
                 withContext(Dispatchers.Main) {

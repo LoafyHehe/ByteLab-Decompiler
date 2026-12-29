@@ -59,6 +59,9 @@ jobs:
           print(f"Verified {len(samples)} fixtures and compact corpus {compact['corpusVersion']}.")
           PY
 
+      - name: Run Python companion toolkit tests
+        run: python3 -m unittest python-tools/test_toolkit.py -v
+
       - name: Upload reference corpus reports
         uses: actions/upload-artifact@v4
         with:
@@ -181,6 +184,12 @@ jobs:
               "Java_com_example_core_nativecore_NativeBridge_nativeDetectMediaSignature",
               "Java_com_example_core_nativecore_NativeBridge_nativeExtractStringsAndEndpoints",
               "Java_com_example_core_nativecore_NativeBridge_nativeDecodeGodotProjectBinary",
+              "Java_com_example_core_nativecore_NativeBridge_nativeInspectArchiveEntriesLimit",
+              "Java_com_example_core_nativecore_NativeBridge_nativeBatchExtractMedia",
+              "Java_com_example_core_nativecore_NativeBridge_nativeExportZipRawCopy",
+              "Java_com_example_core_nativecore_NativeBridge_nativeCatalogGameAssets",
+              "Java_com_example_core_nativecore_NativeBridge_nativeInspectPythonPyc",
+              "Java_com_example_core_nativecore_NativeBridge_nativeDiffArchives",
           ]
           expected_abis = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86_64": 62}
           checksums = {}

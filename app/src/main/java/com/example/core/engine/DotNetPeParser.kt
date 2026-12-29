@@ -88,7 +88,15 @@ class DotNetPeParser {
         val referencedAssemblies: List<String>,
         val types: List<DotNetTypeInfo>,
         val printableStrings: List<String>,
-        val diagnostics: List<String> = emptyList()
+        val diagnostics: List<String> = emptyList(),
+        val hasCliDirectory: Boolean = false
+    )
+
+    class PreparedAssembly internal constructor(
+        val bytes: ByteArray,
+        val parsed: PeInspectionResult,
+        internal val rvaToOffset: (Int) -> Int,
+        internal val tokenResolver: TokenResolver?
     )
 
     private data class StreamSlice(val name: String, val offset: Int, val size: Int)
@@ -145,9 +153,15 @@ class DotNetPeParser {
         }
     }
 
-    fun parseBytes(bytes: ByteArray): PeInspectionResult {
+    fun parseBytes(bytes: ByteArray): PeInspectionResult =
+        parseBytesInternal(bytes, buildResolver = false).parsed
+
+    fun prepareAssembly(bytes: ByteArray): PreparedAssembly =
+        parseBytesInternal(bytes, buildResolver = true)
+
+    private fun parseBytesInternal(bytes: ByteArray, buildResolver: Boolean): PreparedAssembly {
         if (!isPeBinary(bytes)) {
-            return PeInspectionResult(
+            val res = PeInspectionResult(
                 isValidPe = false, isPe32Plus = false, isDll = false,
                 machineLabel = "Not a PE binary", subsystemLabel = "Unknown",
                 sections = emptyList(), importedDlls = emptyList(), exportedSymbols = emptyList(),
@@ -156,6 +170,7 @@ class DotNetPeParser {
                 types = emptyList(), printableStrings = emptyList(),
                 diagnostics = listOf("Missing MZ DOS signature.")
             )
+            return PreparedAssembly(bytes, res, { -1 }, null)
         }
 
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -164,7 +179,7 @@ class DotNetPeParser {
             bytes[peOff] != 'P'.code.toByte() || bytes[peOff + 1] != 'E'.code.toByte() ||
             bytes[peOff + 2] != 0.toByte() || bytes[peOff + 3] != 0.toByte()
         ) {
-            return PeInspectionResult(
+            val res = PeInspectionResult(
                 isValidPe = false, isPe32Plus = false, isDll = false,
                 machineLabel = "DOS Stub / Invalid PE", subsystemLabel = "Unknown",
                 sections = emptyList(), importedDlls = emptyList(), exportedSymbols = emptyList(),
@@ -173,6 +188,7 @@ class DotNetPeParser {
                 types = emptyList(), printableStrings = emptyList(),
                 diagnostics = listOf("Invalid PE\\0\\0 signature at offset 0x${Integer.toHexString(peOff)}.")
             )
+            return PreparedAssembly(bytes, res, { -1 }, null)
         }
 
         val machine = buf.getShort(peOff + 4).toInt() and 0xFFFF
@@ -252,7 +268,8 @@ class DotNetPeParser {
         val printable = extractPrintableStrings(bytes, minLen = 5, limit = 80)
 
         // Locate CLI Runtime Header and BSJB metadata
-        val cliOff = if (cliRva > 0 && cliSize >= 16) rvaToOffset(cliRva) else -1
+        val hasCliDirectory = cliRva > 0 && cliSize >= 16
+        val cliOff = if (hasCliDirectory) rvaToOffset(cliRva) else -1
         val metaRva = if (cliOff >= 0 && cliOff + 16 <= bytes.size) buf.getInt(cliOff + 8) else 0
         val entryPointTok = if (cliOff >= 0 && cliOff + 24 <= bytes.size) buf.getInt(cliOff + 20) else 0
         val bsjbOff = when {
@@ -263,7 +280,15 @@ class DotNetPeParser {
         }
 
         if (bsjbOff < 0 || bsjbOff + 16 > bytes.size) {
-            return PeInspectionResult(
+            val missingNotes = if (hasCliDirectory) {
+                listOf(
+                    "CLR DataDirectory[14] present (RVA=0x${Integer.toHexString(cliRva)}, " +
+                        "metaRVA=0x${Integer.toHexString(metaRva)}), but BSJB metadata was not within the ${bytes.size}-byte inspected slice."
+                )
+            } else {
+                emptyList()
+            }
+            val res = PeInspectionResult(
                 isValidPe = true,
                 isPe32Plus = isPe32Plus,
                 isDll = isDll,
@@ -280,8 +305,11 @@ class DotNetPeParser {
                 streamNames = emptyList(),
                 referencedAssemblies = emptyList(),
                 types = emptyList(),
-                printableStrings = printable
+                printableStrings = printable,
+                diagnostics = missingNotes,
+                hasCliDirectory = hasCliDirectory
             )
+            return PreparedAssembly(bytes, res, ::rvaToOffset, null)
         }
 
         return parseManagedMetadata(
@@ -297,6 +325,8 @@ class DotNetPeParser {
             exportedSymbols = exportedSymbols,
             entryPointToken = entryPointTok,
             printableStrings = printable,
+            hasCliDirectory = hasCliDirectory || metaRva > 0,
+            buildResolver = buildResolver,
             rvaToOffset = ::rvaToOffset
         )
     }
@@ -370,8 +400,10 @@ class DotNetPeParser {
         exportedSymbols: List<String>,
         entryPointToken: Int,
         printableStrings: List<String>,
+        hasCliDirectory: Boolean,
+        buildResolver: Boolean,
         rvaToOffset: (Int) -> Int
-    ): PeInspectionResult {
+    ): PreparedAssembly {
         val verLen = buf.getInt(bsjbOff + 12).coerceIn(0, 128)
         val clrVersion = if (bsjbOff + 16 + verLen <= bytes.size && verLen > 0) {
             String(bytes, bsjbOff + 16, verLen, Charsets.UTF_8).trimEnd('\u0000')
@@ -399,9 +431,10 @@ class DotNetPeParser {
         val tablesStream = streams.firstOrNull { it.name == "#~" || it.name == "#-" }
         val stringsStream = streams.firstOrNull { it.name == "#Strings" }
         val blobStream = streams.firstOrNull { it.name == "#Blob" }
+        val usStream = streams.firstOrNull { it.name == "#US" }
 
         if (tablesStream == null || tablesStream.offset < 0 || tablesStream.offset + 24 > bytes.size) {
-            return PeInspectionResult(
+            val res = PeInspectionResult(
                 isValidPe = true, isPe32Plus = isPe32Plus, isDll = isDll,
                 machineLabel = machineLabel, subsystemLabel = subsystemLabel,
                 sections = sections, importedDlls = importedDlls, exportedSymbols = exportedSymbols,
@@ -410,8 +443,10 @@ class DotNetPeParser {
                 streamNames = streams.map { it.name },
                 referencedAssemblies = emptyList(), types = emptyList(),
                 printableStrings = printableStrings,
-                diagnostics = listOf("BSJB metadata found, but #~ tables stream is missing or outside inspected slice.")
+                diagnostics = listOf("BSJB metadata found, but #~ tables stream is missing or outside inspected slice."),
+                hasCliDirectory = true
             )
+            return PreparedAssembly(bytes, res, rvaToOffset, null)
         }
 
         fun getStr(idx: Int): String {
@@ -711,7 +746,7 @@ class DotNetPeParser {
         }
 
         // Build lookup helpers attached via a tiny token map on demand during decompilation
-        return PeInspectionResult(
+        val result = PeInspectionResult(
             isValidPe = true,
             isPe32Plus = isPe32Plus,
             isDll = isDll,
@@ -728,22 +763,41 @@ class DotNetPeParser {
             streamNames = streams.map { it.name },
             referencedAssemblies = refAssemblies,
             types = types,
-            printableStrings = printableStrings
+            printableStrings = printableStrings,
+            hasCliDirectory = hasCliDirectory
         )
+
+        val resolver = if (buildResolver) {
+            buildTokenResolverFromParsed(
+                types = types,
+                rawTypeRefs = rawTypeRefs,
+                rawMemberRefs = rawMemberRefs,
+                usStream = usStream,
+                stringsStream = stringsStream,
+                getStr = ::getStr
+            )
+        } else {
+            null
+        }
+        return PreparedAssembly(bytes, result, rvaToOffset, resolver)
     }
 
     /**
      * Reconstructs a full C# class source view (with decompiled CIL method bodies)
      * directly from the PE bytes and a selected [DotNetTypeInfo].
      */
-    fun decompileTypeToCSharp(bytes: ByteArray, typeFullName: String): String {
-        val parsed = parseBytes(bytes)
+    fun decompileTypeToCSharp(bytes: ByteArray, typeFullName: String): String =
+        decompileTypeToCSharp(prepareAssembly(bytes), typeFullName)
+
+    fun decompileTypeToCSharp(prepared: PreparedAssembly, typeFullName: String): String {
+        val bytes = prepared.bytes
+        val parsed = prepared.parsed
         val type = parsed.types.firstOrNull { it.fullName == typeFullName }
             ?: parsed.types.firstOrNull { it.name == typeFullName }
             ?: return renderPeOverview(bytes, parsed, "(unknown type: $typeFullName)")
 
-        val tokenResolver = buildTokenResolver(bytes)
-        val rvaToOffset = buildRvaMapper(bytes)
+        val tokenResolver = prepared.tokenResolver ?: buildTokenResolver(bytes)
+        val rvaToOffset = prepared.rvaToOffset
 
         return buildString {
             appendLine("// ByteLab .NET CIL -> C# Decompiler")
@@ -846,15 +900,28 @@ class DotNetPeParser {
     fun renderPeOverview(bytes: ByteArray, parsed: PeInspectionResult = parseBytes(bytes), label: String = parsed.assemblyName.ifBlank { "PE Binary" }): String {
         return buildString {
             if (!parsed.isManagedDotNet) {
-                appendLine("// ByteLab Native Windows PE Inspector (Unmanaged C/C++ Binary)")
-                appendLine("// Target      : $label (${bytes.size} bytes)")
-                appendLine("// Valid PE    : ${parsed.isValidPe}")
-                appendLine("// Format      : ${if (parsed.isPe32Plus) "PE32+ (64-bit)" else "PE32 (32-bit)"} • ${parsed.machineLabel}")
-                appendLine("// Subsystem   : ${parsed.subsystemLabel}")
-                appendLine("// Type        : ${if (parsed.isDll) "Unmanaged DLL" else "Unmanaged Executable (.exe)"}")
-                appendLine()
-                appendLine("// Note: No .NET CLR (BSJB) metadata header present.")
-                appendLine("//       Native C/C++ machine code is NOT fabricated into fake C++ source.")
+                if (parsed.hasCliDirectory) {
+                    appendLine("// ByteLab .NET / Windows PE Inspector (CLR Metadata Incomplete)")
+                    appendLine("// Target      : $label (${bytes.size} bytes)")
+                    appendLine("// Valid PE    : ${parsed.isValidPe}")
+                    appendLine("// Format      : ${if (parsed.isPe32Plus) "PE32+ (64-bit)" else "PE32 (32-bit)"} • ${parsed.machineLabel}")
+                    appendLine("// Subsystem   : ${parsed.subsystemLabel}")
+                    appendLine("// Type        : ${if (parsed.isDll) ".NET / Mixed-Mode DLL" else ".NET / Mixed-Mode Executable (.exe)"}")
+                    appendLine()
+                    appendLine("// Note: PE CLR DataDirectory[14] indicates a .NET assembly, but the BSJB metadata header")
+                    appendLine("//       was outside the inspected slice or packed/obfuscated.")
+                    parsed.diagnostics.forEach { appendLine("//       $it") }
+                } else {
+                    appendLine("// ByteLab Native Windows PE Inspector (Unmanaged C/C++ Binary)")
+                    appendLine("// Target      : $label (${bytes.size} bytes)")
+                    appendLine("// Valid PE    : ${parsed.isValidPe}")
+                    appendLine("// Format      : ${if (parsed.isPe32Plus) "PE32+ (64-bit)" else "PE32 (32-bit)"} • ${parsed.machineLabel}")
+                    appendLine("// Subsystem   : ${parsed.subsystemLabel}")
+                    appendLine("// Type        : ${if (parsed.isDll) "Unmanaged DLL" else "Unmanaged Executable (.exe)"}")
+                    appendLine()
+                    appendLine("// Note: No .NET CLR (BSJB) metadata header present.")
+                    appendLine("//       Native C/C++ machine code is NOT fabricated into fake C++ source.")
+                }
             } else {
                 appendLine("// ByteLab .NET Managed Assembly Summary (PE/CLI)")
                 appendLine("// Assembly    : ${parsed.assemblyName} v${parsed.assemblyVersion}")
@@ -945,7 +1012,7 @@ class DotNetPeParser {
         }
     }
 
-    private data class TokenResolver(
+    internal class TokenResolver(
         val usOffset: Int,
         val usSize: Int,
         val stringsOffset: Int,
@@ -980,6 +1047,57 @@ class DotNetPeParser {
                 else -> "tok_0x${Integer.toHexString(token)}"
             }
         }
+    }
+
+    private fun buildTokenResolverFromParsed(
+        types: List<DotNetTypeInfo>,
+        rawTypeRefs: List<RawTypeRef>,
+        rawMemberRefs: List<RawMemberRef>,
+        usStream: StreamSlice?,
+        stringsStream: StreamSlice?,
+        getStr: (Int) -> String
+    ): TokenResolver {
+        val fieldNames = HashMap<Int, String>(types.sumOf { it.fields.size } + 16)
+        val methodNames = HashMap<Int, String>(types.sumOf { it.methods.size } + 16)
+        val typeNames = HashMap<Int, String>(types.size + rawTypeRefs.size + 16)
+        for (t in types) {
+            typeNames[t.token] = t.name
+            for (f in t.fields) fieldNames[f.token] = "${t.name}.${f.name}"
+            for (m in t.methods) methodNames[m.token] = "${t.name}.${m.name}"
+        }
+        val typeRefNames = HashMap<Int, String>(rawTypeRefs.size + 16)
+        for (i in rawTypeRefs.indices) {
+            val nm = getStr(rawTypeRefs[i].nameIdx)
+            if (nm.isNotBlank()) {
+                typeRefNames[i + 1] = nm
+                typeNames[0x01000000 or (i + 1)] = nm
+            }
+        }
+        val memberRefNames = HashMap<Int, String>(rawMemberRefs.size + 16)
+        for (i in rawMemberRefs.indices) {
+            val rm = rawMemberRefs[i]
+            val parentTag = rm.classCoded and 0x07
+            val parentRow = rm.classCoded ushr 3
+            val owner = when (parentTag) {
+                0 -> typeNames[0x02000000 or parentRow]
+                1 -> typeRefNames[parentRow]
+                else -> null
+            }
+            val mName = getStr(rm.nameIdx)
+            if (mName.isNotBlank()) {
+                memberRefNames[0x0A000000 or (i + 1)] = if (!owner.isNullOrBlank()) "$owner.$mName" else mName
+            }
+        }
+        return TokenResolver(
+            usOffset = usStream?.offset ?: -1,
+            usSize = usStream?.size ?: 0,
+            stringsOffset = stringsStream?.offset ?: -1,
+            stringsSize = stringsStream?.size ?: 0,
+            fieldNames = fieldNames,
+            methodNames = methodNames,
+            typeNames = typeNames,
+            memberRefNames = memberRefNames
+        )
     }
 
     private fun buildTokenResolver(bytes: ByteArray): TokenResolver {
@@ -1592,8 +1710,23 @@ class DotNetPeParser {
 
     private fun findBytes(haystack: ByteArray, needle: ByteArray): Int {
         if (needle.isEmpty() || haystack.size < needle.size) return -1
-        outer@ for (i in 0..haystack.size - needle.size) {
-            for (j in needle.indices) {
+        val limit = haystack.size - needle.size
+        if (needle.size == 4) {
+            val n0 = needle[0]
+            val n1 = needle[1]
+            val n2 = needle[2]
+            val n3 = needle[3]
+            for (i in 0..limit) {
+                if (haystack[i] == n0 && haystack[i + 1] == n1 && haystack[i + 2] == n2 && haystack[i + 3] == n3) {
+                    return i
+                }
+            }
+            return -1
+        }
+        val first = needle[0]
+        outer@ for (i in 0..limit) {
+            if (haystack[i] != first) continue
+            for (j in 1 until needle.size) {
                 if (haystack[i + j] != needle[j]) continue@outer
             }
             return i
@@ -1602,7 +1735,9 @@ class DotNetPeParser {
     }
 
     companion object {
-        const val MAX_PE_INSPECT_BYTES = 8 * 1024 * 1024
+        // Keep aligned with PeBinaryAnalyzer.MAX_NATIVE_PE_BYTES (48 MB) so assemblies whose
+        // BSJB CLR metadata sits past 8 MB (e.g. large .text sections) still index and decompile.
+        const val MAX_PE_INSPECT_BYTES = 48 * 1024 * 1024
         private val BSJB_MAGIC = byteArrayOf('B'.code.toByte(), 'S'.code.toByte(), 'J'.code.toByte(), 'B'.code.toByte())
 
         private fun decodeCompressedUInt(bytes: ByteArray, pos: Int): Pair<Int, Int> {

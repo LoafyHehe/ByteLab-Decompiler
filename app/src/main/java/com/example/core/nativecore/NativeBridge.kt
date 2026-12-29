@@ -76,6 +76,24 @@ object NativeBridge {
     @JvmStatic
     external fun nativeDecodeGodotProjectBinary(path: String): String?
 
+    @JvmStatic
+    external fun nativeInspectArchiveEntriesLimit(path: String, maxEntries: Int): String?
+
+    @JvmStatic
+    external fun nativeBatchExtractMedia(zipPath: String, destDir: String, filter: String, maxFiles: Int): String?
+
+    @JvmStatic
+    external fun nativeExportZipRawCopy(sourceZip: String, outZip: String, manifestJson: String): String?
+
+    @JvmStatic
+    external fun nativeCatalogGameAssets(zipPath: String, maxEntries: Int): String?
+
+    @JvmStatic
+    external fun nativeInspectPythonPyc(path: String): String?
+
+    @JvmStatic
+    external fun nativeDiffArchives(leftZip: String, rightZip: String): String?
+
     fun scanFileForSentinel(path: String, marker: String): Boolean? = invokeNative("sentinel") {
         nativeScanFileForSentinel(path, marker)
     }
@@ -151,6 +169,38 @@ object NativeBridge {
 
     fun decodeGodotProjectBinaryJson(path: String): String? = invokeNative("godot_project_binary") {
         nativeDecodeGodotProjectBinary(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun inspectArchiveEntriesLimitJson(path: String, maxEntries: Int = 20_000): String? =
+        invokeNative("archive_limit") {
+            nativeInspectArchiveEntriesLimit(path, maxEntries)?.takeIf { it.isNotBlank() }
+        }
+
+    fun batchExtractMediaJson(
+        zipPath: String,
+        destDir: String,
+        filter: String = "ALL_MEDIA",
+        maxFiles: Int = 20_000
+    ): String? = invokeNative("batch_extract") {
+        nativeBatchExtractMedia(zipPath, destDir, filter, maxFiles)?.takeIf { it.isNotBlank() }
+    }
+
+    fun exportZipRawCopyJson(sourceZip: String, outZip: String, manifestJson: String): String? =
+        invokeNative("export_raw_copy") {
+            nativeExportZipRawCopy(sourceZip, outZip, manifestJson)?.takeIf { it.isNotBlank() }
+        }
+
+    fun catalogGameAssetsJson(zipPath: String, maxEntries: Int = 20_000): String? =
+        invokeNative("game_assets") {
+            nativeCatalogGameAssets(zipPath, maxEntries)?.takeIf { it.isNotBlank() }
+        }
+
+    fun inspectPythonPycJson(path: String): String? = invokeNative("python_pyc") {
+        nativeInspectPythonPyc(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun diffArchivesJson(leftZip: String, rightZip: String): String? = invokeNative("archive_diff") {
+        nativeDiffArchives(leftZip, rightZip)?.takeIf { it.isNotBlank() }
     }
 
     /**

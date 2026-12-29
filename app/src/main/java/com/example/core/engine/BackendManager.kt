@@ -159,6 +159,7 @@ class BackendManager(
     fun releaseIdleHandles() {
         javaBackend.releaseDecompiler()
         dexParser.releaseCachedDex()
+        DotNetBackend.clearAssemblyCache()
     }
 
     private fun renderRawOrMetadata(

@@ -1,5 +1,13 @@
 package com.example.core.engine
 
+import com.example.core.nativecore.NativeBridge
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.OutputStream
@@ -8,12 +16,32 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Streams a reconstructed developer project archive directly into an OutputStream
- * using bounded buffers so full project export never accumulates the ZIP in RAM.
+ * High-throughput streaming project ZIP exporter.
+ *
+ * Optimizations:
+ * 1. Checks archive magic ONCE and opens a single reusable [StreamingArchiveReader.ZipSession]
+ *    for the entire export instead of re-parsing the APK central directory per asset.
+ * 2. When exporting to a real file path with Rust available ([exportProjectZipFastToFile]),
+ *    raw APK assets/native libs/`.pck`/`.sparsepck` transfer via `zip::ZipWriter::raw_copy_file_rename`
+ *    with ZERO decompression and ZERO recompression.
+ * 3. Uses 128 KB buffered streams and fast deflate (level 1).
  */
 class StreamingProjectExporter(
     private val archiveReader: StreamingArchiveReader
 ) {
+
+    @kotlinx.serialization.Serializable
+    private data class NativeRawCopy(val src: String, val dst: String)
+
+    @kotlinx.serialization.Serializable
+    private data class NativeExtraFile(val dst: String, val file_path: String, val store: Boolean = false)
+
+    @kotlinx.serialization.Serializable
+    private data class NativeExportManifest(
+        val raw_copies: List<NativeRawCopy>,
+        val extra_files: List<NativeExtraFile>
+    )
+
     suspend fun exportProjectZip(
         sourceFile: File,
         projectName: String,
@@ -35,22 +63,136 @@ class StreamingProjectExporter(
         val total = exportable.size.coerceAtLeast(1)
         val usedPaths = HashSet<String>(exportable.size + 4)
 
-        ZipOutputStream(BufferedOutputStream(outputStream, STREAM_BUF)).use { zipOut ->
-            zipOut.setLevel(Deflater.BEST_SPEED)
+        val sourceIsZip = archiveReader.isZipArchive(sourceFile)
+        val zipSession = if (sourceIsZip) runCatching { archiveReader.openZipSession(sourceFile) }.getOrNull() else null
 
-            // 1. Write ByteLab provenance manifest & metadata
-            val readme = buildProvenanceReadme(
-                projectName = projectName,
-                allCandidates = prioritized,
-                exportedSubset = exportable,
-                wasTruncated = wasTruncated,
-                maxEntries = maxEntries.coerceAtLeast(1)
+        try {
+            ZipOutputStream(BufferedOutputStream(outputStream, STREAM_BUF)).use { zipOut ->
+                zipOut.setLevel(Deflater.BEST_SPEED)
+
+                // 1. Write ByteLab provenance manifest & metadata
+                val readme = buildProvenanceReadme(
+                    projectName = projectName,
+                    allCandidates = prioritized,
+                    exportedSubset = exportable,
+                    wasTruncated = wasTruncated,
+                    maxEntries = maxEntries.coerceAtLeast(1)
+                )
+                usedPaths.add("BYTELAB_RECONSTRUCTION_REPORT.md")
+                totalBytesOut += writeTextEntry(zipOut, "BYTELAB_RECONSTRUCTION_REPORT.md", readme)
+                usedPaths.add("bytelab_metadata.json")
+                totalBytesOut += writeTextEntry(zipOut, "bytelab_metadata.json", metadataJson)
+                exportedFiles += 2
+
+                var lastProgressMs = 0L
+                for ((index, node) in exportable.withIndex()) {
+                    val safePath = archiveReader.sanitizeZipPath(node.virtualPath) ?: continue
+                    val step = index + 1
+                    val nowMs = System.currentTimeMillis()
+                    if (index == 0 || step == total || step % PROGRESS_INTERVAL_COUNT == 0 || nowMs - lastProgressMs >= PROGRESS_INTERVAL_MS) {
+                        lastProgressMs = nowMs
+                        onProgress(step, total, node.displayName)
+                    }
+
+                    runCatching {
+                        val canStreamRaw = zipSession != null &&
+                            node.rawArchivePath != null &&
+                            isRawStreamKind(node.kind) &&
+                            node.sizeBytes <= MAX_STREAM_ASSET_BYTES
+
+                        if (canStreamRaw) {
+                            val uniquePath = deduplicateZipPath(safePath, usedPaths)
+                            val entry = ZipEntry(uniquePath)
+                            zipOut.putNextEntry(entry)
+                            val copied = zipSession.copyEntryToStreamBounded(
+                                node.rawArchivePath,
+                                zipOut,
+                                MAX_STREAM_ASSET_BYTES
+                            )
+                            zipOut.closeEntry()
+                            totalBytesOut += copied
+                            exportedFiles++
+                        } else {
+                            val rendered = renderNodeContent(node)
+                            val resolvedPath = resolveExportPath(safePath, rendered)
+                            val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
+                            totalBytesOut += writeTextEntry(zipOut, uniquePath, rendered.content)
+                            exportedFiles++
+                        }
+                    }.onFailure {
+                        skippedFiles++
+                    }
+                }
+            }
+        } finally {
+            zipSession?.close()
+        }
+
+        return ExportSummary(
+            exportedFiles = exportedFiles,
+            skippedFiles = skippedFiles,
+            approxBytesWritten = totalBytesOut,
+            totalCandidates = totalCandidates,
+            wasTruncated = wasTruncated
+        )
+    }
+
+    /**
+     * Zero-recompression file-to-file ZIP exporter backed by Rust (`raw_copy_file_rename`).
+     * Falls back seamlessly to the optimized single-session Kotlin [exportProjectZip] if
+     * `libbytelab_core` is unavailable or fails.
+     */
+    suspend fun exportProjectZipFastToFile(
+        sourceFile: File,
+        targetZipFile: File,
+        projectName: String,
+        nodes: List<ReconstructedNode>,
+        metadataJson: String,
+        renderNodeContent: suspend (ReconstructedNode) -> ReconstructionOutput,
+        onProgress: (Int, Int, String) -> Unit,
+        maxEntries: Int = MAX_EXPORT_ENTRIES
+    ): ExportSummary {
+        targetZipFile.parentFile?.mkdirs()
+        if (!NativeBridge.isAvailable || !archiveReader.isZipArchive(sourceFile)) {
+            targetZipFile.outputStream().use { out ->
+                return exportProjectZip(
+                    sourceFile, projectName, nodes, metadataJson, out, renderNodeContent, onProgress, maxEntries
+                )
+            }
+        }
+
+        val prioritized = prioritizeExportNodes(nodes, metadataJson)
+        val totalCandidates = prioritized.size
+        val exportable = prioritized.take(maxEntries.coerceAtLeast(1))
+        val wasTruncated = totalCandidates > exportable.size
+        val total = exportable.size.coerceAtLeast(1)
+        val usedPaths = HashSet<String>(exportable.size + 4)
+
+        val stageDir = File(targetZipFile.parentFile ?: File("."), ".bytelab_stage_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val rawCopies = ArrayList<NativeRawCopy>()
+            val extraFiles = ArrayList<NativeExtraFile>()
+            var stageIndex = 0
+            var skipped = 0
+
+            val readmeFile = File(stageDir, "f_${stageIndex++}.tmp")
+            readmeFile.writeText(
+                buildProvenanceReadme(
+                    projectName = projectName,
+                    allCandidates = prioritized,
+                    exportedSubset = exportable,
+                    wasTruncated = wasTruncated,
+                    maxEntries = maxEntries.coerceAtLeast(1)
+                ),
+                Charsets.UTF_8
             )
             usedPaths.add("BYTELAB_RECONSTRUCTION_REPORT.md")
-            totalBytesOut += writeTextEntry(zipOut, "BYTELAB_RECONSTRUCTION_REPORT.md", readme)
+            extraFiles.add(NativeExtraFile("BYTELAB_RECONSTRUCTION_REPORT.md", readmeFile.absolutePath))
+
+            val metaFile = File(stageDir, "f_${stageIndex++}.tmp")
+            metaFile.writeText(metadataJson, Charsets.UTF_8)
             usedPaths.add("bytelab_metadata.json")
-            totalBytesOut += writeTextEntry(zipOut, "bytelab_metadata.json", metadataJson)
-            exportedFiles += 2
+            extraFiles.add(NativeExtraFile("bytelab_metadata.json", metaFile.absolutePath))
 
             var lastProgressMs = 0L
             for ((index, node) in exportable.withIndex()) {
@@ -62,52 +204,66 @@ class StreamingProjectExporter(
                     onProgress(step, total, node.displayName)
                 }
 
-                runCatching {
-                    when {
-                        // Raw assets/native libs stream directly without holding bytes in RAM
-                        node.rawArchivePath != null &&
-                            (node.kind == NodeKind.ASSET || node.kind == NodeKind.NATIVE_LIB ||
-                                node.kind == NodeKind.FLUTTER_AOT || node.kind == NodeKind.GODOT_PCK ||
-                                node.kind == NodeKind.RESOURCE_TABLE) &&
-                            node.sizeBytes <= MAX_STREAM_ASSET_BYTES &&
-                            archiveReader.isZipArchive(sourceFile) -> {
-                            val uniquePath = deduplicateZipPath(safePath, usedPaths)
-                            val entry = ZipEntry(uniquePath)
-                            zipOut.putNextEntry(entry)
-                            val copied = archiveReader.copyEntryToStreamBounded(
-                                sourceFile,
-                                node.rawArchivePath,
-                                zipOut,
-                                MAX_STREAM_ASSET_BYTES
-                            )
-                            zipOut.closeEntry()
-                            totalBytesOut += copied
-                            exportedFiles++
-                        }
-
-                        // Reconstructed code/XML/metadata renders lazily one class at a time
-                        else -> {
-                            val rendered = renderNodeContent(node)
-                            val resolvedPath = resolveExportPath(safePath, rendered)
-                            val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
-                            totalBytesOut += writeTextEntry(zipOut, uniquePath, rendered.content)
-                            exportedFiles++
-                        }
+                if (node.rawArchivePath != null &&
+                    isRawStreamKind(node.kind) &&
+                    node.sizeBytes <= MAX_STREAM_ASSET_BYTES
+                ) {
+                    val uniquePath = deduplicateZipPath(safePath, usedPaths)
+                    rawCopies.add(NativeRawCopy(src = node.rawArchivePath, dst = uniquePath))
+                } else {
+                    runCatching {
+                        val rendered = renderNodeContent(node)
+                        val resolvedPath = resolveExportPath(safePath, rendered)
+                        val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
+                        val tmp = File(stageDir, "f_${stageIndex++}.tmp")
+                        tmp.writeText(rendered.content, Charsets.UTF_8)
+                        extraFiles.add(NativeExtraFile(uniquePath, tmp.absolutePath))
+                    }.onFailure {
+                        skipped++
                     }
-                }.onFailure {
-                    skippedFiles++
                 }
             }
+
+            onProgress(total, total, "Packing ZIP natively (Rust raw copy)…")
+            val manifestJson = Json.encodeToString(NativeExportManifest(rawCopies, extraFiles))
+            val nativeRaw = NativeBridge.exportZipRawCopyJson(sourceFile.absolutePath, targetZipFile.absolutePath, manifestJson)
+            if (nativeRaw != null) {
+                val parsed = runCatching {
+                    val obj = Json.parseToJsonElement(nativeRaw).jsonObject
+                    if (obj["ok"]?.jsonPrimitive?.booleanOrNull == true) {
+                        val copied = obj["raw_copied_count"]?.jsonPrimitive?.intOrNull ?: 0
+                        val extras = obj["extra_written_count"]?.jsonPrimitive?.intOrNull ?: 0
+                        val nativeSkipped = obj["skipped_count"]?.jsonPrimitive?.intOrNull ?: 0
+                        val bytes = obj["bytes_written"]?.jsonPrimitive?.longOrNull ?: 0L
+                        ExportSummary(
+                            exportedFiles = copied + extras,
+                            skippedFiles = skipped + nativeSkipped,
+                            approxBytesWritten = bytes,
+                            totalCandidates = totalCandidates,
+                            wasTruncated = wasTruncated
+                        )
+                    } else null
+                }.getOrNull()
+                if (parsed != null) return parsed
+            }
+        } finally {
+            runCatching { stageDir.deleteRecursively() }
         }
 
-        return ExportSummary(
-            exportedFiles = exportedFiles,
-            skippedFiles = skippedFiles,
-            approxBytesWritten = totalBytesOut,
-            totalCandidates = totalCandidates,
-            wasTruncated = wasTruncated
-        )
+        // Safe fallback to single-session JVM streaming export
+        targetZipFile.outputStream().use { out ->
+            return exportProjectZip(
+                sourceFile, projectName, nodes, metadataJson, out, renderNodeContent, onProgress, maxEntries
+            )
+        }
     }
+
+    private fun isRawStreamKind(kind: NodeKind): Boolean =
+        kind == NodeKind.ASSET ||
+            kind == NodeKind.NATIVE_LIB ||
+            kind == NodeKind.FLUTTER_AOT ||
+            kind == NodeKind.GODOT_PCK ||
+            kind == NodeKind.RESOURCE_TABLE
 
     private fun writeTextEntry(zipOut: ZipOutputStream, path: String, content: String): Long {
         val entry = ZipEntry(path)
@@ -175,17 +331,13 @@ class StreamingProjectExporter(
     )
 
     companion object {
-        private const val STREAM_BUF = 64 * 1024
+        private const val STREAM_BUF = 128 * 1024
         private const val PROGRESS_INTERVAL_COUNT = 25
         private const val PROGRESS_INTERVAL_MS = 120L
         const val MAX_EXPORT_ENTRIES = 3000
         private const val MAX_STREAM_ASSET_BYTES = 16L * 1024L * 1024L
         private val PACKAGE_JSON_REGEX = Regex(""""packageName"\s*:\s*"([^"]+)"""")
 
-        /**
-         * Pre-indexed O(1) lookup for matching [ReconstructedNode] items back to their
-         * [DexClassSummary] during bulk export without per-file SQLite or linear scans.
-         */
         class DexClassLookup(
             private val byBinaryName: Map<String, DexClassSummary>,
             private val bySimpleName: Map<String, DexClassSummary>
@@ -228,10 +380,6 @@ class StreamingProjectExporter(
             .removeSuffix(".java")
             .replace('/', '.')
 
-        /**
-         * Ensures the exported archive filename extension matches the actual backend output
-         * so Smali disassembly is never written into a `.java` or `.kt.meta` file.
-         */
         fun resolveExportPath(safePath: String, rendered: ReconstructionOutput): String {
             val isSmali = rendered.backend == BackendType.SMALI ||
                 rendered.content.trimStart().startsWith("# ByteLab SmaliBackend")
@@ -252,11 +400,6 @@ class StreamingProjectExporter(
             return safePath
         }
 
-        /**
-         * Orders non-folder export candidates so manifests, original source, resources,
-         * and the app's own package are exported before R8-obfuscated short packages
-         * (e.g. `a/`, `ax/`, `b0/`) and library/framework classes.
-         */
         fun prioritizeExportNodes(
             nodes: List<ReconstructedNode>,
             metadataJson: String
@@ -343,7 +486,6 @@ class StreamingProjectExporter(
             if (pkg.isBlank()) return true
             val segments = pkg.split('.').filter { it.isNotBlank() }
             if (segments.isEmpty()) return true
-            // Packages like "a", "ax.a", "b0.c", "d1" are almost always R8-renamed helpers
             return segments.all { it.length <= 2 }
         }
     }

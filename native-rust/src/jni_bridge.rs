@@ -3,8 +3,8 @@ use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::{
-    archive, arsc, axml, dex, diagnostics, entropy, godot, integrity, media, scanner, sentinel,
-    strings, triage,
+    archive, arsc, axml, dex, diagnostics, diff, entropy, godot, integrity, media, python, scanner,
+    sentinel, strings, triage,
 };
 
 #[no_mangle]
@@ -325,6 +325,148 @@ pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeDecod
         Err(_) => return std::ptr::null_mut(),
     };
     let json = serde_json::to_string(&godot::decode_project_binary_file(&p)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectArchiveEntriesLimit(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    max_entries: jint,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let cap = if max_entries > 0 {
+        max_entries as usize
+    } else {
+        20_000
+    };
+    let json =
+        serde_json::to_string(&archive::inspect_archive_with_limit(&p, cap)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeBatchExtractMedia(
+    mut env: JNIEnv,
+    _class: JClass,
+    zip_path: JString,
+    dest_dir: JString,
+    filter: JString,
+    max_files: jint,
+) -> jstring {
+    let zp: String = match env.get_string(&zip_path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let dd: String = match env.get_string(&dest_dir) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let flt: String = match env.get_string(&filter) {
+        Ok(s) => s.into(),
+        Err(_) => "ALL_MEDIA".to_string(),
+    };
+    let cap = if max_files > 0 {
+        max_files as usize
+    } else {
+        20_000
+    };
+    let json = serde_json::to_string(&archive::batch_extract_media(&zp, &dd, &flt, cap))
+        .unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeExportZipRawCopy(
+    mut env: JNIEnv,
+    _class: JClass,
+    source_zip: JString,
+    out_zip: JString,
+    manifest_json: JString,
+) -> jstring {
+    let src: String = match env.get_string(&source_zip) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let dst: String = match env.get_string(&out_zip) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let man: String = match env.get_string(&manifest_json) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&archive::export_zip_with_raw_copy(&src, &dst, &man))
+        .unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeCatalogGameAssets(
+    mut env: JNIEnv,
+    _class: JClass,
+    zip_path: JString,
+    max_entries: jint,
+) -> jstring {
+    let zp: String = match env.get_string(&zip_path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let cap = if max_entries > 0 {
+        max_entries as usize
+    } else {
+        20_000
+    };
+    let json = serde_json::to_string(&archive::catalog_game_assets(&zp, cap)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectPythonPyc(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&python::inspect_pyc_file(&p)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeDiffArchives(
+    mut env: JNIEnv,
+    _class: JClass,
+    left_zip: JString,
+    right_zip: JString,
+) -> jstring {
+    let l: String = match env.get_string(&left_zip) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let r: String = match env.get_string(&right_zip) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&diff::diff_archives(&l, &r)).unwrap_or_default();
     env.new_string(json)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())

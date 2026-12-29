@@ -1,5 +1,13 @@
 package com.example.core.engine
 
+import com.example.core.nativecore.NativeBridge
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -44,6 +52,39 @@ object GameAssetInspector {
     fun inspectArchive(archiveFile: File): GameAssetCatalog {
         if (!archiveFile.exists() || !StreamingArchiveReader().isZipArchive(archiveFile)) {
             return GameAssetCatalog("Standalone Binary", emptyList(), 0, 0, 0, 0)
+        }
+        if (NativeBridge.isAvailable) {
+            val raw = NativeBridge.catalogGameAssetsJson(archiveFile.absolutePath, 20_000)
+            if (raw != null) {
+                val parsed = runCatching {
+                    val obj = Json.parseToJsonElement(raw).jsonObject
+                    if (obj["ok"]?.jsonPrimitive?.booleanOrNull == true) {
+                        val arr = obj["entries"]?.jsonArray ?: return@runCatching null
+                        val entries = arr.mapNotNull { el ->
+                            val item = el.jsonObject
+                            val kindName = item["kind"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                            val kind = runCatching { AssetKind.valueOf(kindName) }.getOrNull() ?: return@mapNotNull null
+                            GameAssetEntry(
+                                archivePath = item["archive_path"]?.jsonPrimitive?.content ?: return@mapNotNull null,
+                                displayName = item["display_name"]?.jsonPrimitive?.content ?: "",
+                                kind = kind,
+                                sizeBytes = item["size_bytes"]?.jsonPrimitive?.longOrNull ?: 0L,
+                                previewDetail = item["preview_detail"]?.jsonPrimitive?.content ?: ""
+                            )
+                        }.sortedBy { it.kind.ordinal }
+                        GameAssetCatalog(
+                            engineLabel = obj["engine_label"]?.jsonPrimitive?.content ?: "App Assets & Media",
+                            entries = entries,
+                            textureCount = obj["texture_count"]?.jsonPrimitive?.intOrNull ?: 0,
+                            audioCount = obj["audio_count"]?.jsonPrimitive?.intOrNull ?: 0,
+                            shaderCount = obj["shader_count"]?.jsonPrimitive?.intOrNull ?: 0,
+                            bundleCount = obj["bundle_count"]?.jsonPrimitive?.intOrNull ?: 0,
+                            unityVersion = obj["unity_version"]?.jsonPrimitive?.content
+                        )
+                    } else null
+                }.getOrNull()
+                if (parsed != null) return parsed
+            }
         }
         val items = ArrayList<GameAssetEntry>()
         var hasUnity = false

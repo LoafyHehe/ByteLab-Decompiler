@@ -1,6 +1,6 @@
 use bytelab_core::{
-    archive, arsc, axml, dex, diagnostics, entropy, godot, integrity, media, scanner, strings,
-    triage,
+    archive, arsc, axml, dex, diagnostics, diff, entropy, godot, integrity, media, python, scanner,
+    strings, triage,
 };
 use std::env;
 use std::fs;
@@ -23,6 +23,11 @@ fn print_usage() {
          \x20 bytelab-cli godot-gdc <file>           Inspect compiled .gdc GDScript bytecode as JSON\n\
          \x20 bytelab-cli godot-project-binary <f>   Decode project.binary (ECFG) into project.godot\n\
          \x20 bytelab-cli archive <file>             Inspect ZIP/APK/JAR/IPA archive entries as JSON\n\
+         \x20 bytelab-cli batch-extract <zip> <out>  Single-pass hex-detected media extraction as JSON\n\
+         \x20 bytelab-cli export-raw-copy <src> <out> <manifest.json>  Zero-recompression ZIP export\n\
+         \x20 bytelab-cli game-assets <zip>          Fast Unity/Godot/Unreal asset catalog as JSON\n\
+         \x20 bytelab-cli pyc <file.pyc>             Inspect & disassemble CPython bytecode as JSON\n\
+         \x20 bytelab-cli diff <old.apk> <new.apk>   Zero-decompression APK/ZIP diff as JSON\n\
          \x20 bytelab-cli dex <file>                 Inspect Android DEX header as JSON\n\
          \x20 bytelab-cli axml <file>                Inspect binary Android XML header as JSON\n\
          \x20 bytelab-cli arsc <file>                Inspect Android resources.arsc header as JSON\n\
@@ -205,6 +210,72 @@ fn main() {
         "godot-project-binary" => {
             let path = require_path(&args, "godot-project-binary");
             let report = godot::decode_project_binary_file(path);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "batch-extract" => {
+            let path = require_path(&args, "batch-extract");
+            if args.len() < 4 {
+                eprintln!("error: missing <dest_dir> argument for 'batch-extract'");
+                print_usage();
+                process::exit(2);
+            }
+            let filter = args.get(4).map(|s| s.as_str()).unwrap_or("ALL_MEDIA");
+            let report = archive::batch_extract_media(path, &args[3], filter, 20_000);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "export-raw-copy" => {
+            let src = require_path(&args, "export-raw-copy");
+            if args.len() < 5 {
+                eprintln!("error: usage: bytelab-cli export-raw-copy <src_zip> <out_zip> <manifest.json>");
+                process::exit(2);
+            }
+            let manifest = match fs::read_to_string(&args[4]) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("error: failed to read manifest: {e}");
+                    process::exit(1);
+                }
+            };
+            let report = archive::export_zip_with_raw_copy(src, &args[3], &manifest);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "game-assets" => {
+            let path = require_path(&args, "game-assets");
+            let report = archive::catalog_game_assets(path, 20_000);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "pyc" => {
+            let path = require_path(&args, "pyc");
+            let report = python::inspect_pyc_file(path);
+            let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
+            println!("{out}");
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "diff" => {
+            let left = require_path(&args, "diff");
+            if args.len() < 4 {
+                eprintln!("error: missing <right_zip> argument for 'diff'");
+                process::exit(2);
+            }
+            let report = diff::diff_archives(left, &args[3]);
             let out = serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string());
             println!("{out}");
             if !report.ok {

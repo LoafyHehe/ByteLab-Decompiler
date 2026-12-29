@@ -669,4 +669,70 @@ class StreamingProjectExporterTest {
         assertTrue("Expected empty if-else folded to !=:\n$java", java.contains("!= (secs ^ 3)) {"))
         assertFalse("Should not leave empty '} else {':\n$java", java.contains("} else {"))
     }
+
+    @Test
+    fun fastStreamingExportAndSinglePassBatchExtractorWork() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bytelab_fast_export_test").toFile()
+        try {
+            val apk = File(dir, "sample.apk")
+            val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4)
+            java.util.zip.ZipOutputStream(apk.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("res/hero.png.import"))
+                zos.write(pngBytes)
+                zos.closeEntry()
+                zos.putNextEntry(java.util.zip.ZipEntry("assets/note.txt"))
+                zos.write("hello".toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+
+            val reader = StreamingArchiveReader()
+            reader.openZipSession(apk).use { session ->
+                assertTrue(session.hasEntry("res/hero.png.import"))
+                val baos = ByteArrayOutputStream()
+                val copied = session.copyEntryToStreamBounded("res/hero.png.import", baos)
+                assertEquals(pngBytes.size.toLong(), copied)
+                assertTrue(baos.toByteArray().contentEquals(pngBytes))
+            }
+
+            val outZip = File(dir, "exported.zip")
+            val nodes = listOf(
+                node("Assets/hero.png", kind = NodeKind.ASSET).copy(
+                    rawArchivePath = "res/hero.png.import",
+                    sizeBytes = pngBytes.size.toLong()
+                ),
+                node("App Source/com/example/Main.java", kind = NodeKind.DEX_CLASS)
+            )
+            val summary = StreamingProjectExporter(reader).exportProjectZipFastToFile(
+                sourceFile = apk,
+                targetZipFile = outZip,
+                projectName = "FastTest",
+                nodes = nodes,
+                metadataJson = """{"packageName":"com.example"}""",
+                renderNodeContent = { n ->
+                    ReconstructionOutput(
+                        backend = BackendType.JAVA,
+                        title = n.displayName,
+                        virtualPath = n.virtualPath,
+                        content = "class Main {}",
+                        provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                        confidence = 0.85f
+                    )
+                },
+                onProgress = { _, _, _ -> }
+            )
+            assertEquals(4, summary.exportedFiles)
+            assertTrue(outZip.exists() && outZip.length() > 0L)
+
+            val batchDir = File(dir, "media_out")
+            val batchRes = com.example.core.engine.BatchAssetExtractor.extractFromArchive(
+                archiveFile = apk,
+                outputDir = batchDir,
+                filter = com.example.core.engine.BatchAssetExtractor.ExtractFilter.IMAGES
+            )
+            assertEquals(1, batchRes.extractedCount)
+            assertTrue(batchDir.walkTopDown().any { it.isFile && it.name == "hero.png" })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

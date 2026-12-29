@@ -9,6 +9,12 @@ import com.example.core.engine.ReconstructionOutput
 import com.example.core.engine.ResourceManager
 import com.example.core.engine.SourceProvenance
 import com.example.core.engine.StreamingArchiveReader
+import com.example.core.nativecore.NativeBridge
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 
 /**
@@ -70,6 +76,29 @@ class PythonBackend(
             }
         }
 
+        val rustSummaryNote: String? = if (!archiveReader.isZipArchive(workspaceArchive) && NativeBridge.isAvailable && workspaceArchive.isFile) {
+            NativeBridge.inspectPythonPycJson(workspaceArchive.absolutePath)?.let { raw ->
+                runCatching {
+                    val obj = Json.parseToJsonElement(raw).jsonObject
+                    if (obj["is_valid_pyc"]?.jsonPrimitive?.booleanOrNull == true) {
+                        val ver = obj["python_version"]?.jsonPrimitive?.content ?: "Python"
+                        val codes = obj["code_object_count"]?.jsonPrimitive?.intOrNull ?: 0
+                        "Rust native .pyc engine verified $ver ($codes code objects)."
+                    } else null
+                }.getOrNull()
+            }
+        } else null
+
+        val notes = ArrayList<String>(2)
+        notes.add(
+            if (parsed.isValidPyc) {
+                "Detected ${parsed.pythonVersion} (magic ${parsed.magicNumber}); decompiled CPython marshal code objects."
+            } else {
+                "Python bytecode header parsed (${parsed.pythonVersion}); marshal payload incomplete."
+            }
+        )
+        rustSummaryNote?.let { notes.add(it) }
+
         return ReconstructionOutput(
             backend = type,
             title = node.displayName,
@@ -77,13 +106,7 @@ class PythonBackend(
             content = content,
             provenance = if (parsed.isValidPyc) SourceProvenance.DECOMPILED_REPRESENTATION else SourceProvenance.GENERATED_APPROXIMATION,
             confidence = if (parsed.isValidPyc) 0.87f else 0.40f,
-            metadataNotes = listOf(
-                if (parsed.isValidPyc) {
-                    "Detected ${parsed.pythonVersion} (magic ${parsed.magicNumber}); decompiled CPython marshal code objects."
-                } else {
-                    "Python bytecode header parsed (${parsed.pythonVersion}); marshal payload incomplete."
-                }
-            ),
+            metadataNotes = notes,
             availableBackends = listOf(BackendType.PYTHON, BackendType.RAW_INFO),
             durationMs = System.currentTimeMillis() - startMs,
             peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L),

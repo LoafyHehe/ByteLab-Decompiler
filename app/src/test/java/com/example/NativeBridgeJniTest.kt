@@ -284,4 +284,72 @@ class NativeBridgeJniTest {
             )
         )
     }
+
+    @Test
+    fun `native fast zip export batch media game catalog pyc and diff engines execute end to end`() {
+        val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0)
+        val leftApk = temp.newFile("left_fast.apk")
+        ZipOutputStream(leftApk.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("res/hero.png.import"))
+            zos.write(pngBytes)
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("assets/data.txt"))
+            zos.write("v1".toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        val rightApk = temp.newFile("right_fast.apk")
+        ZipOutputStream(rightApk.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry("res/hero.png.import"))
+            zos.write(pngBytes)
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("assets/data.txt"))
+            zos.write("v2_updated".toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("assets/new_file.txt"))
+            zos.write("hello".toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+
+        val listJson = NativeBridge.inspectArchiveEntriesLimitJson(rightApk.absolutePath, 1000)
+        assertNotNull(listJson)
+        assertTrue(listJson!!.contains("\"ok\":true"))
+        assertTrue(listJson.contains("\"entry_count\":3"))
+
+        val mediaOut = temp.newFolder("native_media")
+        val batchJson = NativeBridge.batchExtractMediaJson(leftApk.absolutePath, mediaOut.absolutePath, "IMAGES", 50)
+        assertNotNull(batchJson)
+        assertTrue(batchJson!!.contains("\"extracted_count\":1"))
+
+        val extraTxt = temp.newFile("extra_readme.md").apply { writeText("# Exported") }
+        val outZip = java.io.File(temp.root, "fast_out.zip")
+        val escapedExtra = extraTxt.absolutePath.replace("\\", "\\\\")
+        val manifest = """{"raw_copies":[{"src":"res/hero.png.import","dst":"Assets/hero.png"}],"extra_files":[{"dst":"README.md","file_path":"$escapedExtra"}]}"""
+        val exportJson = NativeBridge.exportZipRawCopyJson(leftApk.absolutePath, outZip.absolutePath, manifest)
+        assertNotNull(exportJson)
+        assertTrue(exportJson!!.contains("\"raw_copied_count\":1"))
+        assertTrue(exportJson.contains("\"extra_written_count\":1"))
+        assertTrue(outZip.exists() && outZip.length() > 0L)
+
+        val catalogJson = NativeBridge.catalogGameAssetsJson(leftApk.absolutePath, 500)
+        assertNotNull(catalogJson)
+        assertTrue(catalogJson!!.contains("\"texture_count\":1"))
+
+        val pycHdr = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(3495).put(0x0D).put(0x0A).putInt(0).putInt(0).putInt(0).array()
+        val pycFile = temp.newFile("sample.pyc").apply { writeBytes(pycHdr) }
+        val pycJson = NativeBridge.inspectPythonPycJson(pycFile.absolutePath)
+        assertNotNull(pycJson)
+        assertTrue(pycJson!!.contains("Python 3.11"))
+
+        val diffJson = NativeBridge.diffArchivesJson(leftApk.absolutePath, rightApk.absolutePath)
+        assertNotNull(diffJson)
+        assertTrue(diffJson!!.contains("\"unchanged_count\":1"))
+
+        val ops = NativeBridge.executedNativeOperations()
+        assertTrue(
+            ops.containsAll(
+                setOf("archive_limit", "batch_extract", "export_raw_copy", "game_assets", "python_pyc", "archive_diff")
+            )
+        )
+    }
 }

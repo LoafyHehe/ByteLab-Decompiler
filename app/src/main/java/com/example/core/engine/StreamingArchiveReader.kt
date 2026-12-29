@@ -5,12 +5,14 @@ import android.net.Uri
 import com.example.core.nativecore.NativeBridge
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -18,16 +20,66 @@ import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 
 /**
- * Ultra-low-memory streaming archive inspector with strict ZIP-bomb, path traversal,
- * and bounded decompression protections. Never trusts archive header sizes blindly.
+ * Low-memory, high-throughput streaming archive inspector with strict ZIP-bomb,
+ * path traversal, and bounded decompression protections.
+ *
+ * Uses 128 KB streaming buffers, Rust central-directory parsing up to 20,000 entries,
+ * and reusable [ZipSession] handles so bulk export/extraction never re-parses the
+ * ZIP central directory per entry.
  */
 class StreamingArchiveReader {
 
     /**
-     * Copies a SAF content URI to an app-private workspace file using a bounded 8 KB buffer,
+     * Reusable open [ZipFile] session backed by a single 128 KB transfer buffer.
+     * Prevents O(N^2) central-directory re-parsing during bulk export or batch reads.
+     */
+    class ZipSession internal constructor(
+        private val zip: ZipFile,
+        private val maxDefaultExtractBytes: Long
+    ) : Closeable {
+        private val buffer = ByteArray(STREAM_BUFFER_SIZE)
+
+        fun hasEntry(entryPath: String): Boolean = zip.getEntry(entryPath) != null
+
+        fun copyEntryToStreamBounded(
+            entryPath: String,
+            out: OutputStream,
+            maxBytes: Long = maxDefaultExtractBytes
+        ): Long {
+            val entry = zip.getEntry(entryPath) ?: return 0L
+            val compressedRef = entry.compressedSize.coerceAtLeast(1L)
+            zip.getInputStream(entry).use { input ->
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw SecurityException("Streaming limit exceeded on $entryPath")
+                    }
+                    if (total > 1024L * 1024L && entry.compressedSize > 0 &&
+                        total / compressedRef > MAX_EXPANSION_RATIO
+                    ) {
+                        throw SecurityException("Potential ZIP bomb detected in $entryPath.")
+                    }
+                    out.write(buffer, 0, read)
+                }
+                return total
+            }
+        }
+
+        override fun close() {
+            runCatching { zip.close() }
+        }
+    }
+
+    fun openZipSession(archiveFile: File): ZipSession =
+        ZipSession(ZipFile(archiveFile), MAX_SINGLE_ENTRY_EXTRACT_BYTES)
+
+    /**
+     * Copies a SAF content URI to an app-private workspace file using a bounded 128 KB buffer,
      * computing its SHA-256 digest in a single streaming pass. Writes atomically via a temp file.
      */
     fun copyUriToWorkspaceStreaming(
@@ -43,6 +95,7 @@ class StreamingArchiveReader {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(STREAM_BUFFER_SIZE)
         var totalWritten = 0L
+        var nextProgressAt = PROGRESS_BYTES_STEP
 
         val inputStream = context.contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("Unable to open selected document stream.")
@@ -63,8 +116,9 @@ class StreamingArchiveReader {
                             }
                             out.write(buffer, 0, read)
                             digest.update(buffer, 0, read)
-                            if (totalWritten % (256L * 1024L) < read) {
+                            if (totalWritten >= nextProgressAt) {
                                 onProgress?.invoke(totalWritten)
+                                nextProgressAt = totalWritten + PROGRESS_BYTES_STEP
                             }
                         }
                         out.fd.sync()
@@ -113,8 +167,8 @@ class StreamingArchiveReader {
 
     /**
      * Streams central directory entries from a ZIP/APK/AAB without decompressing payloads.
-     * Uses Rust archive metadata inspection for compact archives (non-truncated JSON) and
-     * falls back to streaming ZipFile enumeration otherwise.
+     * Prefers Rust native central-directory parser up to [maxEntries] (default 20,000),
+     * falling back cleanly to streaming Java [ZipFile] enumeration.
      */
     fun listEntriesLazily(
         archiveFile: File,
@@ -123,7 +177,7 @@ class StreamingArchiveReader {
         if (NativeBridge.isAvailable && archiveFile.exists() && archiveFile.canRead()) {
             parseNativeArchiveEntries(archiveFile.absolutePath, maxEntries)?.let { return it }
         }
-        val result = ArrayList<ArchiveEntryMeta>(256)
+        val result = ArrayList<ArchiveEntryMeta>(512)
         ZipFile(archiveFile).use { zip ->
             val entries = zip.entries()
             var count = 0
@@ -147,26 +201,32 @@ class StreamingArchiveReader {
     }
 
     private fun parseNativeArchiveEntries(path: String, maxEntries: Int): List<ArchiveEntryMeta>? {
-        val raw = NativeBridge.inspectArchiveEntriesJson(path) ?: return null
+        val raw = NativeBridge.inspectArchiveEntriesLimitJson(path, maxEntries)
+            ?: NativeBridge.inspectArchiveEntriesJson(path)
+            ?: return null
         return runCatching {
             val root = Json.parseToJsonElement(raw).jsonObject
             if (root["ok"]?.jsonPrimitive?.booleanOrNull != true) return null
-            // If Rust capped the JSON preview (e.g. >500 entries), use streaming ZipFile for the full list
             if (root["truncated"]?.jsonPrimitive?.booleanOrNull == true) return null
             val arr = root["entries"]?.jsonArray ?: return null
-            arr.take(maxEntries).mapNotNull { elem ->
+            val out = ArrayList<ArchiveEntryMeta>(arr.size.coerceAtMost(maxEntries))
+            for (elem in arr) {
+                if (out.size >= maxEntries) break
                 val obj = elem.jsonObject
-                val entryPath = obj["path"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                val safe = sanitizeZipPath(entryPath) ?: return@mapNotNull null
-                ArchiveEntryMeta(
-                    path = safe,
-                    compressedSize = obj["compressed_size"]?.jsonPrimitive?.longOrNull ?: -1L,
-                    uncompressedSize = obj["uncompressed_size"]?.jsonPrimitive?.longOrNull ?: -1L,
-                    crc32 = obj["crc32"]?.jsonPrimitive?.longOrNull ?: 0L,
-                    method = -1,
-                    isDirectory = safe.endsWith("/")
+                val entryPath = obj["path"]?.jsonPrimitive?.content ?: continue
+                val safe = sanitizeZipPath(entryPath) ?: continue
+                out.add(
+                    ArchiveEntryMeta(
+                        path = safe,
+                        compressedSize = obj["compressed_size"]?.jsonPrimitive?.longOrNull ?: -1L,
+                        uncompressedSize = obj["uncompressed_size"]?.jsonPrimitive?.longOrNull ?: -1L,
+                        crc32 = obj["crc32"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        method = obj["method"]?.jsonPrimitive?.intOrNull ?: -1,
+                        isDirectory = obj["is_directory"]?.jsonPrimitive?.booleanOrNull ?: safe.endsWith("/")
+                    )
                 )
             }
+            out
         }.getOrNull()
     }
 
@@ -190,13 +250,15 @@ class StreamingArchiveReader {
     /**
      * Streams a single ZIP entry directly to an output file atomically (tmp -> rename).
      * Never trusts declared entry sizes; enforces actual byte count, expansion ratio, and cancellation.
+     * [syncToDisk] defaults to false to avoid fsync stalls during multi-file extraction.
      */
     fun extractEntryToFileBounded(
         archiveFile: File,
         entryPath: String,
         destinationFile: File,
         maxBytes: Long = MAX_SINGLE_ENTRY_EXTRACT_BYTES,
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        syncToDisk: Boolean = false
     ): Long {
         destinationFile.parentFile?.mkdirs()
         val tempFile = File(destinationFile.parentFile, "${destinationFile.name}.part")
@@ -227,7 +289,7 @@ class StreamingArchiveReader {
                             }
                             out.write(buffer, 0, read)
                         }
-                        out.fd.sync()
+                        if (syncToDisk) out.fd.sync()
                     }
                 }
                 if (destinationFile.exists()) destinationFile.delete()
@@ -244,7 +306,8 @@ class StreamingArchiveReader {
     }
 
     /**
-     * Copies an entry stream into any OutputStream with bounded buffer and byte validation.
+     * Copies an entry stream into any OutputStream with bounded 128 KB buffer and byte validation.
+     * For bulk exports, prefer [openZipSession] so the central directory is parsed only once.
      */
     fun copyEntryToStreamBounded(
         archiveFile: File,
@@ -252,27 +315,13 @@ class StreamingArchiveReader {
         out: OutputStream,
         maxBytes: Long = MAX_SINGLE_ENTRY_EXTRACT_BYTES
     ): Long {
-        ZipFile(archiveFile).use { zip ->
-            val entry = zip.getEntry(entryPath) ?: return 0L
-            zip.getInputStream(entry).use { input ->
-                val buffer = ByteArray(STREAM_BUFFER_SIZE)
-                var total = 0L
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    total += read
-                    if (total > maxBytes) {
-                        throw SecurityException("Streaming limit exceeded on $entryPath")
-                    }
-                    out.write(buffer, 0, read)
-                }
-                return total
-            }
+        openZipSession(archiveFile).use { session ->
+            return session.copyEntryToStreamBounded(entryPath, out, maxBytes)
         }
     }
 
     /**
-     * Quick check whether a file has ZIP/APK magic bytes (`PK\x03\x04`).
+     * Quick check whether a file has ZIP/APK magic bytes (`PK\x03\x04` or empty archive `PK\x05\x06`).
      */
     fun isZipArchive(file: File): Boolean {
         if (!file.exists() || file.length() < 4) return false
@@ -290,7 +339,7 @@ class StreamingArchiveReader {
         compressedSize: Long,
         maxBytes: Int
     ): ReadResult {
-        val out = ByteArrayOutputStream(minOf(maxBytes, 16 * 1024))
+        val out = ByteArrayOutputStream(minOf(maxBytes, 32 * 1024))
         val buffer = ByteArray(STREAM_BUFFER_SIZE)
         var total = 0L
         var truncated = false
@@ -332,7 +381,8 @@ class StreamingArchiveReader {
     )
 
     companion object {
-        const val STREAM_BUFFER_SIZE = 8 * 1024
+        const val STREAM_BUFFER_SIZE = 128 * 1024
+        private const val PROGRESS_BYTES_STEP = 512L * 1024L
         const val MAX_ARCHIVE_FILE_BYTES = 512L * 1024L * 1024L
         const val MAX_SINGLE_ENTRY_EXTRACT_BYTES = 128L * 1024L * 1024L
         const val MAX_TEXT_PREVIEW_BYTES = 512 * 1024

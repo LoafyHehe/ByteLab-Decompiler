@@ -63,7 +63,8 @@ class DotNetBackend(
             )
         }
 
-        val bytes = readPeBytesBounded(workspaceArchive, rawPath)
+        val prepared = getOrPrepareAssembly(workspaceArchive, rawPath)
+        val bytes = prepared.bytes
         if (bytes.isEmpty()) {
             return ReconstructionOutput(
                 backend = type,
@@ -78,7 +79,7 @@ class DotNetBackend(
             )
         }
 
-        val parsed = peParser.parseBytes(bytes)
+        val parsed = prepared.parsed
         val detectedDialect = DotNetDialectReconstructor.detectLanguage(parsed)
         val effectiveBackend = when (type) {
             BackendType.FSHARP -> DotNetDialectReconstructor.DotNetLanguage.FSHARP
@@ -118,29 +119,32 @@ class DotNetBackend(
             val typeFullName = extractTypeFullName(node)
             val content = when (effectiveBackend) {
                 DotNetDialectReconstructor.DotNetLanguage.FSHARP ->
-                    DotNetDialectReconstructor.renderTypeAsFSharp(peParser, bytes, parsed, typeFullName)
+                    DotNetDialectReconstructor.renderTypeAsFSharp(peParser, prepared, typeFullName)
                 DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC ->
-                    DotNetDialectReconstructor.renderTypeAsVisualBasic(peParser, bytes, parsed, typeFullName)
+                    DotNetDialectReconstructor.renderTypeAsVisualBasic(peParser, prepared, typeFullName)
                 DotNetDialectReconstructor.DotNetLanguage.CSHARP ->
-                    peParser.decompileTypeToCSharp(bytes, typeFullName)
-                else ->
-                    peParser.decompileTypeToCSharp(bytes, typeFullName)
+                    peParser.decompileTypeToCSharp(prepared, typeFullName)
+            }
+            val missingClr = !parsed.isManagedDotNet
+            val notes = if (missingClr && parsed.diagnostics.isNotEmpty()) {
+                parsed.diagnostics
+            } else {
+                listOf("Reconstructed from .NET #~ TypeDef/MethodDef tables & CIL evaluation stack (${parsed.clrVersion}) as ${effectiveBackend.label}.")
             }
             return ReconstructionOutput(
                 backend = type,
                 title = node.displayName,
                 virtualPath = node.virtualPath,
                 content = content,
-                provenance = if (parsed.isManagedDotNet) {
+                provenance = if (!missingClr) {
                     SourceProvenance.DECOMPILED_REPRESENTATION
                 } else {
                     SourceProvenance.GENERATED_APPROXIMATION
                 },
-                confidence = if (parsed.isManagedDotNet) 0.88f else 0.35f,
-                metadataNotes = listOf(
-                    "Reconstructed from .NET #~ TypeDef/MethodDef tables & CIL evaluation stack (${parsed.clrVersion}) as ${effectiveBackend.label}."
-                ),
+                confidence = if (!missingClr) 0.88f else 0.35f,
+                metadataNotes = notes,
                 availableBackends = listOf(BackendType.DOTNET, BackendType.FSHARP, BackendType.VISUAL_BASIC, BackendType.RAW_INFO).distinct(),
+                isFallbackStub = missingClr,
                 durationMs = System.currentTimeMillis() - startMs,
                 peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
             )
@@ -176,6 +180,28 @@ class DotNetBackend(
             durationMs = System.currentTimeMillis() - startMs,
             peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
         )
+    }
+
+    private fun getOrPrepareAssembly(workspaceArchive: File, rawPath: String): DotNetPeParser.PreparedAssembly {
+        val key = AssemblyCacheKey(
+            archivePath = workspaceArchive.absolutePath,
+            lastModified = workspaceArchive.lastModified(),
+            fileLength = workspaceArchive.length(),
+            rawPath = rawPath
+        )
+        synchronized(cacheLock) {
+            preparedCache[key]?.let { return it }
+        }
+
+        val bytes = readPeBytesBounded(workspaceArchive, rawPath)
+        val prepared = peParser.prepareAssembly(bytes)
+        if (bytes.isNotEmpty()) {
+            synchronized(cacheLock) {
+                preparedCache[key] = prepared
+                trimCacheLocked()
+            }
+        }
+        return prepared
     }
 
     private fun readPeBytesBounded(workspaceArchive: File, rawPath: String): ByteArray {
@@ -214,5 +240,35 @@ class DotNetBackend(
     private fun isFSharpOrVbSource(path: String): Boolean {
         val lower = path.lowercase()
         return lower.endsWith(".fs") || lower.endsWith(".fsi") || lower.endsWith(".fsx") || lower.endsWith(".vb")
+    }
+
+    private data class AssemblyCacheKey(
+        val archivePath: String,
+        val lastModified: Long,
+        val fileLength: Long,
+        val rawPath: String
+    )
+
+    companion object {
+        private const val MAX_CACHED_ASSEMBLIES = 2
+        private const val MAX_CACHED_TOTAL_BYTES = 64L * 1024L * 1024L
+        private val cacheLock = Any()
+        private val preparedCache = LinkedHashMap<AssemblyCacheKey, DotNetPeParser.PreparedAssembly>(4, 0.75f, true)
+
+        private fun trimCacheLocked() {
+            var totalBytes = preparedCache.values.sumOf { it.bytes.size.toLong() }
+            val iter = preparedCache.entries.iterator()
+            while (iter.hasNext() && (preparedCache.size > MAX_CACHED_ASSEMBLIES || (preparedCache.size > 1 && totalBytes > MAX_CACHED_TOTAL_BYTES))) {
+                val eldest = iter.next()
+                totalBytes -= eldest.value.bytes.size.toLong()
+                iter.remove()
+            }
+        }
+
+        fun clearAssemblyCache() {
+            synchronized(cacheLock) {
+                preparedCache.clear()
+            }
+        }
     }
 }
