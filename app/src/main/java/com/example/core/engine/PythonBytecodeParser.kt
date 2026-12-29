@@ -68,7 +68,10 @@ object PythonBytecodeParser {
         in 3436..3455 -> "Python 3.10" to (3 to 10)
         in 3456..3505 -> "Python 3.11" to (3 to 11)
         in 3506..3550 -> "Python 3.12" to (3 to 12)
-        in 3551..3620 -> "Python 3.13" to (3 to 13)
+        in 3551..3599 -> "Python 3.13" to (3 to 13)
+        in 3600..3649 -> "Python 3.14" to (3 to 14)
+        in 3650..3720 -> "Python 3.15" to (3 to 15)
+        in 3721..9999 -> "Python 3.16+" to (3 to 16)
         else -> "Unknown Python (magic=$magic)" to (0 to 0)
     }
 

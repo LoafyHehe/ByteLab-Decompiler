@@ -79,6 +79,18 @@ class ByteLabToolkitTests(unittest.TestCase):
             self.assertTrue(info["ok"])
             self.assertIn("greet", info.get("names", []))
 
+    def test_pyc_info_handles_python_314_magic_header(self):
+        with tempfile.TemporaryDirectory() as td:
+            pyc = Path(td) / "future314.pyc"
+            # Construct a minimal Python 3.14-header .pyc (magic=3627, 16-byte header)
+            raw = struct.pack("<H2sIII", 3627, b"\r\n", 0, 0, 0) + b"\x00" * 16
+            pyc.write_bytes(raw)
+            info = json.loads(run_cli("pyc-info", str(pyc)).stdout)
+            self.assertTrue(info["ok"])
+            self.assertEqual(info["python_version"], "Python 3.14")
+            self.assertEqual(info["header_size"], 16)
+            self.assertEqual(info["payload_bytes"], 16)
+
 
 if __name__ == "__main__":
     unittest.main()

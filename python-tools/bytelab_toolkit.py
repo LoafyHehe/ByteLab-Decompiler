@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import dis
+import importlib.util
 import json
 import marshal
 import os
@@ -38,7 +39,10 @@ PY_MAGIC_RANGES = [
     (3436, 3455, "Python 3.10"),
     (3456, 3505, "Python 3.11"),
     (3506, 3550, "Python 3.12"),
-    (3551, 3620, "Python 3.13"),
+    (3551, 3599, "Python 3.13"),
+    (3600, 3649, "Python 3.14"),
+    (3650, 3720, "Python 3.15"),
+    (3721, 9999, "Python 3.16+"),
 ]
 
 
@@ -440,7 +444,17 @@ def cmd_pyc_info(path: str) -> int:
         if lo <= magic <= hi:
             ver = label
             break
-    hdr_size = 8 if "2.7" in ver else (16 if any(v in ver for v in ("3.7", "3.8", "3.9", "3.10", "3.11", "3.12", "3.13")) else 12)
+    if data[:4] == importlib.util.MAGIC_NUMBER:
+        ver = f"Python {sys.version_info.major}.{sys.version_info.minor}"
+    # PEP 552 (Python 3.7+) uses 16-byte headers; Python 3.3-3.6 uses 12; Python 2.7 (magic >= 60000) uses 8.
+    if magic >= 60000:
+        hdr_size = 8
+    elif magic >= 3390:
+        hdr_size = 16
+    elif magic >= 3200:
+        hdr_size = 12
+    else:
+        hdr_size = 8
     payload = data[hdr_size:]
     out: Dict[str, Any] = {"ok": True, "magic": magic, "python_version": ver, "header_size": hdr_size, "payload_bytes": len(payload)}
     if payload:
