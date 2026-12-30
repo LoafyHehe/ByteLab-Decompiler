@@ -183,8 +183,8 @@ class ByteLabExtendedTest {
         val sampleName = "PlayerController\u0000GameManager\u0000".toByteArray(Charsets.US_ASCII)
         System.arraycopy(sampleName, 0, il2cpp.array(), 200, sampleName.size)
         val ilReport = unity.inspectIl2CppMetadata("global-metadata.dat", il2cpp.array())
-        assertTrue(ilReport.contains("Magic Valid : true"))
-        assertTrue(ilReport.contains("Format Ver  : 29"))
+        assertTrue(ilReport.contains("Magic 0xFAB11BAF verified"))
+        assertTrue(ilReport.contains("Format Version  : 29"))
         assertTrue(ilReport.contains("PlayerController"))
 
         // Mono PE/CLI DLL with BSJB header
