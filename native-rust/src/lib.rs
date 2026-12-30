@@ -4,6 +4,7 @@ pub mod axml;
 pub mod dex;
 pub mod diagnostics;
 pub mod diff;
+pub mod elf_disasm;
 pub mod entropy;
 pub mod godot;
 pub mod integrity;

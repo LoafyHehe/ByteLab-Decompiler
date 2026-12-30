@@ -75,17 +75,30 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.sp
 import com.example.core.engine.DeviceFileEntry
 import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.MediaSignatureDetector
+import com.example.core.engine.OggTheoraSoftwareDecoder
 import com.example.ui.theme.CxTileOrange
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToLong
 
 private val DEFAULT_VLC_ARGS = arrayListOf(
     "--no-drop-late-frames",
@@ -130,6 +143,13 @@ fun VlcVideoPlayerView(
     var durationMs by remember(uri) { mutableLongStateOf(0L) }
     var isSeeking by remember { mutableStateOf(false) }
     var errorText by remember(uri) { mutableStateOf<String?>(null) }
+
+    // #10 Built-In Ogg/Theora Software Frame Decoder state
+    var theoraTimeline by remember(uri) { mutableStateOf<OggTheoraSoftwareDecoder.OggTheoraTimeline?>(null) }
+    var softwareFrameMode by remember(uri) { mutableStateOf(false) }
+    var swPlaying by remember(uri) { mutableStateOf(true) }
+    var swFrameIndex by remember(uri) { mutableIntStateOf(0) }
+    var swFrameBitmap by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
 
     val vlcBundle = remember(context) {
         runCatching {
@@ -238,8 +258,76 @@ fun VlcVideoPlayerView(
         }
     }
 
-    LaunchedEffect(mediaPlayer, isSeeking) {
-        while (mediaPlayer != null) {
+    // Pre-decode Ogg/Theora timeline on background thread for instant software frame fallback & frame-stepping
+    LaunchedEffect(uri) {
+        val timeline = withContext(Dispatchers.IO) {
+            val file = if (uri.scheme == "file" && uri.path != null) {
+                File(uri.path!!)
+            } else {
+                val out = File(context.cacheDir, "ogv_sw_${uri.toString().hashCode()}.ogv")
+                if (!out.exists() || out.length() == 0L) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { inp ->
+                            out.outputStream().use { dest -> inp.copyTo(dest) }
+                        }
+                    }
+                }
+                out
+            }
+            if (file.exists() && file.length() >= 28L) {
+                runCatching { OggTheoraSoftwareDecoder.decodeVideoTimeline(file) }.getOrNull()
+            } else null
+        }
+        theoraTimeline = timeline
+        if (timeline != null && timeline.frames.isNotEmpty() && (mediaPlayer == null || errorText != null)) {
+            softwareFrameMode = true
+            isBuffering = false
+            if (timeline.durationMs > 0L) durationMs = timeline.durationMs
+        }
+    }
+
+    // Auto-switch to Software Frame Decoder whenever LibVLC cannot play the stream
+    LaunchedEffect(errorText, theoraTimeline) {
+        val tl = theoraTimeline
+        if (errorText != null && tl != null && tl.frames.isNotEmpty()) {
+            softwareFrameMode = true
+            isBuffering = false
+            if (tl.durationMs > 0L) durationMs = tl.durationMs
+        }
+    }
+
+    LaunchedEffect(softwareFrameMode, swPlaying, speed, theoraTimeline) {
+        val tl = theoraTimeline ?: return@LaunchedEffect
+        if (!softwareFrameMode || tl.frames.isEmpty()) return@LaunchedEffect
+        if (tl.durationMs > 0L) durationMs = tl.durationMs
+        while (softwareFrameMode) {
+            val curFrame = tl.frames.getOrNull(swFrameIndex)
+            if (curFrame != null) {
+                positionMs = curFrame.timestampMs
+            }
+            if (swPlaying) {
+                val stepMs = ((1000.0 / tl.effectiveFps) / speed.coerceAtLeast(0.25f)).roundToLong().coerceIn(16L, 250L)
+                delay(stepMs)
+                swFrameIndex = if (swFrameIndex + 1 < tl.frames.size) swFrameIndex + 1 else 0
+            } else {
+                delay(120L)
+            }
+        }
+    }
+
+    LaunchedEffect(softwareFrameMode, swFrameIndex, theoraTimeline) {
+        val tl = theoraTimeline
+        if (softwareFrameMode && tl != null && tl.frames.isNotEmpty()) {
+            val idx = swFrameIndex.coerceIn(0, tl.frames.lastIndex)
+            val bmp = withContext(Dispatchers.Default) {
+                OggTheoraSoftwareDecoder.renderFrameBitmap(tl, idx)
+            }
+            swFrameBitmap = bmp.asImageBitmap()
+        }
+    }
+
+    LaunchedEffect(mediaPlayer, isSeeking, softwareFrameMode) {
+        while (mediaPlayer != null && !softwareFrameMode) {
             if (!isSeeking) {
                 val len = runCatching { mediaPlayer.length }.getOrDefault(0L)
                 val t = runCatching { mediaPlayer.time }.getOrDefault(0L)
@@ -278,12 +366,15 @@ fun VlcVideoPlayerView(
                     overflow = TextOverflow.Ellipsis
                 )
                 val sub = buildList {
-                    add(signature?.displayName ?: "LibVLC Video")
+                    add(signature?.displayName ?: "OGV / Theora Video")
                     signature?.oggInfo?.let { ogg ->
                         if (ogg.width > 0 && ogg.height > 0) add("${ogg.width}×${ogg.height}")
                         if (ogg.fps > 0.0) add(String.format(Locale.US, "%.1f fps", ogg.fps))
+                    } ?: theoraTimeline?.header?.let { h ->
+                        if (h.pictureWidth > 0 && h.pictureHeight > 0) add("${h.pictureWidth}×${h.pictureHeight}")
+                        if (h.fps > 0.0) add(String.format(Locale.US, "%.1f fps", h.fps))
                     }
-                    add("LibVLC")
+                    add(if (softwareFrameMode) "SW Frame Decoder" else "LibVLC")
                 }.joinToString(" • ")
                 Text(
                     text = sub,
@@ -304,51 +395,92 @@ fun VlcVideoPlayerView(
             }
         }
 
-        // Video surface
+        // Video surface (Software Theora Frame Decoder or native LibVLC surface)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (mediaPlayer != null) {
-                AndroidView(
-                    factory = { ctx ->
-                        VLCVideoLayout(ctx).apply {
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            runCatching {
-                                mediaPlayer.attachViews(this, null, false, false)
-                            }
-                        }
-                    },
-                    onRelease = {
-                        runCatching { mediaPlayer.detachViews() }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-
-            if (isBuffering && errorText == null) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            }
-
-            errorText?.let { err ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color.Black.copy(alpha = 0.88f),
-                    border = BorderStroke(1.dp, Color(0xFFFF8A80).copy(alpha = 0.5f)),
-                    modifier = Modifier.align(Alignment.Center).padding(20.dp)
+            if (softwareFrameMode && theoraTimeline != null) {
+                val tl = theoraTimeline!!
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(tl) {
+                            detectTapGestures(onTap = { swPlaying = !swPlaying })
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    val bmp = swFrameBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "Software Theora decoded frame ${swFrameIndex + 1}",
+                            contentScale = if (fillScreen) ContentScale.Crop else ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().testTag("ogv_software_frame_image")
+                        )
+                    } else {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
                     ) {
-                        Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = onToggleHexPanel) { Text("Inspect Hex") }
-                            Button(onClick = onOpenExternal) { Text("Open External") }
+                        val kfBadge = if (tl.frames.getOrNull(swFrameIndex)?.isKeyframe == true) "KEYFRAME" else "INTER"
+                        Text(
+                            text = "SW Theora • F${swFrameIndex + 1}/${tl.frames.size.coerceAtLeast(1)} • $kfBadge",
+                            color = Color(0xFF86EFAC),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            } else {
+                if (mediaPlayer != null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VLCVideoLayout(ctx).apply {
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                runCatching {
+                                    mediaPlayer.attachViews(this, null, false, false)
+                                }
+                            }
+                        },
+                        onRelease = {
+                            runCatching { mediaPlayer.detachViews() }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (isBuffering && errorText == null) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+
+                errorText?.let { err ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.Black.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, Color(0xFFFF8A80).copy(alpha = 0.5f)),
+                        modifier = Modifier.align(Alignment.Center).padding(20.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (theoraTimeline != null && theoraTimeline!!.frames.isNotEmpty()) {
+                                    Button(onClick = { softwareFrameMode = true }) { Text("SW Frame Player") }
+                                }
+                                TextButton(onClick = onToggleHexPanel) { Text("Inspect Hex") }
+                                TextButton(onClick = onOpenExternal) { Text("External") }
+                            }
                         }
                     }
                 }
@@ -367,11 +499,19 @@ fun VlcVideoPlayerView(
                 value = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
                 onValueChange = { frac ->
                     isSeeking = true
-                    if (durationMs > 0L) positionMs = (frac * durationMs).toLong()
+                    if (softwareFrameMode && theoraTimeline != null && theoraTimeline!!.frames.isNotEmpty()) {
+                        swFrameIndex = (frac * (theoraTimeline!!.frames.size - 1)).toInt()
+                            .coerceIn(0, theoraTimeline!!.frames.lastIndex)
+                        positionMs = theoraTimeline!!.frames[swFrameIndex].timestampMs
+                    } else if (durationMs > 0L) {
+                        positionMs = (frac * durationMs).toLong()
+                    }
                 },
                 onValueChangeFinished = {
-                    runCatching {
-                        if (durationMs > 0L) mediaPlayer?.time = positionMs
+                    if (!softwareFrameMode) {
+                        runCatching {
+                            if (durationMs > 0L) mediaPlayer?.time = positionMs
+                        }
                     }
                     isSeeking = false
                 },
@@ -409,14 +549,20 @@ fun VlcVideoPlayerView(
                     )
                 }
                 IconButton(onClick = {
-                    runCatching {
-                        val target = (positionMs - 10_000L).coerceAtLeast(0L)
-                        mediaPlayer?.time = target
-                        positionMs = target
+                    if (softwareFrameMode && theoraTimeline != null && theoraTimeline!!.frames.isNotEmpty()) {
+                        swPlaying = false
+                        swFrameIndex = (swFrameIndex - 1).coerceAtLeast(0)
+                    } else {
+                        runCatching {
+                            val target = (positionMs - 10_000L).coerceAtLeast(0L)
+                            mediaPlayer?.time = target
+                            positionMs = target
+                        }
                     }
                 }) {
-                    Icon(Icons.Rounded.Replay10, contentDescription = "Back 10 seconds", tint = Color.White)
+                    Icon(Icons.Rounded.Replay10, contentDescription = "Back 10 seconds or previous frame", tint = Color.White)
                 }
+                val activePlaying = if (softwareFrameMode) swPlaying else isPlaying
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
@@ -424,14 +570,18 @@ fun VlcVideoPlayerView(
                         .size(52.dp)
                         .clip(CircleShape)
                         .bounceClick {
-                            runCatching {
-                                if (mediaPlayer == null) return@bounceClick
-                                if (mediaPlayer.isPlaying) {
-                                    mediaPlayer.pause()
-                                    isPlaying = false
-                                } else {
-                                    mediaPlayer.play()
-                                    isPlaying = true
+                            if (softwareFrameMode) {
+                                swPlaying = !swPlaying
+                            } else {
+                                runCatching {
+                                    if (mediaPlayer == null) return@bounceClick
+                                    if (mediaPlayer.isPlaying) {
+                                        mediaPlayer.pause()
+                                        isPlaying = false
+                                    } else {
+                                        mediaPlayer.play()
+                                        isPlaying = true
+                                    }
                                 }
                             }
                         }
@@ -439,22 +589,27 @@ fun VlcVideoPlayerView(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            imageVector = if (activePlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (activePlaying) "Pause" else "Play",
                             tint = Color.White,
                             modifier = Modifier.size(30.dp)
                         )
                     }
                 }
                 IconButton(onClick = {
-                    runCatching {
-                        val target = positionMs + 10_000L
-                        val clamped = if (durationMs > 0L) target.coerceAtMost(durationMs) else target
-                        mediaPlayer?.time = clamped
-                        positionMs = clamped
+                    if (softwareFrameMode && theoraTimeline != null && theoraTimeline!!.frames.isNotEmpty()) {
+                        swPlaying = false
+                        swFrameIndex = (swFrameIndex + 1).coerceAtMost(theoraTimeline!!.frames.lastIndex)
+                    } else {
+                        runCatching {
+                            val target = positionMs + 10_000L
+                            val clamped = if (durationMs > 0L) target.coerceAtMost(durationMs) else target
+                            mediaPlayer?.time = clamped
+                            positionMs = clamped
+                        }
                     }
                 }) {
-                    Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10 seconds", tint = Color.White)
+                    Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10 seconds or next frame", tint = Color.White)
                 }
                 IconButton(onClick = onNext, enabled = canNext) {
                     Icon(
@@ -510,6 +665,18 @@ fun VlcVideoPlayerView(
                     contentDescription = "Toggle fit or fill",
                     tint = if (fillScreen) MaterialTheme.colorScheme.primary else Color.White
                 )
+            }
+            if (theoraTimeline != null && theoraTimeline!!.frames.isNotEmpty()) {
+                IconButton(
+                    onClick = { softwareFrameMode = !softwareFrameMode },
+                    modifier = Modifier.testTag("video_sw_mode_toggle")
+                ) {
+                    Icon(
+                        Icons.Rounded.Memory,
+                        contentDescription = "Toggle software Theora frame decoder",
+                        tint = if (softwareFrameMode) MaterialTheme.colorScheme.primary else Color.White
+                    )
+                }
             }
             IconButton(onClick = onToggleHexPanel, modifier = Modifier.testTag("video_hex_toggle")) {
                 Icon(

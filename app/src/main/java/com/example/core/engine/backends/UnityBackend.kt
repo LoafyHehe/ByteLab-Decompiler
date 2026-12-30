@@ -60,8 +60,14 @@ class UnityBackend(
 
         val content = when {
             rawPath.contains("global-metadata.dat") && archiveReader.isZipArchive(workspaceArchive) -> {
-                val read = archiveReader.readEntryBounded(workspaceArchive, rawPath, 512 * 1024)
-                inspectIl2CppMetadata(rawPath, read.bytes)
+                val read = archiveReader.readEntryBounded(workspaceArchive, rawPath, 8 * 1024 * 1024)
+                val il2cppPath = archiveReader.listEntriesLazily(workspaceArchive)
+                    .firstOrNull { it.path.endsWith("libil2cpp.so", ignoreCase = true) }
+                    ?.path
+                val nativeBytes = il2cppPath?.let {
+                    archiveReader.readEntryBounded(workspaceArchive, it, 4 * 1024 * 1024).bytes
+                }
+                inspectIl2CppMetadata(rawPath, read.bytes, nativeBytes)
             }
             rawPath.endsWith(".dll") && archiveReader.isZipArchive(workspaceArchive) -> {
                 val read = archiveReader.readEntryBounded(workspaceArchive, rawPath, 256 * 1024)
@@ -93,7 +99,7 @@ class UnityBackend(
 
         return ReconstructionOutput(
             backend = type,
-            title = "${node.displayName}.unity.txt",
+            title = if (rawPath.contains("global-metadata.dat")) "dump.cs" else "${node.displayName}.unity.txt",
             virtualPath = node.virtualPath,
             content = content,
             provenance = if (rawPath.contains("global-metadata.dat") || rawPath.endsWith(".dll")) {
@@ -101,10 +107,11 @@ class UnityBackend(
             } else {
                 SourceProvenance.GENERATED_APPROXIMATION
             },
-            confidence = 0.84f,
+            confidence = 0.88f,
             metadataNotes = listOf(
                 "ByteLab distinguishes Unity IL2CPP from Mono managed assemblies.",
-                "Original C# scripts are not reconstructed from stripped IL2CPP machine code."
+                if (rawPath.contains("global-metadata.dat")) "Restored IL2CPP types, fields, and methods from global-metadata.dat."
+                else "Original C# scripts are not reconstructed from stripped IL2CPP machine code."
             ),
             availableBackends = listOf(BackendType.UNITY, BackendType.NATIVE_CPP, BackendType.RAW_INFO),
             durationMs = System.currentTimeMillis() - startMs,
@@ -112,99 +119,21 @@ class UnityBackend(
         )
     }
 
-    internal fun inspectIl2CppMetadata(path: String, bytes: ByteArray): String {
-        if (bytes.size < 16) return "// Malformed global-metadata.dat ($path): only ${bytes.size} bytes"
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val sanity = buf.getInt(0)
-        val version = buf.getInt(4)
-        val validMagic = sanity == IL2CPP_METADATA_MAGIC
-
-        val tableLabels = listOf(
-            "stringLiteralOffset/Count",
-            "stringLiteralDataOffset/Count",
-            "stringOffset/Count",
-            "eventsOffset/Count",
-            "propertiesOffset/Count",
-            "methodsOffset/Count",
-            "parameterDefaultValuesOffset/Count",
-            "fieldDefaultValuesOffset/Count",
-            "fieldAndParameterDefaultValueDataOffset/Count",
-            "fieldMarshaledSizesOffset/Count",
-            "parametersOffset/Count",
-            "fieldsOffset/Count",
-            "genericParametersOffset/Count",
-            "genericParameterConstraintsOffset/Count",
-            "genericContainersOffset/Count",
-            "nestedTypesOffset/Count",
-            "interfacesOffset/Count",
-            "vtableMethodsOffset/Count",
-            "interfaceOffsetsOffset/Count",
-            "typeDefinitionsOffset/Count",
-            "imagesOffset/Count",
-            "assembliesOffset/Count"
+    internal fun inspectIl2CppMetadata(
+        path: String,
+        bytes: ByteArray,
+        nativeElfBytes: ByteArray? = null
+    ): String {
+        val restored = com.example.core.engine.Il2CppMetadataRestorer.restore(
+            metadataBytes = bytes,
+            metadataPath = path,
+            nativeElfBytes = nativeElfBytes,
+            maxTypesInDump = 250
         )
-
-        return buildString {
-            appendLine("// ByteLab UnityBackend — IL2CPP global-metadata.dat Header")
-            appendLine("// Path        : $path (${bytes.size} bytes inspected)")
-            appendLine("// Magic Valid : $validMagic (0x${Integer.toHexString(sanity).uppercase()})")
-            appendLine("// Format Ver  : $version")
-            appendLine("// Mode        : IL2CPP (Original C# bodies compiled to native machine code)")
-            if (!validMagic) {
-                appendLine("// Warning     : Expected 0xFAB11BAF magic header; metadata may be encrypted or obfuscated.")
-                return@buildString
-            }
-
-            appendLine()
-            appendLine("// Table Directory:")
-            for (i in tableLabels.indices) {
-                val base = 8 + i * 8
-                if (base + 8 > bytes.size) break
-                val offset = buf.getInt(base).toLong() and 0xFFFFFFFFL
-                val size = buf.getInt(base + 4).toLong() and 0xFFFFFFFFL
-                val boundsOk = offset + size <= bytes.size.toLong()
-                appendLine(
-                    "//   %-45s off=0x%06X size=%-8d %s".format(
-                        tableLabels[i],
-                        offset,
-                        size,
-                        if (boundsOk) "" else "(outside slice)"
-                    )
-                )
-            }
-
-            // Sample null-terminated identifier strings from the string table (header offset 24)
-            if (bytes.size >= 32) {
-                val stringOff = buf.getInt(24).toLong() and 0xFFFFFFFFL
-                val stringSize = buf.getInt(28).toLong() and 0xFFFFFFFFL
-                if (stringOff > 0 && stringOff < bytes.size && stringSize > 0) {
-                    val start = stringOff.toInt()
-                    val end = minOf(bytes.size.toLong(), stringOff + stringSize).toInt()
-                    val samples = extractNullTerminatedAscii(bytes, start, end, limit = 30)
-                    if (samples.isNotEmpty()) {
-                        appendLine()
-                        appendLine("// String Table Sample (${samples.size}):")
-                        samples.forEach { appendLine("//   $it") }
-                    }
-                }
-            }
-
-            // Sample literal data table (header offset 16)
-            if (bytes.size >= 24) {
-                val litDataOff = buf.getInt(16).toLong() and 0xFFFFFFFFL
-                val litDataSize = buf.getInt(20).toLong() and 0xFFFFFFFFL
-                if (litDataOff > 0 && litDataOff < bytes.size && litDataSize > 0) {
-                    val start = litDataOff.toInt()
-                    val end = minOf(bytes.size.toLong(), litDataOff + litDataSize).toInt()
-                    val litSamples = extractPrintableStrings(bytes, start, end, minLen = 4, limit = 20)
-                    if (litSamples.isNotEmpty()) {
-                        appendLine()
-                        appendLine("// String Literal Data Sample (${litSamples.size}):")
-                        litSamples.forEach { appendLine("//   \"$it\"") }
-                    }
-                }
-            }
+        if (restored.ok) {
+            return restored.dumpCsText
         }
+        return restored.dumpCsText
     }
 
     internal fun inspectManagedAssembly(path: String, bytes: ByteArray, sizeBytes: Long): String {

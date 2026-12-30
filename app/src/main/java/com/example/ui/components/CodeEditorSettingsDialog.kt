@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.editor.CodeEditorSettings
+import com.example.core.editor.CodeSyntaxTheme
 import com.example.core.editor.EditorColorTheme
 import com.example.core.engine.CodeFontChoice
 
@@ -76,6 +77,30 @@ fun CodeEditorSettingsDialog(
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("editor_theme_${themeOpt.name.lowercase()}")
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Syntax Highlight Palette",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CodeSyntaxTheme.entries.forEach { palette ->
+                        FilterChip(
+                            selected = settings.syntaxTheme == palette,
+                            onClick = { onUpdateSettings(settings.copy(syntaxTheme = palette)) },
+                            label = { Text(palette.displayName, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("editor_syntax_theme_${palette.name.lowercase()}")
                         )
                     }
                 }

@@ -190,6 +190,17 @@ object PythonBytecodeParser {
         }
     }
 
+    private data class PyIrLine(
+        val offset: Int,
+        val text: String,
+        val jumpTarget: Int? = null,
+        val condExpr: String? = null,
+        val isUncondJump: Boolean = false,
+        val isLoopHeader: Boolean = false,
+        val isTryStart: Boolean = false,
+        val isExceptMatch: Boolean = false
+    )
+
     private fun emitCodeBlock(
         code: MarshalObj.PyCode,
         ver: Pair<Int, Int>,
@@ -204,10 +215,14 @@ object PythonBytecodeParser {
         var i = 0
         var extendedArg = 0
         var lastKwNames: List<String> = emptyList()
-        var jumpBackSeen = false
 
-        val lines = ArrayList<String>()
+        val irLines = ArrayList<PyIrLine>()
+        val isPy311Plus = ver.first == 3 && ver.second >= 11
+        val isPy312Plus = ver.first == 3 && ver.second >= 12
+        var activeCompExpr: String? = null
+
         while (i + 1 < raw.size) {
+            val insnOff = i
             val op = raw[i].toInt() and 0xFF
             val rawArg = raw[i + 1].toInt() and 0xFF
             val arg = (extendedArg shl 8) or rawArg
@@ -218,12 +233,35 @@ object PythonBytecodeParser {
                 continue
             }
             extendedArg = 0
+            val cacheBytes = inlineCacheSlots(ver, opName) * 2
+            val nextPc = i + 2 + cacheBytes
 
             fun popOr(fallback: String): String =
                 if (stack.isNotEmpty()) stack.removeLast() else fallback
 
+            fun fwdTarget(deltaArg: Int): Int =
+                if (isPy311Plus) nextPc + deltaArg * 2 else nextPc + deltaArg
+
+            fun absOrBackTarget(opn: String, rawA: Int): Int = when {
+                opn == "JUMP_BACKWARD" || opn == "JUMP_BACKWARD_NO_INTERRUPT" -> (nextPc - rawA * 2).coerceAtLeast(0)
+                isPy311Plus -> nextPc - rawA * 2
+                else -> rawA
+            }
+
             when (opName) {
-                "RESUME", "NOP", "PUSH_NULL", "PRECALL" -> Unit
+                "RESUME", "NOP", "PUSH_NULL", "PRECALL", "END_FOR", "POP_EXCEPT" -> Unit
+                "COPY" -> {
+                    val idx = (stack.size - arg).coerceAtLeast(0)
+                    stack.addLast(stack.elementAtOrElse(idx) { "copy_$arg" })
+                }
+                "SWAP" -> {
+                    if (stack.size >= 2) {
+                        val a = stack.removeLast()
+                        val b = stack.removeLast()
+                        stack.addLast(a)
+                        stack.addLast(b)
+                    }
+                }
                 "LOAD_CONST" -> {
                     val obj = code.consts.getOrNull(arg)
                     stack.addLast(formatConst(obj))
@@ -231,7 +269,7 @@ object PythonBytecodeParser {
                 "RETURN_CONST" -> {
                     val c = formatConst(code.consts.getOrNull(arg))
                     if (!isModule || c != "None") {
-                        lines.add("return $c")
+                        irLines.add(PyIrLine(insnOff, "return $c"))
                     }
                 }
                 "LOAD_FAST", "LOAD_FAST_CHECK", "LOAD_FAST_AND_CLEAR" -> {
@@ -240,32 +278,36 @@ object PythonBytecodeParser {
                 "STORE_FAST" -> {
                     val name = code.varNames.getOrNull(arg) ?: "var_$arg"
                     val valExpr = popOr("None")
-                    lines.add("$name = $valExpr")
+                    if (activeCompExpr != null) {
+                        irLines.add(PyIrLine(insnOff, "$name = $activeCompExpr"))
+                        activeCompExpr = null
+                    } else {
+                        irLines.add(PyIrLine(insnOff, "$name = $valExpr"))
+                    }
                 }
                 "LOAD_GLOBAL" -> {
-                    val idx = if (ver.first == 3 && ver.second >= 11) arg ushr 1 else arg
+                    val idx = if (isPy311Plus) arg ushr 1 else arg
                     stack.addLast(code.names.getOrNull(idx) ?: "global_$idx")
                 }
-                "LOAD_NAME" -> {
-                    stack.addLast(code.names.getOrNull(arg) ?: "name_$arg")
-                }
+                "LOAD_NAME" -> stack.addLast(code.names.getOrNull(arg) ?: "name_$arg")
                 "STORE_NAME", "STORE_GLOBAL" -> {
                     val name = code.names.getOrNull(arg) ?: "name_$arg"
                     val valExpr = popOr("None")
-                    if (valExpr.startsWith("def ") || valExpr.startsWith("class ")) {
-                        lines.add(valExpr.replaceFirst("def <lambda>", "def $name").replaceFirst("def __anon__", "def $name"))
+                    val resolvedVal = activeCompExpr?.also { activeCompExpr = null } ?: valExpr
+                    if (resolvedVal.startsWith("def ") || resolvedVal.startsWith("class ")) {
+                        irLines.add(PyIrLine(insnOff, resolvedVal.replaceFirst("def <lambda>", "def $name").replaceFirst("def __anon__", "def $name")))
                     } else {
-                        lines.add("$name = $valExpr")
+                        irLines.add(PyIrLine(insnOff, "$name = $resolvedVal"))
                     }
                 }
                 "LOAD_ATTR" -> {
-                    val idx = if (ver.first == 3 && ver.second >= 12) arg ushr 1 else arg
+                    val idx = if (isPy312Plus) arg ushr 1 else arg
                     val attr = code.names.getOrNull(idx) ?: "attr_$idx"
                     val obj = popOr("obj")
                     stack.addLast("$obj.$attr")
                 }
                 "LOAD_METHOD", "LOAD_SUPER_ATTR" -> {
-                    val idx = if (ver.first == 3 && ver.second >= 12) arg ushr 1 else arg
+                    val idx = if (isPy312Plus) arg ushr 1 else arg
                     val attr = code.names.getOrNull(idx) ?: "method_$idx"
                     val obj = popOr("obj")
                     stack.addLast("$obj.$attr")
@@ -274,7 +316,7 @@ object PythonBytecodeParser {
                     val attr = code.names.getOrNull(arg) ?: "attr_$arg"
                     val obj = popOr("obj")
                     val valExpr = popOr("None")
-                    lines.add("$obj.$attr = $valExpr")
+                    irLines.add(PyIrLine(insnOff, "$obj.$attr = $valExpr"))
                 }
                 "BINARY_SUBSCR" -> {
                     val key = popOr("0")
@@ -285,7 +327,19 @@ object PythonBytecodeParser {
                     val key = popOr("0")
                     val container = popOr("arr")
                     val value = popOr("None")
-                    lines.add("$container[$key] = $value")
+                    irLines.add(PyIrLine(insnOff, "$container[$key] = $value"))
+                }
+                "BINARY_SLICE" -> {
+                    val stop = popOr("None")
+                    val start = popOr("None")
+                    val seq = popOr("seq")
+                    stack.addLast("$seq[$start:$stop]")
+                }
+                "BUILD_SLICE" -> {
+                    val step = if (arg == 3) popOr("None") else null
+                    val stop = popOr("None")
+                    val start = popOr("None")
+                    stack.addLast(if (step != null) "$start:$stop:$step" else "$start:$stop")
                 }
                 "BINARY_ADD", "INPLACE_ADD" -> binOp(stack, "+")
                 "BINARY_SUBTRACT", "INPLACE_SUBTRACT" -> binOp(stack, "-")
@@ -299,7 +353,7 @@ object PythonBytecodeParser {
                 "UNARY_NOT" -> stack.addLast("not ${popOr("False")}")
                 "COMPARE_OP" -> {
                     val ops = listOf("<", "<=", "==", "!=", ">", ">=")
-                    val sym = ops.getOrElse(if (ver.first == 3 && ver.second >= 12) arg ushr 4 else arg) { "==" }
+                    val sym = ops.getOrElse(if (isPy312Plus) arg ushr 4 else arg) { "==" }
                     binOp(stack, sym)
                 }
                 "IS_OP" -> binOp(stack, if (arg == 1) "is not" else "is")
@@ -322,19 +376,36 @@ object PythonBytecodeParser {
                     }
                     stack.addLast("{${pairs.reversed().joinToString(", ")}}")
                 }
+                "LIST_APPEND" -> {
+                    val elem = popOr("x")
+                    activeCompExpr = "[$elem for item in iterable]"
+                    stack.addLast(activeCompExpr!!)
+                }
+                "SET_ADD" -> {
+                    val elem = popOr("x")
+                    activeCompExpr = "{$elem for item in iterable}"
+                    stack.addLast(activeCompExpr!!)
+                }
+                "MAP_ADD" -> {
+                    val v = popOr("v")
+                    val k = popOr("k")
+                    activeCompExpr = "{$k: $v for k, v in iterable}"
+                    stack.addLast(activeCompExpr!!)
+                }
                 "BUILD_STRING" -> {
                     val parts = (0 until arg).map { popOr("''") }.reversed()
-                    stack.addLast(parts.joinToString(" + "))
+                    stack.addLast("f\"${parts.joinToString("") { if (it.startsWith("\"") && it.endsWith("\"")) it.drop(1).dropLast(1) else "{$it}" }}\"")
                 }
                 "FORMAT_VALUE" -> {
                     val v = popOr("val")
-                    stack.addLast("str($v)")
+                    stack.addLast(v)
                 }
                 "KW_NAMES" -> {
                     val c = code.consts.getOrNull(arg) as? MarshalObj.PyTuple
                     lastKwNames = c?.items?.map { (it as? MarshalObj.PyStr)?.value ?: "kw" }.orEmpty()
                 }
-                "CALL", "CALL_FUNCTION", "CALL_METHOD" -> {
+                "CALL", "CALL_FUNCTION", "CALL_METHOD", "CALL_KW" -> {
+                    val kwTupleFromStack = if (opName == "CALL_KW") popOr("()") else null
                     val argsList = (0 until arg).map { popOr("arg") }.reversed()
                     val formattedArgs = if (lastKwNames.isNotEmpty() && lastKwNames.size <= argsList.size) {
                         val posCount = argsList.size - lastKwNames.size
@@ -342,6 +413,8 @@ object PythonBytecodeParser {
                         val kw = argsList.drop(posCount).zip(lastKwNames).map { (v, k) -> "$k=$v" }
                         lastKwNames = emptyList()
                         (pos + kw).joinToString(", ")
+                    } else if (kwTupleFromStack != null) {
+                        "${argsList.joinToString(", ")}, **$kwTupleFromStack"
                     } else {
                         argsList.joinToString(", ")
                     }
@@ -357,7 +430,7 @@ object PythonBytecodeParser {
                 "POP_TOP" -> {
                     val expr = popOr("")
                     if (expr.isNotBlank() && expr != "None" && !expr.startsWith("<code ")) {
-                        lines.add(expr)
+                        irLines.add(PyIrLine(insnOff, expr))
                     }
                 }
                 "IMPORT_NAME" -> {
@@ -365,17 +438,17 @@ object PythonBytecodeParser {
                     if (stack.size >= 2) {
                         popOr("()"); popOr("0")
                     }
-                    lines.add("import $mod")
+                    irLines.add(PyIrLine(insnOff, "import $mod"))
                     stack.addLast(mod.substringBefore('.'))
                 }
                 "IMPORT_FROM" -> {
                     val sym = code.names.getOrNull(arg) ?: "sym"
                     val mod = stack.lastOrNull() ?: "module"
-                    lines.add("from $mod import $sym")
+                    irLines.add(PyIrLine(insnOff, "from $mod import $sym"))
                     stack.addLast(sym)
                 }
                 "MAKE_FUNCTION" -> {
-                    val funcName = if (ver.first == 3 && ver.second < 11) popOr("__anon__").trim('\'', '"') else "__anon__"
+                    val funcName = if (!isPy311Plus) popOr("__anon__").trim('\'', '"') else "__anon__"
                     val codeRef = popOr("<code __anon__>")
                     val childObj = findCodeByLabel(code.consts, codeRef)
                     if (childObj != null) {
@@ -389,57 +462,147 @@ object PythonBytecodeParser {
                         stack.addLast("def $funcName(): pass")
                     }
                 }
-                "POP_JUMP_IF_FALSE", "POP_JUMP_FORWARD_IF_FALSE", "POP_JUMP_BACKWARD_IF_FALSE" -> {
+                "POP_JUMP_IF_FALSE", "POP_JUMP_FORWARD_IF_FALSE" -> {
                     val cond = popOr("cond")
-                    lines.add("if $cond:  # conditional branch (offset ${i + 2 + arg * 2})")
+                    val tgt = fwdTarget(arg)
+                    irLines.add(PyIrLine(insnOff, "if $cond:", jumpTarget = tgt, condExpr = cond))
+                }
+                "POP_JUMP_BACKWARD_IF_FALSE" -> {
+                    val cond = popOr("cond")
+                    val tgt = absOrBackTarget(opName, arg)
+                    irLines.add(PyIrLine(insnOff, "if $cond:", jumpTarget = tgt, condExpr = cond))
                 }
                 "POP_JUMP_IF_TRUE", "POP_JUMP_FORWARD_IF_TRUE" -> {
                     val cond = popOr("cond")
-                    lines.add("if not ($cond):  # branch")
+                    val tgt = fwdTarget(arg)
+                    irLines.add(PyIrLine(insnOff, "if not ($cond):", jumpTarget = tgt, condExpr = "not ($cond)"))
+                }
+                "POP_JUMP_IF_NONE" -> {
+                    val v = popOr("val")
+                    val tgt = fwdTarget(arg)
+                    irLines.add(PyIrLine(insnOff, "if $v is not None:", jumpTarget = tgt, condExpr = "$v is not None"))
+                }
+                "POP_JUMP_IF_NOT_NONE" -> {
+                    val v = popOr("val")
+                    val tgt = fwdTarget(arg)
+                    irLines.add(PyIrLine(insnOff, "if $v is None:", jumpTarget = tgt, condExpr = "$v is None"))
                 }
                 "FOR_ITER" -> {
                     val iterExpr = stack.lastOrNull() ?: "iterable"
-                    lines.add("for item in $iterExpr:")
+                    val tgt = fwdTarget(arg)
+                    irLines.add(PyIrLine(insnOff, "for item in $iterExpr:", jumpTarget = tgt, isLoopHeader = true))
                 }
-                "JUMP_BACKWARD", "JUMP_ABSOLUTE" -> {
-                    if (!jumpBackSeen) {
-                        jumpBackSeen = true
-                        lines.add("# loop back-edge")
-                    }
+                "JUMP_FORWARD" -> {
+                    val tgt = fwdTarget(arg)
+                    irLines.add(PyIrLine(insnOff, "# jump -> $tgt", jumpTarget = tgt, isUncondJump = true))
+                }
+                "JUMP_BACKWARD", "JUMP_BACKWARD_NO_INTERRUPT", "JUMP_ABSOLUTE" -> {
+                    val tgt = absOrBackTarget(opName, arg)
+                    irLines.add(PyIrLine(insnOff, "# loop_back -> $tgt", jumpTarget = tgt, isUncondJump = true))
+                }
+                "PUSH_EXC_INFO" -> {
+                    irLines.add(PyIrLine(insnOff, "try:", isTryStart = true))
+                }
+                "CHECK_EXC_MATCH" -> {
+                    val excType = popOr("Exception")
+                    irLines.add(PyIrLine(insnOff, "except $excType as exc:", isExceptMatch = true))
                 }
                 "RAISE_VARARGS" -> {
                     val exc = if (arg > 0) popOr("Exception()") else ""
-                    lines.add("raise $exc".trimEnd())
+                    irLines.add(PyIrLine(insnOff, "raise $exc".trimEnd()))
                 }
                 "RETURN_VALUE" -> {
                     val ret = popOr("None")
                     if (!isModule || ret != "None") {
-                        lines.add("return $ret")
+                        irLines.add(PyIrLine(insnOff, "return $ret"))
                     }
                 }
             }
 
-            i += 2
-            i += inlineCacheSlots(ver, opName) * 2
+            i = nextPc
         }
 
-        if (lines.isEmpty()) {
+        if (irLines.isEmpty()) {
             out.appendLine("${pad}pass")
             return
         }
-        var activeIndent = 0
-        for (line in lines) {
-            for (subLine in line.lines()) {
+
+        // Structured block indentation & if/else/while/for/try recovery
+        data class PyBlock(val endOffset: Int, val elseTarget: Int? = null, val kind: String = "if")
+        val blockStack = ArrayDeque<PyBlock>()
+
+        fun closeBlocksAt(off: Int) {
+            while (blockStack.isNotEmpty() && off >= blockStack.last().endOffset) {
+                val closed = blockStack.removeLast()
+                if (closed.elseTarget != null && closed.elseTarget > off) {
+                    val p = pad + "    ".repeat(blockStack.size)
+                    out.appendLine("${p}else:")
+                    blockStack.addLast(PyBlock(endOffset = closed.elseTarget, kind = "else"))
+                    break
+                }
+            }
+        }
+
+        for (line in irLines) {
+            closeBlocksAt(line.offset)
+            val curPad = pad + "    ".repeat(blockStack.size)
+
+            if (line.isUncondJump && line.jumpTarget != null) {
+                // Check if this closes a while loop back-edge
+                if (line.jumpTarget < line.offset) {
+                    val loopIdx = blockStack.indexOfLast { it.kind == "while" || it.kind == "for" }
+                    if (loopIdx >= 0) continue
+                }
+                // Check if this forward jump opens an else branch for an active `if` block
+                val topIf = blockStack.lastOrNull()
+                if (topIf != null && topIf.kind == "if" && line.jumpTarget > topIf.endOffset) {
+                    blockStack.removeLast()
+                    blockStack.addLast(topIf.copy(elseTarget = line.jumpTarget))
+                }
+                continue
+            }
+
+            if (line.isLoopHeader && line.jumpTarget != null) {
+                out.appendLine("$curPad${line.text}")
+                blockStack.addLast(PyBlock(endOffset = line.jumpTarget, kind = "for"))
+                continue
+            }
+
+            if (line.condExpr != null && line.jumpTarget != null && line.jumpTarget > line.offset) {
+                val hasBackEdge = irLines.any {
+                    it.isUncondJump && it.offset > line.offset && it.offset < line.jumpTarget &&
+                        (it.jumpTarget ?: Int.MAX_VALUE) <= line.offset
+                }
+                if (hasBackEdge) {
+                    out.appendLine("${curPad}while ${line.condExpr}:")
+                    blockStack.addLast(PyBlock(endOffset = line.jumpTarget, kind = "while"))
+                } else {
+                    out.appendLine("${curPad}if ${line.condExpr}:")
+                    blockStack.addLast(PyBlock(endOffset = line.jumpTarget, kind = "if"))
+                }
+                continue
+            }
+
+            if (line.isTryStart) {
+                out.appendLine("${curPad}try:")
+                blockStack.addLast(PyBlock(endOffset = Int.MAX_VALUE, kind = "try"))
+                continue
+            }
+            if (line.isExceptMatch) {
+                while (blockStack.isNotEmpty() && blockStack.last().kind != "try") blockStack.removeLast()
+                if (blockStack.isNotEmpty() && blockStack.last().kind == "try") blockStack.removeLast()
+                val excPad = pad + "    ".repeat(blockStack.size)
+                out.appendLine("$excPad${line.text}")
+                blockStack.addLast(PyBlock(endOffset = Int.MAX_VALUE, kind = "except"))
+                continue
+            }
+
+            for (subLine in line.text.lines()) {
                 if (subLine.startsWith("def ")) {
                     if (isModule && out.isNotEmpty()) out.appendLine()
                     out.appendLine("$pad$subLine")
                 } else {
-                    out.appendLine("$pad${"    ".repeat(activeIndent)}$subLine")
-                }
-                if (subLine.startsWith("for ") || (subLine.startsWith("if ") && subLine.contains(":"))) {
-                    if (activeIndent < 3) activeIndent++
-                } else if (subLine.startsWith("# loop back-edge") && activeIndent > 0) {
-                    activeIndent--
+                    out.appendLine("$curPad$subLine")
                 }
             }
         }
@@ -507,26 +670,31 @@ object PythonBytecodeParser {
     }
 
     private fun opcodeTableFor(ver: Pair<Int, Int>): Map<Int, String> {
-        // Core opcode table covering Python 3.8–3.10 and 3.11–3.13
+        // Core opcode table covering Python 3.8–3.10 and 3.11–3.14+
         return if (ver.first == 3 && ver.second >= 11) {
             mapOf(
-                1 to "POP_TOP", 9 to "NOP", 11 to "UNARY_NEGATIVE", 12 to "UNARY_NOT",
-                25 to "BINARY_SUBSCR", 60 to "STORE_SUBSCR", 68 to "GET_ITER",
-                83 to "RETURN_VALUE", 87 to "POP_EXCEPT", 90 to "STORE_NAME",
-                91 to "DELETE_NAME", 92 to "UNPACK_SEQUENCE", 93 to "FOR_ITER",
-                95 to "STORE_ATTR", 97 to "STORE_GLOBAL", 100 to "LOAD_CONST",
+                1 to "POP_TOP", 2 to "PUSH_NULL", 4 to "END_FOR", 9 to "NOP",
+                11 to "UNARY_NEGATIVE", 12 to "UNARY_NOT", 25 to "BINARY_SUBSCR",
+                26 to "BINARY_SLICE", 35 to "PUSH_EXC_INFO", 36 to "CHECK_EXC_MATCH",
+                60 to "STORE_SUBSCR", 68 to "GET_ITER", 83 to "RETURN_VALUE",
+                87 to "POP_EXCEPT", 90 to "STORE_NAME", 91 to "DELETE_NAME",
+                92 to "UNPACK_SEQUENCE", 93 to "FOR_ITER", 95 to "STORE_ATTR",
+                97 to "STORE_GLOBAL", 99 to "SWAP", 100 to "LOAD_CONST",
                 101 to "LOAD_NAME", 102 to "BUILD_TUPLE", 103 to "BUILD_LIST",
                 104 to "BUILD_SET", 105 to "BUILD_MAP", 106 to "LOAD_ATTR",
                 107 to "COMPARE_OP", 108 to "IMPORT_NAME", 109 to "IMPORT_FROM",
                 110 to "JUMP_FORWARD", 114 to "POP_JUMP_FORWARD_IF_FALSE",
                 115 to "POP_JUMP_FORWARD_IF_TRUE", 116 to "LOAD_GLOBAL",
-                117 to "IS_OP", 118 to "CONTAINS_OP", 121 to "RETURN_CONST",
-                122 to "BINARY_OP", 124 to "LOAD_FAST", 125 to "STORE_FAST",
-                126 to "DELETE_FAST", 130 to "RAISE_VARARGS", 132 to "MAKE_FUNCTION",
-                140 to "JUMP_BACKWARD", 144 to "EXTENDED_ARG", 151 to "RESUME",
-                155 to "FORMAT_VALUE", 157 to "BUILD_STRING", 160 to "LOAD_METHOD",
-                166 to "PRECALL", 171 to "CALL", 172 to "KW_NAMES",
-                2 to "PUSH_NULL"
+                117 to "IS_OP", 118 to "CONTAINS_OP", 120 to "COPY",
+                121 to "RETURN_CONST", 122 to "BINARY_OP", 124 to "LOAD_FAST",
+                125 to "STORE_FAST", 126 to "DELETE_FAST", 128 to "POP_JUMP_IF_NONE",
+                129 to "POP_JUMP_IF_NOT_NONE", 130 to "RAISE_VARARGS",
+                132 to "MAKE_FUNCTION", 133 to "BUILD_SLICE", 134 to "JUMP_BACKWARD_NO_INTERRUPT",
+                140 to "JUMP_BACKWARD", 143 to "LOAD_FAST_AND_CLEAR", 144 to "EXTENDED_ARG",
+                145 to "LIST_APPEND", 146 to "SET_ADD", 147 to "MAP_ADD",
+                151 to "RESUME", 155 to "FORMAT_VALUE", 157 to "BUILD_STRING",
+                160 to "LOAD_METHOD", 166 to "PRECALL", 171 to "CALL",
+                172 to "KW_NAMES", 173 to "CALL_KW"
             )
         } else {
             mapOf(
@@ -543,9 +711,10 @@ object PythonBytecodeParser {
                 110 to "JUMP_FORWARD", 113 to "JUMP_ABSOLUTE", 114 to "POP_JUMP_IF_FALSE",
                 115 to "POP_JUMP_IF_TRUE", 116 to "LOAD_GLOBAL", 124 to "LOAD_FAST",
                 125 to "STORE_FAST", 130 to "RAISE_VARARGS", 131 to "CALL_FUNCTION",
-                132 to "MAKE_FUNCTION", 141 to "CALL_FUNCTION_KW", 144 to "EXTENDED_ARG",
-                155 to "FORMAT_VALUE", 157 to "BUILD_STRING", 160 to "LOAD_METHOD",
-                161 to "CALL_METHOD"
+                132 to "MAKE_FUNCTION", 133 to "BUILD_SLICE", 141 to "CALL_FUNCTION_KW",
+                144 to "EXTENDED_ARG", 145 to "LIST_APPEND", 146 to "SET_ADD",
+                147 to "MAP_ADD", 155 to "FORMAT_VALUE", 157 to "BUILD_STRING",
+                160 to "LOAD_METHOD", 161 to "CALL_METHOD"
             )
         }
     }

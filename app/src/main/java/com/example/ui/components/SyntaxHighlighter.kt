@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import com.example.core.editor.CodeSyntaxTheme
 import com.example.ui.theme.CxIndigo
 import com.example.ui.theme.CxTextMuted
 import com.example.ui.theme.CxTextPrimary
@@ -18,11 +19,75 @@ import com.example.ui.theme.SignalAmberDark
 import com.example.ui.theme.TextMutedDark
 import com.example.ui.theme.TextPrimaryDark
 
+data class CodeSyntaxPalette(
+    val comment: Color,
+    val string: Color,
+    val annotation: Color,
+    val keyword: Color,
+    val type: Color,
+    val number: Color,
+    val background: Color?,
+    val defaultText: Color?
+)
+
 /**
  * Ultra-lightweight line-level syntax highlighter designed for lazy Compose lists.
- * Supports both CX Light and Dark Workbench color palettes for crisp readability.
+ * Supports ByteLab Default, Dracula, Monokai, Tokyo Night, and Nord syntax palettes.
  */
 object SyntaxHighlighter {
+
+    fun paletteFor(theme: CodeSyntaxTheme, darkTheme: Boolean = false): CodeSyntaxPalette = when (theme) {
+        CodeSyntaxTheme.DRACULA -> CodeSyntaxPalette(
+            comment = Color(0xFF6272A4),
+            string = Color(0xFFF1FA8C),
+            annotation = Color(0xFFFFB86C),
+            keyword = Color(0xFFFF79C6),
+            type = Color(0xFF8BE9FD),
+            number = Color(0xFFBD93F9),
+            background = Color(0xFF282A36),
+            defaultText = Color(0xFFF8F8F2)
+        )
+        CodeSyntaxTheme.MONOKAI -> CodeSyntaxPalette(
+            comment = Color(0xFF75715E),
+            string = Color(0xFFE6DB74),
+            annotation = Color(0xFFFD971F),
+            keyword = Color(0xFFF92672),
+            type = Color(0xFF66D9EF),
+            number = Color(0xFFAE81FF),
+            background = Color(0xFF272822),
+            defaultText = Color(0xFFF8F8F2)
+        )
+        CodeSyntaxTheme.TOKYO_NIGHT -> CodeSyntaxPalette(
+            comment = Color(0xFF565F89),
+            string = Color(0xFF9ECE6A),
+            annotation = Color(0xFFE0AF68),
+            keyword = Color(0xFFBB9AF7),
+            type = Color(0xFF7DCFFF),
+            number = Color(0xFFFF9E64),
+            background = Color(0xFF1A1B26),
+            defaultText = Color(0xFFC0CAF5)
+        )
+        CodeSyntaxTheme.NORD -> CodeSyntaxPalette(
+            comment = Color(0xFF616E88),
+            string = Color(0xFFA3BE8C),
+            annotation = Color(0xFFEBCB8B),
+            keyword = Color(0xFF81A1C1),
+            type = Color(0xFF88C0D0),
+            number = Color(0xFFB48EAD),
+            background = Color(0xFF2E3440),
+            defaultText = Color(0xFFD8DEE9)
+        )
+        CodeSyntaxTheme.BYTELAB_DEFAULT -> CodeSyntaxPalette(
+            comment = if (darkTheme) TextMutedDark else CxTextMuted,
+            string = if (darkTheme) ProvenanceEmeraldDark else CxTileTeal,
+            annotation = if (darkTheme) SignalAmberDark else SignalAmber,
+            keyword = if (darkTheme) KotlinVioletDark else CxTilePurple,
+            type = if (darkTheme) ElectricCyanDark else CxIndigo,
+            number = if (darkTheme) Color(0xFFFDA4AF) else CxTileCrimson,
+            background = null,
+            defaultText = null
+        )
+    }
 
     private val keywords = setOf(
         "package", "import", "class", "interface", "object", "enum", "data", "open",
@@ -54,13 +119,19 @@ object SyntaxHighlighter {
         ".registers", ".locals", ".param", ".line", ".annotation", ".prologue", ".local"
     )
 
-    fun highlightLine(line: String, isSmali: Boolean = false, darkTheme: Boolean = false): AnnotatedString {
-        val commentColor = if (darkTheme) TextMutedDark else CxTextMuted
-        val stringColor = if (darkTheme) ProvenanceEmeraldDark else CxTileTeal
-        val annotationColor = if (darkTheme) SignalAmberDark else SignalAmber
-        val keywordColor = if (darkTheme) KotlinVioletDark else CxTilePurple
-        val typeColor = if (darkTheme) ElectricCyanDark else CxIndigo
-        val numberColor = if (darkTheme) Color(0xFFFDA4AF) else CxTileCrimson
+    fun highlightLine(
+        line: String,
+        isSmali: Boolean = false,
+        darkTheme: Boolean = false,
+        syntaxTheme: CodeSyntaxTheme = CodeSyntaxTheme.BYTELAB_DEFAULT
+    ): AnnotatedString {
+        val pal = paletteFor(syntaxTheme, darkTheme)
+        val commentColor = pal.comment
+        val stringColor = pal.string
+        val annotationColor = pal.annotation
+        val keywordColor = pal.keyword
+        val typeColor = pal.type
+        val numberColor = pal.number
 
         val trimmed = line.trimStart()
         if (trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith(";") ||

@@ -149,6 +149,8 @@ fun SettingsScreen(
     onOpenReleasePage: (GitHubReleaseInfo) -> Unit,
     onExportVerifiedApk: (String, GitHubReleaseInfo) -> Unit,
     onOpenRepositoryUrl: () -> Unit,
+    cachedReleaseInfo: GitHubReleaseInfo? = null,
+    onExportDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -157,6 +159,7 @@ fun SettingsScreen(
     var showEditorSettings by remember { mutableStateOf(false) }
     var showLicensesDialog by remember { mutableStateOf(false) }
     var showUpdateHistoryDialog by remember { mutableStateOf(false) }
+    var showReleaseChangelogDialog by remember { mutableStateOf(false) }
     var showDynamicConsentDialog by remember { mutableStateOf(false) }
 
     if (showEditorSettings) {
@@ -229,6 +232,62 @@ fun SettingsScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { showUpdateHistoryDialog = false }) { Text("Close") } }
+        )
+    }
+
+    if (showReleaseChangelogDialog) {
+        val releasePreview = cachedReleaseInfo
+        val shaNote = when (val st = updateState) {
+            is UpdateCheckState.VerifiedReady ->
+                "SHA-256 Verified: ${st.verification.sha256Computed.take(16)}... (signature ${if (st.verification.signatureMatched) "matched" else "unverified"})"
+            is UpdateCheckState.VerificationRejected ->
+                "Verification Rejected: ${st.verification.failureReason ?: "Failed"}"
+            else ->
+                releasePreview?.expectedSha256?.let { "Expected SHA-256: ${it.take(16)}..." }
+                    ?: "SHA-256 & APK signing verification active"
+        }
+        AlertDialog(
+            onDismissRequest = { showReleaseChangelogDialog = false },
+            icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text(releasePreview?.title ?: "ByteLab Release Notes") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${releasePreview?.tagName ?: "v${BuildConfig.VERSION_NAME}"} • ${releasePreview?.publishedAt ?: "Current"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = shaNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ProvenanceEmerald
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        text = releasePreview?.changelogBody?.ifBlank { "No changelog details provided for this release." }
+                            ?: "No changelog details cached yet. Check GitHub Releases to pull the latest notes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                if (releasePreview != null && releasePreview.htmlUrl.isNotBlank()) {
+                    TextButton(onClick = {
+                        showReleaseChangelogDialog = false
+                        onOpenReleasePage(releasePreview)
+                    }) {
+                        Text("Open on GitHub")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReleaseChangelogDialog = false }) { Text("Close") }
+            }
         )
     }
 
@@ -667,6 +726,12 @@ fun SettingsScreen(
                         onClick = onViewCrashLog,
                         testTag = "settings_crash_log_row"
                     )
+                    SettingsClickableRow(
+                        title = "Export diagnostic bundle (.zip)",
+                        subtitle = "Package runtime metrics, native core status, scan/update verification & crash log",
+                        onClick = onExportDiagnostics,
+                        testTag = "settings_export_diagnostics"
+                    )
                 }
             }
 
@@ -692,7 +757,7 @@ fun SettingsScreen(
                     SettingsClickableRow(
                         title = "Threat Database (${threatDbRuleCount} rules / ${threatDbModules.size} modules)",
                         subtitle = "Streaming asset modules with 24-entry LRU cache — tap to browse rules",
-                        onClick = { onOpenMalwareAnalysis(3) },
+                        onClick = { onOpenMalwareAnalysis(4) },
                         testTag = "settings_threat_db_browse"
                     )
                     OutlinedButton(
@@ -750,6 +815,25 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("History (${updateHistory.size})")
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { showReleaseChangelogDialog = true },
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("settings_release_changelog")
+                        ) {
+                            Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Release Changelog")
+                        }
+                        OutlinedButton(
+                            onClick = onExportDiagnostics,
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("settings_export_diagnostics_btn")
+                        ) {
+                            Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Diagnostics ZIP")
                         }
                     }
 

@@ -166,8 +166,11 @@ class GodotBackend(
                         "# ── Resolved Compiled GDScript (.gdc) Target: $resolvedEntry ──\n${rep.reconstructedStub}"
                     }
                     resolvedEntry.endsWith(".res", ignoreCase = true) || resolvedEntry.endsWith(".scn", ignoreCase = true) -> {
-                        val hdr = com.example.core.engine.GodotAndUnityParser.parseGodotBinaryResHeader(targetBytes)
-                        "# ── Resolved Binary Resource Target: $resolvedEntry (${targetBytes.size} bytes) ──\n$hdr"
+                        val decoded = com.example.core.engine.GodotAndUnityParser.decodeGodotBinaryResToText(
+                            targetBytes,
+                            resolvedEntry.substringAfterLast('/')
+                        )
+                        "# ── Resolved Binary Resource Target: $resolvedEntry (${targetBytes.size} bytes) ──\n${decoded.textOutput}"
                     }
                     else -> "# ── Resolved Target Found: $resolvedEntry (${targetBytes.size} bytes) ──"
                 }
@@ -232,41 +235,38 @@ class GodotBackend(
                 virtualPath = node.virtualPath,
                 content = gdcReport.reconstructedStub,
                 provenance = SourceProvenance.RECONSTRUCTED_METADATA,
-                confidence = 0.74f,
-                metadataNotes = listOf("Compiled GDScript bytecode analyzed via $engineLabel (autoloads, resource paths, API symbols)."),
+                confidence = 0.78f,
+                metadataNotes = listOf("Disassembled GDScript bytecode via $engineLabel (autoloads, resource paths, API symbols, tokens)."),
                 availableBackends = listOf(BackendType.GODOT, BackendType.RAW_INFO),
                 durationMs = System.currentTimeMillis() - startMs,
                 peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
             )
         }
 
-        // Binary Godot resource (.scn / .res)
+        // Binary Godot resource (.scn / .res) — decoded to readable .tscn / .tres text
         if (lower.endsWith(".scn") || lower.endsWith(".res")) {
             val read = if (archiveReader.isZipArchive(workspaceArchive)) {
-                archiveReader.readEntryBounded(workspaceArchive, rawPath, 256 * 1024)
+                archiveReader.readEntryBounded(workspaceArchive, rawPath, 1024 * 1024)
             } else {
                 StreamingArchiveReader.ReadResult(ByteArray(0), false, 0L)
             }
-            val info = com.example.core.engine.GodotAndUnityParser.parseGodotBinaryResHeader(read.bytes)
-            val content = buildString {
-                appendLine("# ByteLab Godot Binary Resource Inspector — ${node.displayName}")
-                appendLine(info)
-            }
+            val decoded = com.example.core.engine.GodotAndUnityParser.decodeGodotBinaryResToText(read.bytes, node.displayName)
+            val titleSuffix = if (lower.endsWith(".scn")) ".tscn" else ".tres"
             return ReconstructionOutput(
                 backend = type,
-                title = "${node.displayName}.txt",
+                title = "${node.displayName}$titleSuffix",
                 virtualPath = node.virtualPath,
-                content = content,
+                content = decoded.textOutput,
                 provenance = SourceProvenance.RECONSTRUCTED_METADATA,
-                confidence = 0.85f,
-                metadataNotes = listOf("Parsed Godot binary resource header."),
+                confidence = if (decoded.ok) 0.90f else 0.72f,
+                metadataNotes = listOf("Decoded Godot binary ${decoded.magic} (${decoded.resourceType}) to readable ${titleSuffix} text."),
                 availableBackends = listOf(BackendType.GODOT, BackendType.RAW_INFO),
                 durationMs = System.currentTimeMillis() - startMs,
                 peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
             )
         }
 
-        // Binary GDPC .pck / .sparsepck inspection — Rust fast path with JVM fallback
+        // Binary GDPC .pck / .sparsepck inspection — Rust fast path with JVM fallback & companion APK resolution
         val isPack = lower.endsWith(".pck") || lower.endsWith(".sparsepck")
         val extractedPack = if (isPack && archiveReader.isZipArchive(workspaceArchive)) {
             val tmp = File(tempDexDir, "pck_${rawPath.hashCode()}_${node.displayName}")
@@ -287,6 +287,9 @@ class GodotBackend(
 
         val pckReport = if (extractedPack != null) {
             val catalog = com.example.core.engine.GodotAndUnityParser.parseGodotPck(extractedPack, maxEntries = 500)
+            val sparseCheck = if (catalog.isSparse && archiveReader.isZipArchive(workspaceArchive)) {
+                com.example.core.engine.GodotAndUnityParser.inspectSparseExternalResolution(extractedPack, workspaceArchive, maxEntries = 2000)
+            } else null
             if (extractedPack != workspaceArchive) runCatching { extractedPack.delete() }
             buildString {
                 appendLine("# ByteLab GodotBackend — ${if (catalog.isSparse) "Sparse PCK (.sparsepck)" else "GDPC Resource Pack"}")
@@ -296,7 +299,13 @@ class GodotBackend(
                 appendLine("# Project Config: project.godot=${catalog.hasProjectGodot} | project.binary=${catalog.hasProjectBinary}")
                 appendLine("# Total Files   : ${catalog.totalFiles} (gd=${catalog.gdCount}, gdc=${catalog.gdcCount}, tscn/scn=${catalog.tscnCount}, tres/res=${catalog.tresCount}, remap=${catalog.remapCount}, import=${catalog.importCount}, media=${catalog.mediaCount})")
                 if (catalog.isSparse) {
-                    appendLine("# Note          : Sparse PCK stores file index metadata here while payloads may live as loose files under assets/ or inside companion packs.")
+                    appendLine("# Note          : Sparse PCK stores directory metadata here while external [EXT] payloads live in APK assets/.")
+                }
+                if (sparseCheck != null && sparseCheck.totalSparseEntries > 0) {
+                    appendLine("# Sparse Linker : ${sparseCheck.matchedInApkCount}/${sparseCheck.totalSparseEntries} [EXT] entries resolved in APK assets/ (unmatched=${sparseCheck.unmatchedCount})")
+                    sparseCheck.sampleMatches.take(8).forEach { (resPath, zipPath) ->
+                        appendLine("#   link: $resPath -> $zipPath")
+                    }
                 }
                 if (!catalog.hasProjectGodot && catalog.hasProjectBinary) {
                     appendLine("# Note          : Exported APK dump — project.godot was compiled into project.binary.")
@@ -331,7 +340,7 @@ class GodotBackend(
             virtualPath = node.virtualPath,
             content = pckReport,
             provenance = SourceProvenance.RECONSTRUCTED_METADATA,
-            confidence = 0.88f,
+            confidence = 0.90f,
             metadataNotes = listOf("Parsed GDPC .pck/.sparsepck directory table via $engineLabel."),
             availableBackends = listOf(BackendType.GODOT, BackendType.RAW_INFO),
             durationMs = System.currentTimeMillis() - startMs,

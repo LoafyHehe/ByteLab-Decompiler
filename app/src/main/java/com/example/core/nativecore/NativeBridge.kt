@@ -94,6 +94,12 @@ object NativeBridge {
     @JvmStatic
     external fun nativeDiffArchives(leftZip: String, rightZip: String): String?
 
+    @JvmStatic
+    external fun nativeDisassembleElf(path: String, maxInsns: Int): String?
+
+    @JvmStatic
+    external fun nativeIndexApkParallel(apkPath: String, maxDexFiles: Int, maxClassesPerDex: Int): String?
+
     fun scanFileForSentinel(path: String, marker: String): Boolean? = invokeNative("sentinel") {
         nativeScanFileForSentinel(path, marker)
     }
@@ -201,6 +207,18 @@ object NativeBridge {
 
     fun diffArchivesJson(leftZip: String, rightZip: String): String? = invokeNative("archive_diff") {
         nativeDiffArchives(leftZip, rightZip)?.takeIf { it.isNotBlank() }
+    }
+
+    fun disassembleElfJson(path: String, maxInsns: Int = 320): String? = invokeNative("elf_disasm") {
+        nativeDisassembleElf(path, maxInsns)?.takeIf { it.isNotBlank() }
+    }
+
+    fun indexApkParallelJson(
+        apkPath: String,
+        maxDexFiles: Int = 24,
+        maxClassesPerDex: Int = 1500
+    ): String? = invokeNative("dex_parallel") {
+        nativeIndexApkParallel(apkPath, maxDexFiles, maxClassesPerDex)?.takeIf { it.isNotBlank() }
     }
 
     /**

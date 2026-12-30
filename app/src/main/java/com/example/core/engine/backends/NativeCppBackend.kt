@@ -92,6 +92,12 @@ class NativeCppBackend(
                     appendLine("// --- Section Headers (${info.sections.size}) ---")
                     appendLine("//   ${info.sections.joinToString(", ")}")
                 }
+                val disasm = com.example.core.engine.ElfDisassembler.disassembleBytes(bytes, maxInstructions = 220)
+                if (disasm.ok && disasm.listing.isNotBlank()) {
+                    appendLine()
+                    appendLine("// --- ${disasm.textSection} Disassembly (${disasm.instructionCount} instructions @ 0x${java.lang.Long.toHexString(disasm.textVaddr)}, ${disasm.symbolCount} symbols) ---")
+                    appendLine(disasm.listing.trimEnd())
+                }
             }
         }
 

@@ -75,6 +75,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -280,6 +281,7 @@ private fun ByteLabRoot(
     val codeEditorSettings by viewModel.codeEditorSettings.collectAsStateWithLifecycle()
     val malwareScans by viewModel.malwareScans.collectAsStateWithLifecycle()
     val activeScanReport by viewModel.activeScanReport.collectAsStateWithLifecycle()
+    val privacyXRayReport by viewModel.privacyXRayReport.collectAsStateWithLifecycle()
     val isScanningMalware by viewModel.isScanningMalware.collectAsStateWithLifecycle()
     val threatDbModules by viewModel.threatDbModules.collectAsStateWithLifecycle()
     val threatDbSummaries by viewModel.threatDbSummaries.collectAsStateWithLifecycle()
@@ -1045,6 +1047,38 @@ private fun ByteLabRoot(
                             )
                             runCatching { context.startActivity(intent) }
                         },
+                        cachedReleaseInfo = remember(updateState, updateHistory) {
+                            viewModel.buildReleaseChangelogPreview()
+                        },
+                        onExportDiagnostics = {
+                            scope.launch {
+                                val zipResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching {
+                                        val diagDir = java.io.File(context.cacheDir, "diagnostics").apply { mkdirs() }
+                                        viewModel.createDiagnosticBundleZip(diagDir)
+                                    }
+                                }
+                                zipResult.onSuccess { zipFile ->
+                                    val shareUri = FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        zipFile
+                                    )
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/zip"
+                                        putExtra(Intent.EXTRA_STREAM, shareUri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "ByteLab Diagnostic Bundle")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share Diagnostic Bundle"))
+                                    }
+                                    snackbarHostState.showSnackbar("Diagnostic bundle ready: ${zipFile.name}")
+                                }.onFailure { err ->
+                                    snackbarHostState.showSnackbar("Diagnostics export failed: ${err.message}")
+                                }
+                            }
+                        },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
@@ -1059,6 +1093,8 @@ private fun ByteLabRoot(
                         threatDbModules = threatDbModules,
                         threatDbSummaries = threatDbSummaries,
                         selectedThreatDetail = selectedThreatDetail,
+                        privacyXRayReport = privacyXRayReport,
+                        onRefreshPrivacyXRay = { viewModel.refreshPrivacyXRayForActiveProject() },
                         initialTab = args.initialTab,
                         onBack = { navController.popBackStack() },
                         onRescanActiveProject = { viewModel.scanActiveProjectForMalware() },
@@ -1111,6 +1147,12 @@ private fun ByteLabRoot(
                             viewModel.stageInspectorIntoDiff(title, code)
                             navController.navigate(RouteDiffViewer) { launchSingleTop = true }
                         },
+                        onSmaliPatchAndSign = { classDesc, methodName, action, matchText, replaceText ->
+                            viewModel.runSmaliDexPatchAndSign(classDesc, methodName, action, matchText, replaceText)
+                            navController.navigate(RouteProjectTools(initialTab = 3)) { launchSingleTop = true }
+                        },
+                        editorSettings = codeEditorSettings,
+                        onUpdateSyntaxTheme = { viewModel.updateSyntaxTheme(it) },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     )
                 }
@@ -1256,6 +1298,9 @@ private fun ByteLabRoot(
                         onExtractEndpoints = { viewModel.extractActiveProjectEndpointsAndSecrets() },
                         onRunRepackSign = { patchPath, patchText ->
                             viewModel.runRepackAndDebugSign(patchPath, patchText)
+                        },
+                        onRunSmaliDexPatch = { classDesc, methodName, action, matchText, replaceText ->
+                            viewModel.runSmaliDexPatchAndSign(classDesc, methodName, action, matchText, replaceText)
                         },
                         onExportSignedApk = { suggestedName ->
                             exportRepackedApkLauncher.launch(suggestedName)

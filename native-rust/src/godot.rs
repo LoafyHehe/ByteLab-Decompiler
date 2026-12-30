@@ -727,6 +727,122 @@ fn is_valid_ident(s: &str) -> bool {
         .all(|&b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+fn decode_gdsc_structured(bytes: &[u8], format_version: u32) -> Option<(Vec<String>, Vec<String>, String)> {
+    let start_pos = if format_version >= 100 && bytes.len() >= 16 && &bytes[0..4] == b"GDSC" {
+        12
+    } else {
+        8
+    };
+    if start_pos + 16 > bytes.len() {
+        return None;
+    }
+    let ident_count = read_u32_le(bytes, start_pos)? as usize;
+    let const_count = read_u32_le(bytes, start_pos + 4)? as usize;
+    let line_count = read_u32_le(bytes, start_pos + 8)? as usize;
+    let token_count = read_u32_le(bytes, start_pos + 12)? as usize;
+    if ident_count > 8192 || const_count > 8192 || line_count > 65536 || token_count > 200_000 {
+        return None;
+    }
+
+    let mut pos = start_pos + 16;
+    let mut idents = Vec::with_capacity(ident_count.min(256));
+    for _ in 0..ident_count {
+        let slen = read_u32_le(bytes, pos)? as usize;
+        pos += 4;
+        if slen > 1024 || pos + slen > bytes.len() {
+            return None;
+        }
+        let slice = &bytes[pos..pos + slen];
+        pos += slen;
+        let plain = String::from_utf8_lossy(slice).trim_end_matches('\0').to_string();
+        let xored_vec: Vec<u8> = slice.iter().map(|b| b ^ 0xB6).collect();
+        let xored = String::from_utf8_lossy(&xored_vec).trim_end_matches('\0').to_string();
+        let plain_ok = !plain.is_empty() && plain.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+        let xored_ok = !xored.is_empty() && xored.bytes().all(|c| (0x20..=0x7E).contains(&c));
+        idents.push(if !plain_ok && xored_ok { xored } else { plain });
+    }
+
+    let mut constants = Vec::with_capacity(const_count.min(256));
+    for _ in 0..const_count {
+        if let Some((fmt, raw_s, _)) = format_godot_variant(bytes, &mut pos) {
+            constants.push(raw_s.unwrap_or(fmt));
+        } else {
+            break;
+        }
+    }
+
+    let line_bytes = line_count.saturating_mul(8);
+    if pos + line_bytes <= bytes.len() {
+        pos += line_bytes;
+    }
+
+    let mut disasm = Vec::with_capacity(token_count.min(200));
+    let mut src = String::new();
+    let mut indent = 0usize;
+    let mut need_indent = false;
+
+    for idx in 0..token_count {
+        if pos + 4 > bytes.len() || disasm.len() >= 200 {
+            break;
+        }
+        let raw = read_u32_le(bytes, pos)?;
+        pos += 4;
+        let tk = (raw & 0xFF) as u8;
+        let arg = ((raw >> 8) & 0xFFFF) as usize;
+        let (mnem, emit): (String, String) = match tk {
+            1 => {
+                indent += 1;
+                ("INDENT".to_string(), String::new())
+            }
+            2 => {
+                indent = indent.saturating_sub(1);
+                ("DEDENT".to_string(), String::new())
+            }
+            3 => {
+                need_indent = true;
+                ("NEWLINE".to_string(), "\n".to_string())
+            }
+            6 => {
+                let id = idents.get(arg).cloned().unwrap_or_else(|| format!("id_{arg}"));
+                (format!("IDENT({id})"), id)
+            }
+            7 => {
+                let c = constants.get(arg).cloned().unwrap_or_else(|| format!("const_{arg}"));
+                (format!("CONST({c})"), c)
+            }
+            13 => ("DOT".to_string(), ".".to_string()),
+            14 => ("COMMA".to_string(), ", ".to_string()),
+            15 => ("COLON".to_string(), ":".to_string()),
+            16 => ("PAREN_OPEN".to_string(), "(".to_string()),
+            17 => ("PAREN_CLOSE".to_string(), ")".to_string()),
+            24 => ("ASSIGN".to_string(), " = ".to_string()),
+            36 => ("PR_FUNCTION".to_string(), "func ".to_string()),
+            37 => ("PR_CLASS".to_string(), "class ".to_string()),
+            38 => ("PR_EXTENDS".to_string(), "extends ".to_string()),
+            40 => ("PR_VAR".to_string(), "var ".to_string()),
+            41 => ("PR_CONST".to_string(), "const ".to_string()),
+            42 => ("PR_SIGNAL".to_string(), "signal ".to_string()),
+            46 => ("PR_IF".to_string(), "if ".to_string()),
+            48 => ("PR_ELSE".to_string(), "else".to_string()),
+            49 => ("PR_FOR".to_string(), "for ".to_string()),
+            50 => ("PR_WHILE".to_string(), "while ".to_string()),
+            51 => ("PR_RETURN".to_string(), "return ".to_string()),
+            52 => ("PR_PASS".to_string(), "pass".to_string()),
+            _ => (format!("TOK_0x{tk:02x}"), String::new()),
+        };
+        disasm.push(format!("{idx:04}: {mnem}"));
+        if !emit.is_empty() {
+            if need_indent && emit != "\n" {
+                src.push_str(&"    ".repeat(indent));
+                need_indent = false;
+            }
+            src.push_str(&emit);
+        }
+    }
+
+    Some((idents, disasm, src))
+}
+
 /// Inspects a compiled Godot `.gdc` GDScript bytecode file (Godot 3 & 4 `GDSC`).
 pub fn inspect_gdc_bytes(bytes: &[u8], file_name: &str, total_size: u64) -> GdcInspectReport {
     if bytes.len() < 8 {
@@ -767,6 +883,12 @@ pub fn inspect_gdc_bytes(bytes: &[u8], file_name: &str, total_size: u64) -> GdcI
             || (w[0] == 0x78 && (w[1] == 0x9c || w[1] == 0xda || w[1] == 0x01))
     }) || (is_godot4 && decompressed_size_hint > bytes.len() as u32);
 
+    let structured = if is_gdsc && !is_compressed {
+        decode_gdsc_structured(bytes, format_version)
+    } else {
+        None
+    };
+
     let scan_limit = bytes.len().min(512 * 1024);
     let runs = extract_ascii_runs(&bytes[..scan_limit], 3, 600);
 
@@ -782,6 +904,18 @@ pub fn inspect_gdc_bytes(bytes: &[u8], file_name: &str, total_size: u64) -> GdcI
         "cheat", "dev", "reset", "set_", "get_", "add_", "has_", "is_", "on_", "_ready",
         "_process", "_physics_process", "_input", "emit_signal", "change_scene",
     ];
+
+    if let Some((ref struct_ids, _, _)) = structured {
+        for id in struct_ids {
+            if is_valid_ident(id) && identifiers.len() < 160 && !identifiers.contains(id) {
+                identifiers.push(id.clone());
+                let low = id.to_ascii_lowercase();
+                if API_HINTS.iter().any(|h| low.contains(h)) && likely_api_symbols.len() < 80 {
+                    likely_api_symbols.push(id.clone());
+                }
+            }
+        }
+    }
 
     for r in runs {
         let lower = r.to_ascii_lowercase();
@@ -800,10 +934,10 @@ pub fn inspect_gdc_bytes(bytes: &[u8], file_name: &str, total_size: u64) -> GdcI
             }
         }
         if is_valid_ident(&r) {
-            if identifiers.len() < 160 {
+            if identifiers.len() < 160 && !identifiers.contains(&r) {
                 identifiers.push(r.clone());
             }
-            if API_HINTS.iter().any(|h| lower.contains(h)) && likely_api_symbols.len() < 80 {
+            if API_HINTS.iter().any(|h| lower.contains(h)) && likely_api_symbols.len() < 80 && !likely_api_symbols.contains(&r) {
                 likely_api_symbols.push(r);
             }
         } else if r.len() >= 4 && string_literals.len() < 120 {
@@ -813,7 +947,7 @@ pub fn inspect_gdc_bytes(bytes: &[u8], file_name: &str, total_size: u64) -> GdcI
 
     let mut stub = String::new();
     stub.push_str(&format!(
-        "# ByteLab Compiled GDScript Inspection — {file_name}\n"
+        "# ByteLab GDScript Bytecode Disassembler & Reconstructor — {file_name}\n"
     ));
     stub.push_str(&format!(
         "# Magic: {magic} | Format v{format_version} | Engine: {} | Compressed: {is_compressed}\n",
@@ -825,10 +959,21 @@ pub fn inspect_gdc_bytes(bytes: &[u8], file_name: &str, total_size: u64) -> GdcI
         ));
     }
     stub.push_str(&format!("# File Size: {total_size} bytes\n"));
-    if is_compressed && identifiers.is_empty() {
+    if let Some((_, ref disasm, ref rec_src)) = structured {
+        if !rec_src.trim().is_empty() {
+            stub.push_str("\n# ── Reconstructed GDScript Structure ──\n");
+            stub.push_str(rec_src.trim_end());
+            stub.push('\n');
+        }
+        if !disasm.is_empty() {
+            stub.push_str(&format!("\n# ── Bytecode Token Disassembly ({} tokens) ──\n", disasm.len()));
+            for line in disasm.iter().take(160) {
+                stub.push_str(&format!("# {line}\n"));
+            }
+        }
+    } else if is_compressed && identifiers.is_empty() {
         stub.push_str("# Note: Godot 4 bytecode body is compressed; raw uncompressed token strings require Zstd/zlib decoding.\n");
     }
-    stub.push_str("# Note: Reconstructed metadata only — original comments and .gd source are stripped during export.\n");
 
     if !autoload_refs.is_empty() {
         stub.push_str("\n# Autoload / Manager References:\n");

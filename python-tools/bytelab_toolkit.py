@@ -461,9 +461,24 @@ def cmd_pyc_info(path: str) -> int:
         try:
             code_obj = marshal.loads(payload)
             if hasattr(code_obj, "co_name"):
+                def collect_codes(co: Any, acc: List[Dict[str, Any]]) -> None:
+                    acc.append({
+                        "name": co.co_name,
+                        "args": co.co_argcount,
+                        "locals": list(co.co_varnames),
+                        "names": list(co.co_names),
+                        "first_line": co.co_firstlineno,
+                    })
+                    for c in co.co_consts:
+                        if hasattr(c, "co_code"):
+                            collect_codes(c, acc)
+
+                nested: List[Dict[str, Any]] = []
+                collect_codes(code_obj, nested)
                 out["name"] = code_obj.co_name
                 out["filename"] = code_obj.co_filename
                 out["names"] = list(code_obj.co_names)
+                out["code_objects"] = nested
                 out["disassembly"] = dis.Bytecode(code_obj).dis()
         except Exception as exc:
             out["marshal_note"] = f"Skipped native marshal.loads (version mismatch or corrupt): {exc}"

@@ -215,11 +215,12 @@ fun MediaViewerScreen(
                 if (sig.formatId == "godot_import") {
                     val archivePath = entry.archiveInternalPath
                     val zipPath = entry.localPath
+                    val importText = if (activeFile.length() in 1L..65_536L) {
+                        runCatching { activeFile.readText(StandardCharsets.UTF_8) }.getOrNull().orEmpty()
+                    } else ""
+                    val previewDir = File(context.cacheDir, "zip_media_preview").apply { mkdirs() }
                     val companion: File? = if (archivePath != null && zipPath != null) {
                         val zipFile = File(zipPath)
-                        val importText = if (activeFile.length() in 1L..65_536L) {
-                            runCatching { activeFile.readText(StandardCharsets.UTF_8) }.getOrNull().orEmpty()
-                        } else ""
                         val compZipPath = MediaSignatureDetector.resolveGodotImportCompanionInZip(
                             zipFile = zipFile,
                             archiveInternalPath = archivePath,
@@ -227,14 +228,25 @@ fun MediaViewerScreen(
                         )
                         if (compZipPath != null) {
                             val safeName = compZipPath.substringAfterLast('/').replace(Regex("""[^A-Za-z0-9._-]"""), "_")
-                            val previewDir = File(context.cacheDir, "zip_media_preview").apply { mkdirs() }
                             val compOut = File(previewDir, "${zipFile.name.hashCode()}_${compZipPath.hashCode()}_$safeName")
                             val ready = (compOut.exists() && compOut.length() > 0L) ||
                                 DeviceFileBrowser(context).extractSingleZipEntry(zipFile, compZipPath, compOut)
                             if (ready) compOut else null
-                        } else null
+                        } else {
+                            com.example.core.engine.GodotAndUnityParser.extractGodotImportCompanionFromArchivePck(
+                                zipFile = zipFile,
+                                importFileName = entry.name,
+                                importText = importText,
+                                cacheOutDir = previewDir
+                            )
+                        }
                     } else {
                         MediaSignatureDetector.resolveCompanionFile(activeFile)
+                            ?: com.example.core.engine.GodotAndUnityParser.extractGodotImportCompanionFromNearbyLocalPck(
+                                importFile = activeFile,
+                                importText = importText,
+                                cacheOutDir = previewDir
+                            )
                     }
 
                     if (companion != null && companion.exists()) {

@@ -10,14 +10,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.ByteLabApp
+import com.example.core.diagnostics.CrashReporter
 import com.example.core.editor.CodeEditorPreferences
 import com.example.core.editor.CodeEditorSettings
+import com.example.core.editor.CodeSyntaxTheme
 import com.example.core.engine.AnalysisProgress
 import com.example.core.engine.BackendType
 import com.example.core.engine.BenchmarkResult
 import com.example.core.engine.ClipboardOp
 import com.example.core.engine.CorpusValidationReport
 import com.example.core.engine.DeviceCategoryFilter
+import com.example.core.engine.DiagnosticBundleExporter
 import com.example.core.engine.DeviceDirectoryListing
 import com.example.core.engine.DeviceFileBrowser
 import com.example.core.engine.DeviceFileEntry
@@ -50,6 +53,7 @@ import com.example.core.sandbox.SandboxAuditEvent
 import com.example.core.sandbox.SandboxConfig
 import com.example.core.sandbox.SandboxInspectionResult
 import com.example.core.security.MalwareScanReport
+import com.example.core.security.PermissionPrivacyXRay
 import com.example.core.security.ScanSensitivity
 import com.example.core.security.ThreatDatabaseEntryDetail
 import com.example.core.security.ThreatDatabaseEntrySummary
@@ -313,6 +317,9 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     private val _activeScanReport = MutableStateFlow<MalwareScanReport?>(null)
     val activeScanReport: StateFlow<MalwareScanReport?> = _activeScanReport.asStateFlow()
 
+    private val _privacyXRayReport = MutableStateFlow<PermissionPrivacyXRay.PrivacyXRayReport?>(null)
+    val privacyXRayReport: StateFlow<PermissionPrivacyXRay.PrivacyXRayReport?> = _privacyXRayReport.asStateFlow()
+
     private val _isScanningMalware = MutableStateFlow(false)
     val isScanningMalware: StateFlow<Boolean> = _isScanningMalware.asStateFlow()
 
@@ -417,6 +424,10 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     fun updateCodeEditorSettings(updated: CodeEditorSettings) {
         _codeEditorSettings.value = updated
         CodeEditorPreferences.save(app, updated)
+    }
+
+    fun updateSyntaxTheme(theme: CodeSyntaxTheme) {
+        updateCodeEditorSettings(_codeEditorSettings.value.copy(syntaxTheme = theme))
     }
 
     fun updateAppUiConfig(updated: AppUiConfig) {
@@ -1541,6 +1552,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         runSearch(_searchQuery.value, _searchKind.value)
         viewModelScope.launch {
             _activeScanReport.value = repo.getLatestScanForProject(projectId)
+            refreshPrivacyXRayForActiveProject()
         }
     }
 
@@ -2086,6 +2098,10 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                     sandboxProcessIsolated = sandboxRes?.ranInIsolatedProcess ?: false
                 )
             }
+            val privacy = withContext(Dispatchers.IO) {
+                PermissionPrivacyXRay.analyzeWorkspace(bundle)
+            }
+            _privacyXRayReport.value = privacy
             repo.saveMalwareScan(report)
             _activeScanReport.value = report
             report
@@ -2166,7 +2182,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                     }.take(24).forEach { n ->
                         tempUnits[n.virtualPath] = "${n.displayName}\n${n.summary}"
                     }
-                    malwareEngine.scanSourceUnits(
+                    val scanOut = malwareEngine.scanSourceUnits(
                         projectId = pid,
                         targetName = project.displayName,
                         targetSha256 = project.sha256,
@@ -2175,14 +2191,65 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                         scannedInSandbox = true,
                         sandboxProcessIsolated = sandboxRes?.ranInIsolatedProcess ?: false
                     )
+                    val privacy = PermissionPrivacyXRay.analyzeFromCorpus(
+                        targetName = project.displayName,
+                        declaredPermissions = PermissionPrivacyXRay.extractPermissionsFromArchive(workspaceFile),
+                        sourceUnits = tempUnits
+                    )
+                    scanOut to privacy
                 }
-                repo.saveMalwareScan(report)
-                _activeScanReport.value = report
-                _statusMessage.value = "Scan finished: ${report.overallRiskLevel.label} (${report.findings.size} findings)"
+                val (scanRep, privacyRep) = report
+                _privacyXRayReport.value = privacyRep
+                repo.saveMalwareScan(scanRep)
+                _activeScanReport.value = scanRep
+                _statusMessage.value = "Scan finished: ${scanRep.overallRiskLevel.label} (${scanRep.findings.size} findings)"
             }.onFailure { ex ->
                 _statusMessage.value = "Malware scan failed: ${ex.message}"
             }
             _isScanningMalware.value = false
+        }
+    }
+
+    fun refreshPrivacyXRayForActiveProject() {
+        val pid = _activeProjectId.value ?: return
+        viewModelScope.launch {
+            val project = repo.getProject(pid) ?: return@launch
+            val nodes = repo.getAllNodesBounded(pid, limit = 600)
+            val privacy = withContext(Dispatchers.IO) {
+                val workspaceFile = File(project.workspacePath)
+                val units = LinkedHashMap<String, String>()
+                val projectDir = workspaceFile.parentFile
+                val decompTxt = projectDir?.let { File(it, "decompiled_sources.txt") }
+                if (decompTxt != null && decompTxt.exists()) {
+                    var curClass = "decompiled_sources.txt"
+                    val sb = StringBuilder()
+                    decompTxt.bufferedReader().useLines { lines ->
+                        lines.take(8000).forEach { line ->
+                            if (line.startsWith("// CLASS: ")) {
+                                if (sb.isNotEmpty()) {
+                                    units[curClass] = sb.toString()
+                                    sb.clear()
+                                }
+                                curClass = line.removePrefix("// CLASS: ").trim().ifBlank { curClass }
+                            } else if (sb.length < 128 * 1024) {
+                                sb.append(line).append('\n')
+                            }
+                        }
+                    }
+                    if (sb.isNotEmpty()) units[curClass] = sb.toString()
+                }
+                nodes.forEach { n ->
+                    if (units.size < 450) {
+                        units.putIfAbsent(n.virtualPath, "${n.displayName}\n${n.virtualPath}\n${n.summary}")
+                    }
+                }
+                PermissionPrivacyXRay.analyzeFromCorpus(
+                    targetName = project.displayName,
+                    declaredPermissions = PermissionPrivacyXRay.extractPermissionsFromArchive(workspaceFile),
+                    sourceUnits = units
+                )
+            }
+            _privacyXRayReport.value = privacy
         }
     }
 
@@ -2724,6 +2791,51 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun runSmaliDexPatchAndSign(
+        classDescriptor: String,
+        methodName: String,
+        action: com.example.core.engine.SmaliDexPatcher.PatchAction,
+        matchText: String,
+        replacementText: String
+    ) {
+        val pid = _activeProjectId.value ?: run {
+            _statusMessage.value = "Open an APK or ZIP project first to patch DEX bytecode."
+            return
+        }
+        viewModelScope.launch {
+            _isRepacking.value = true
+            runCatching {
+                val proj = repo.getProject(pid) ?: throw IllegalStateException("Project not found.")
+                val sourceFile = File(proj.workspacePath)
+                val outDir = File(app.cacheDir, "repack_out").apply { mkdirs() }
+                val workDir = File(app.cacheDir, "dex_patch_work").apply { mkdirs() }
+                val baseName = proj.displayName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val outApk = File(outDir, "${baseName}_patched_signed.apk")
+                val spec = com.example.core.engine.SmaliDexPatcher.SmaliPatchSpec(
+                    classDescriptor = classDescriptor,
+                    methodName = methodName,
+                    action = action,
+                    matchText = matchText,
+                    replacementText = replacementText
+                )
+                withContext(Dispatchers.IO) {
+                    com.example.core.engine.SmaliDexPatcher.patchApkAndDebugSign(
+                        sourceArchive = sourceFile,
+                        outputApk = outApk,
+                        workDir = workDir,
+                        spec = spec
+                    ).getOrThrow()
+                }
+            }.onSuccess { (patchRes, repack) ->
+                _repackResult.value = repack
+                _statusMessage.value = "${patchRes.summary} -> signed ${repack.outputFile.name}"
+            }.onFailure { err ->
+                _statusMessage.value = "DEX patch failed: ${err.message}"
+            }
+            _isRepacking.value = false
+        }
+    }
+
     fun exportRepackedApkToUri(destUri: Uri) {
         val staged = _repackResult.value?.outputFile ?: return
         if (!staged.exists()) return
@@ -2742,5 +2854,89 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 _statusMessage.value = "Export failed: ${err.message}"
             }
         }
+    }
+
+    // ---- #20 Release Changelog & Diagnostic ZIP Bundle ----
+
+    fun buildReleaseChangelogPreview(): GitHubReleaseInfo {
+        val cached = when (val st = updateManager.state.value) {
+            is UpdateCheckState.UpdateAvailable -> st.release
+            is UpdateCheckState.Downloading -> st.release
+            is UpdateCheckState.Verifying -> st.release
+            is UpdateCheckState.VerifiedReady -> st.release
+            is UpdateCheckState.VerificationRejected -> st.release
+            else -> null
+        }
+        if (cached != null) return cached
+
+        val lastVerified = updateManager.history.value.firstOrNull()
+        val verificationNote = if (lastVerified != null) {
+            "Last check: ${lastVerified.versionTag} • ${lastVerified.status} (${lastVerified.detail})"
+        } else {
+            "SHA-256 & APK signing identity verification ready"
+        }
+
+        return GitHubReleaseInfo(
+            tagName = "v${BuildConfig.VERSION_NAME}",
+            normalizedVersion = BuildConfig.VERSION_NAME,
+            title = "ByteLab v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
+            changelogBody = buildString {
+                appendLine("What's New in ByteLab v${BuildConfig.VERSION_NAME}:")
+                appendLine("• Upgraded .NET PE metadata + IL disassembler, ARM64/ARM32/x86_64 native ELF disassembler, and Python 3.8–3.14 .pyc control-flow decompiler.")
+                appendLine("• Full Godot .gdc / RSRC / .sparsepck extractor + Unity IL2CPP global-metadata.dat restorer & .import media companion loader.")
+                appendLine("• Built-in OGV/Theora container & frame decoder with automatic fallback playback.")
+                appendLine("• Inline Smali DEX patcher + auto debug-signer, multi-layer deobfuscation & string decryptors, and Permission-to-Class Privacy X-Ray.")
+                appendLine("• Multi-tab IDE workspace with syntax palettes (Dracula, Monokai, Tokyo Night, Nord), pinch-to-zoom, and 1-tap Diagnostic ZIP export.")
+                appendLine()
+                appendLine("Verification status: $verificationNote")
+            }.trim(),
+            publishedAt = "Installed Build",
+            htmlUrl = com.example.core.updater.GitHubUpdateManager.REPO_URL + "/releases",
+            isPrerelease = false,
+            expectedSha256 = null
+        )
+    }
+
+    fun createDiagnosticBundleZip(outDir: File): File {
+        val activeId = _activeProjectId.value
+        val activeProj = projects.value.firstOrNull { it.projectId == activeId }
+        val runtime = _runtimeState.value
+        val scan = _activeScanReport.value
+        val privacy = _privacyXRayReport.value
+        val updateSummary = when (val st = updateManager.state.value) {
+            is UpdateCheckState.Idle -> "Idle (v${BuildConfig.VERSION_NAME})"
+            is UpdateCheckState.Checking -> "Checking GitHub Releases..."
+            is UpdateCheckState.UpToDate -> "Up-to-date (v${st.currentVersion})"
+            is UpdateCheckState.UpdateAvailable -> "Update available: ${st.release.tagName} (SHA-256: ${st.release.expectedSha256?.take(12) ?: "none"})"
+            is UpdateCheckState.Downloading -> "Downloading ${st.release.tagName} (${(st.fraction * 100).toInt()}%)"
+            is UpdateCheckState.Verifying -> "Verifying SHA-256 & APK signature for ${st.release.tagName}"
+            is UpdateCheckState.VerifiedReady -> "Verified Ready: ${st.release.tagName} (SHA-256 ${if (st.verification.sha256Matched) "matched" else "unverified"}, sig ${if (st.verification.signatureMatched) "matched" else "mismatch"})"
+            is UpdateCheckState.VerificationRejected -> "Rejected ${st.release.tagName}: ${st.verification.failureReason ?: "failed"}"
+            is UpdateCheckState.Error -> "Error: ${st.message}"
+        }
+        val historyLines = updateManager.history.value.map { item ->
+            "${item.versionTag} | ${item.status} | verified=${item.verified} | ${item.detail}"
+        }
+        val outFile = File(outDir, "bytelab_diagnostics_${System.currentTimeMillis()}.zip")
+        return DiagnosticBundleExporter.exportDiagnosticZip(
+            outFile = outFile,
+            input = DiagnosticBundleExporter.DiagnosticSnapshotInput(
+                nativeCoreLoaded = runtime.nativeCoreLoaded,
+                nativeAbiInfo = runtime.supportedAbis.joinToString(", "),
+                activeProjectName = activeProj?.displayName,
+                activeProjectPath = activeProj?.workspacePath,
+                activeScanRisk = scan?.let { "${it.overallRiskLevel.name} (${it.findings.size} findings, score ${it.overallScore}/100)" },
+                privacyGrade = privacy?.let { "Grade ${it.privacyGrade} (${it.privacyRiskScore}/100, ${it.declaredPermissionsCount} permissions)" },
+                updateStatusSummary = updateSummary,
+                updateHistoryLines = historyLines,
+                crashLogText = CrashReporter.readLastCrash(app),
+                extraNotes = listOf(
+                    "Open Inspector Tabs: ${_openInspectorTabs.value.size}",
+                    "Syntax Theme: ${_codeEditorSettings.value.syntaxTheme.displayName}",
+                    "UI Theme: ${_appUiConfig.value.themeMode.label}"
+                )
+            ),
+            context = app
+        )
     }
 }

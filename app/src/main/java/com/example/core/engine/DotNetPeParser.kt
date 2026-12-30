@@ -31,7 +31,8 @@ class DotNetPeParser {
         val name: String,
         val typeName: String,
         val isStatic: Boolean,
-        val isLiteral: Boolean
+        val isLiteral: Boolean,
+        val constantValue: String? = null
     )
 
     data class DotNetParamInfo(
@@ -49,7 +50,17 @@ class DotNetPeParser {
         val name: String,
         val returnType: String,
         val params: List<Pair<String, String>>,
-        val isStatic: Boolean
+        val isStatic: Boolean,
+        val customAttributes: List<String> = emptyList()
+    )
+
+    data class DotNetPropertyInfo(
+        val token: Int,
+        val name: String,
+        val typeName: String,
+        val getterToken: Int? = null,
+        val setterToken: Int? = null,
+        val customAttributes: List<String> = emptyList()
     )
 
     data class DotNetTypeInfo(
@@ -64,7 +75,9 @@ class DotNetPeParser {
         val isEnum: Boolean,
         val isValueType: Boolean,
         val fields: List<DotNetFieldInfo>,
-        val methods: List<DotNetMethodInfo>
+        val methods: List<DotNetMethodInfo>,
+        val properties: List<DotNetPropertyInfo> = emptyList(),
+        val customAttributes: List<String> = emptyList()
     ) {
         val isCompilerGenerated: Boolean
             get() = name.startsWith("<") || name.startsWith("<>") || namespace.startsWith("System.") && false
@@ -126,6 +139,18 @@ class DotNetPeParser {
     private data class RawTypeRef(val scopeCoded: Int, val nameIdx: Int, val nsIdx: Int)
 
     private data class RawMemberRef(val classCoded: Int, val nameIdx: Int, val sigIdx: Int)
+
+    private data class RawConstant(val typeCode: Int, val parentCoded: Int, val valueBlobIdx: Int)
+
+    private data class RawCustomAttr(val parentCoded: Int, val typeCoded: Int, val valueBlobIdx: Int)
+
+    private data class RawPropertyMap(val parentTypeRow: Int, val propertyList: Int)
+
+    private data class RawProperty(val flags: Int, val nameIdx: Int, val sigIdx: Int)
+
+    private data class RawMethodSemantics(val semantics: Int, val methodRow: Int, val associationCoded: Int)
+
+    private data class RawMethodSpec(val methodCoded: Int, val instBlobIdx: Int)
 
     fun isPeBinary(bytes: ByteArray): Boolean =
         bytes.size >= 64 && bytes[0] == 'M'.code.toByte() && bytes[1] == 'Z'.code.toByte()
@@ -508,6 +533,12 @@ class DotNetPeParser {
         val rawMethods = ArrayList<RawMethodDef>(rowCounts[0x06].coerceAtMost(12000))
         val rawParams = ArrayList<RawParam>(rowCounts[0x08].coerceAtMost(16000))
         val rawMemberRefs = ArrayList<RawMemberRef>(rowCounts[0x0A].coerceAtMost(8000))
+        val rawConstants = ArrayList<RawConstant>(rowCounts[0x0B].coerceAtMost(8000))
+        val rawCustomAttrs = ArrayList<RawCustomAttr>(rowCounts[0x0C].coerceAtMost(12000))
+        val rawPropMaps = ArrayList<RawPropertyMap>(rowCounts[0x15].coerceAtMost(4000))
+        val rawProperties = ArrayList<RawProperty>(rowCounts[0x17].coerceAtMost(8000))
+        val rawMethodSemantics = ArrayList<RawMethodSemantics>(rowCounts[0x18].coerceAtMost(12000))
+        val rawMethodSpecs = ArrayList<RawMethodSpec>(rowCounts[0x2B].coerceAtMost(4000))
         var assemblyName = ""
         var assemblyVersion = ""
         val refAssemblies = ArrayList<String>()
@@ -615,6 +646,35 @@ class DotNetPeParser {
                         val sig = readUInt(p + szMemberRefParent + strSize, blobSize)
                         if (rawMemberRefs.size < 8000) rawMemberRefs.add(RawMemberRef(parent, name, sig))
                     }
+                    0x0B -> {
+                        val typeCode = bytes[p].toInt() and 0xFF
+                        val parent = readUInt(p + 2, szHasConstant)
+                        val valBlob = readUInt(p + 2 + szHasConstant, blobSize)
+                        if (rawConstants.size < 8000) rawConstants.add(RawConstant(typeCode, parent, valBlob))
+                    }
+                    0x0C -> {
+                        val parent = readUInt(p, szHasCustomAttr)
+                        val type = readUInt(p + szHasCustomAttr, szCustomAttrType)
+                        val valBlob = readUInt(p + szHasCustomAttr + szCustomAttrType, blobSize)
+                        if (rawCustomAttrs.size < 12000) rawCustomAttrs.add(RawCustomAttr(parent, type, valBlob))
+                    }
+                    0x15 -> {
+                        val parentType = readUInt(p, simpleSize(0x02))
+                        val propList = readUInt(p + simpleSize(0x02), simpleSize(0x17))
+                        if (rawPropMaps.size < 4000) rawPropMaps.add(RawPropertyMap(parentType, propList))
+                    }
+                    0x17 -> {
+                        val flags = buf.getShort(p).toInt() and 0xFFFF
+                        val name = readUInt(p + 2, strSize)
+                        val sig = readUInt(p + 2 + strSize, blobSize)
+                        if (rawProperties.size < 8000) rawProperties.add(RawProperty(flags, name, sig))
+                    }
+                    0x18 -> {
+                        val sem = buf.getShort(p).toInt() and 0xFFFF
+                        val methodRow = readUInt(p + 2, simpleSize(0x06))
+                        val assoc = readUInt(p + 2 + simpleSize(0x06), szHasSemantics)
+                        if (rawMethodSemantics.size < 12000) rawMethodSemantics.add(RawMethodSemantics(sem, methodRow, assoc))
+                    }
                     0x20 -> {
                         val maj = buf.getShort(p + 4).toInt() and 0xFFFF
                         val min = buf.getShort(p + 6).toInt() and 0xFFFF
@@ -632,6 +692,11 @@ class DotNetPeParser {
                         if (rName.isNotBlank() && refAssemblies.size < 64) {
                             refAssemblies.add("$rName v$maj.$min.$bld.$rev")
                         }
+                    }
+                    0x2B -> {
+                        val meth = readUInt(p, szMethodDefOrRef)
+                        val inst = readUInt(p + szMethodDefOrRef, blobSize)
+                        if (rawMethodSpecs.size < 4000) rawMethodSpecs.add(RawMethodSpec(meth, inst))
                     }
                 }
             }
@@ -660,6 +725,92 @@ class DotNetPeParser {
 
         val blobHelper = BlobSigReader(bytes, blobStream, ::resolveTypeDefOrRefName)
 
+        // Decode Constant table values for fields (0x04 -> HasConstant tag 0)
+        val fieldConstants = HashMap<Int, String>()
+        for (rc in rawConstants) {
+            val tag = rc.parentCoded and 0x03
+            val row = rc.parentCoded ushr 2
+            if (tag == 0 && row > 0) {
+                val decoded = blobHelper.readConstantValue(rc.typeCode, rc.valueBlobIdx)
+                if (decoded != null) fieldConstants[0x04000000 or row] = decoded
+            }
+        }
+
+        // Map CustomAttributes (HasCustomAttribute tag: 0=MethodDef, 1=Field, 2=TypeRef, 3=TypeDef, 9=Property)
+        val customAttrsByToken = HashMap<Int, MutableList<String>>()
+        for (ca in rawCustomAttrs) {
+            val pTag = ca.parentCoded and 0x1F
+            val pRow = ca.parentCoded ushr 5
+            val targetToken = when (pTag) {
+                0 -> 0x06000000 or pRow
+                1 -> 0x04000000 or pRow
+                3 -> 0x02000000 or pRow
+                9 -> 0x17000000 or pRow
+                else -> 0
+            }
+            if (targetToken != 0) {
+                val cTag = ca.typeCoded and 0x07
+                val cRow = ca.typeCoded ushr 3
+                val attrTypeName = when (cTag) {
+                    2 -> { // MethodDef -> owning TypeDef name
+                        val mRow = cRow - 1
+                        val ownerIdx = rawTypeDefs.indices.lastOrNull { rawTypeDefs[it].methodList - 1 <= mRow }
+                        if (ownerIdx != null) getStr(rawTypeDefs[ownerIdx].nameIdx) else "Attribute"
+                    }
+                    3 -> { // MemberRef -> parent TypeRef/TypeDef name
+                        val rm = rawMemberRefs.getOrNull(cRow - 1)
+                        val mTag = (rm?.classCoded ?: 0) and 0x07
+                        val mRow = (rm?.classCoded ?: 0) ushr 3
+                        when (mTag) {
+                            0 -> rawTypeDefs.getOrNull(mRow - 1)?.let { getStr(it.nameIdx) }
+                            1 -> rawTypeRefs.getOrNull(mRow - 1)?.let { getStr(it.nameIdx) }
+                            else -> null
+                        } ?: "Attribute"
+                    }
+                    else -> "Attribute"
+                }.removeSuffix("Attribute").ifBlank { "Attribute" }
+                val list = customAttrsByToken.getOrPut(targetToken) { ArrayList(2) }
+                if (list.size < 6 && attrTypeName !in list) list.add(attrTypeName)
+            }
+        }
+
+        // Map MethodSemantics for properties (HasSemantics tag 1 = Property 0x17)
+        val getterByPropRow = HashMap<Int, Int>()
+        val setterByPropRow = HashMap<Int, Int>()
+        for (ms in rawMethodSemantics) {
+            if ((ms.associationCoded and 0x01) == 1) {
+                val propRow = ms.associationCoded ushr 1
+                val methodTok = 0x06000000 or ms.methodRow
+                if ((ms.semantics and 0x0002) != 0) getterByPropRow[propRow] = methodTok
+                if ((ms.semantics and 0x0001) != 0) setterByPropRow[propRow] = methodTok
+            }
+        }
+        val propsByTypeRow = HashMap<Int, List<DotNetPropertyInfo>>()
+        for (idx in rawPropMaps.indices) {
+            val pm = rawPropMaps[idx]
+            val pStart = (pm.propertyList - 1).coerceAtLeast(0)
+            val pEnd = if (idx + 1 < rawPropMaps.size) {
+                (rawPropMaps[idx + 1].propertyList - 1).coerceIn(pStart, rawProperties.size)
+            } else rawProperties.size
+            val props = ArrayList<DotNetPropertyInfo>((pEnd - pStart).coerceAtLeast(0))
+            for (pi in pStart until pEnd) {
+                val rp = rawProperties[pi]
+                val pTok = 0x17000000 or (pi + 1)
+                val pType = blobHelper.readMethodSig(rp.sigIdx).first.let { if (it == "void") "object" else it }
+                props.add(
+                    DotNetPropertyInfo(
+                        token = pTok,
+                        name = getStr(rp.nameIdx).ifBlank { "Prop_${pi + 1}" },
+                        typeName = pType,
+                        getterToken = getterByPropRow[pi + 1],
+                        setterToken = setterByPropRow[pi + 1],
+                        customAttributes = customAttrsByToken[pTok].orEmpty()
+                    )
+                )
+            }
+            propsByTypeRow[pm.parentTypeRow] = props
+        }
+
         // Assemble TypeDefs with their contiguous ranges of Fields, Methods, and Params
         val types = ArrayList<DotNetTypeInfo>(rawTypeDefs.size)
         for (i in rawTypeDefs.indices) {
@@ -680,14 +831,16 @@ class DotNetPeParser {
             val fields = ArrayList<DotNetFieldInfo>((fEnd - fStart).coerceAtLeast(0))
             for (fi in fStart until fEnd) {
                 val rf = rawFields[fi]
+                val fToken = 0x04000000 or (fi + 1)
                 fields.add(
                     DotNetFieldInfo(
-                        token = 0x04000000 or (fi + 1),
+                        token = fToken,
                         flags = rf.flags,
                         name = getStr(rf.nameIdx).ifBlank { "field_${fi + 1}" },
                         typeName = blobHelper.readFieldType(rf.sigIdx),
                         isStatic = (rf.flags and 0x0010) != 0,
-                        isLiteral = (rf.flags and 0x0040) != 0
+                        isLiteral = (rf.flags and 0x0040) != 0,
+                        constantValue = fieldConstants[fToken]
                     )
                 )
             }
@@ -695,6 +848,7 @@ class DotNetPeParser {
             val methods = ArrayList<DotNetMethodInfo>((mEnd - mStart).coerceAtLeast(0))
             for (mi in mStart until mEnd) {
                 val rm = rawMethods[mi]
+                val mToken = 0x06000000 or (mi + 1)
                 val pStart = (rm.paramList - 1).coerceAtLeast(0)
                 val pEnd = if (mi + 1 < rawMethods.size) (rawMethods[mi + 1].paramList - 1).coerceIn(pStart, rawParams.size) else rawParams.size
                 val paramNamesBySeq = HashMap<Int, String>()
@@ -711,7 +865,7 @@ class DotNetPeParser {
                 }
                 methods.add(
                     DotNetMethodInfo(
-                        token = 0x06000000 or (mi + 1),
+                        token = mToken,
                         rowIndex = mi + 1,
                         rva = rm.rva,
                         flags = rm.flags,
@@ -719,18 +873,20 @@ class DotNetPeParser {
                         name = getStr(rm.nameIdx).ifBlank { "Method_${mi + 1}" },
                         returnType = retType,
                         params = params,
-                        isStatic = (rm.flags and 0x0010) != 0
+                        isStatic = (rm.flags and 0x0010) != 0,
+                        customAttributes = customAttrsByToken[mToken].orEmpty()
                     )
                 )
             }
 
+            val typeTok = 0x02000000 or (i + 1)
             val isInterface = (td.flags and 0x00000020) != 0
             val isEnum = baseName == "System.Enum"
             val isValueType = baseName == "System.ValueType"
             types.add(
                 DotNetTypeInfo(
                     rowIndex = i + 1,
-                    token = 0x02000000 or (i + 1),
+                    token = typeTok,
                     flags = td.flags,
                     namespace = ns,
                     name = name,
@@ -740,7 +896,9 @@ class DotNetPeParser {
                     isEnum = isEnum,
                     isValueType = isValueType,
                     fields = fields,
-                    methods = methods
+                    methods = methods,
+                    properties = propsByTypeRow[i + 1].orEmpty(),
+                    customAttributes = customAttrsByToken[typeTok].orEmpty()
                 )
             )
         }
@@ -772,6 +930,8 @@ class DotNetPeParser {
                 types = types,
                 rawTypeRefs = rawTypeRefs,
                 rawMemberRefs = rawMemberRefs,
+                rawMethodSpecs = rawMethodSpecs,
+                blobHelper = blobHelper,
                 usStream = usStream,
                 stringsStream = stringsStream,
                 getStr = ::getStr
@@ -843,20 +1003,59 @@ class DotNetPeParser {
                 " : ${shortenTypeName(type.baseTypeName)}"
             } else ""
 
+            type.customAttributes.forEach { attr ->
+                appendLine("${indent}[$attr]")
+            }
             appendLine("${indent}${vis}${staticClassMod}${abstractMod}${sealedMod}$kindKw ${type.name}$baseSuffix")
             appendLine("${indent}{")
+
+            if (type.isEnum) {
+                val enumEntries = type.fields.filter { it.isLiteral || it.isStatic }
+                enumEntries.forEachIndexed { idx, f ->
+                    val comma = if (idx < enumEntries.lastIndex) "," else ""
+                    val init = f.constantValue?.let { " = $it" } ?: ""
+                    appendLine("${indent}    ${f.name}$init$comma")
+                }
+                appendLine("${indent}}")
+                if (hasNs) appendLine("}")
+                return@buildString
+            }
 
             if (type.fields.isNotEmpty()) {
                 for (f in type.fields) {
                     val fVis = fieldVisibility(f.flags)
                     val fStat = if (f.isStatic && !f.isLiteral) "static " else if (f.isLiteral) "const " else ""
                     val ro = if (!f.isLiteral && (f.flags and 0x0020) != 0) "readonly " else ""
-                    appendLine("${indent}    ${fVis}${fStat}${ro}${shortenTypeName(f.typeName)} ${f.name};")
+                    val init = if (f.constantValue != null) " = ${f.constantValue}" else ""
+                    appendLine("${indent}    ${fVis}${fStat}${ro}${shortenTypeName(f.typeName)} ${f.name}$init;")
                 }
-                if (type.methods.isNotEmpty()) appendLine()
+                if (type.properties.isNotEmpty() || type.methods.isNotEmpty()) appendLine()
+            }
+
+            val accessorTokens = HashSet<Int>()
+            val methodByToken = type.methods.associateBy { it.token }
+            if (type.properties.isNotEmpty()) {
+                for (prop in type.properties) {
+                    prop.customAttributes.forEach { appendLine("${indent}    [$it]") }
+                    prop.getterToken?.let { accessorTokens.add(it) }
+                    prop.setterToken?.let { accessorTokens.add(it) }
+                    val repMethod = methodByToken[prop.getterToken] ?: methodByToken[prop.setterToken]
+                    val pVis = repMethod?.let { methodVisibility(it.flags) } ?: "public "
+                    val pStat = if (repMethod?.isStatic == true) "static " else ""
+                    val accParts = buildList {
+                        if (prop.getterToken != null) add("get;")
+                        if (prop.setterToken != null) add("set;")
+                    }.joinToString(" ")
+                    appendLine("${indent}    ${pVis}${pStat}${shortenTypeName(prop.typeName)} ${prop.name} { ${accParts.ifBlank { "get;" }} }")
+                }
+                if (type.methods.any { it.token !in accessorTokens }) appendLine()
             }
 
             for (m in type.methods) {
+                if (m.token in accessorTokens) continue
+                m.customAttributes.forEach { attr ->
+                    appendLine("${indent}    [$attr]")
+                }
                 val mVis = methodVisibility(m.flags)
                 val mStat = if (m.isStatic) "static " else ""
                 val virt = if (!m.isStatic && (m.flags and 0x0040) != 0) {
@@ -1020,7 +1219,10 @@ class DotNetPeParser {
         val fieldNames: Map<Int, String>,
         val methodNames: Map<Int, String>,
         val typeNames: Map<Int, String>,
-        val memberRefNames: Map<Int, String>
+        val memberRefNames: Map<Int, String>,
+        val methodSpecNames: Map<Int, String> = emptyMap(),
+        val methodArgCounts: Map<Int, Int> = emptyMap(),
+        val methodReturnsVoid: Set<Int> = emptySet()
     ) {
         fun readUserString(bytes: ByteArray, token: Int): String {
             if (usOffset < 0 || (token ushr 24) != 0x70) return ""
@@ -1044,6 +1246,7 @@ class DotNetPeParser {
                 0x04 -> fieldNames[0x04000000 or row] ?: "field_$row"
                 0x06 -> methodNames[0x06000000 or row] ?: "Method_$row"
                 0x0A -> memberRefNames[0x0A000000 or row] ?: "MemberRef_$row"
+                0x2B -> methodSpecNames[0x2B000000 or row] ?: "GenericMethod_$row"
                 else -> "tok_0x${Integer.toHexString(token)}"
             }
         }
@@ -1053,6 +1256,8 @@ class DotNetPeParser {
         types: List<DotNetTypeInfo>,
         rawTypeRefs: List<RawTypeRef>,
         rawMemberRefs: List<RawMemberRef>,
+        rawMethodSpecs: List<RawMethodSpec>,
+        blobHelper: BlobSigReader,
         usStream: StreamSlice?,
         stringsStream: StreamSlice?,
         getStr: (Int) -> String
@@ -1060,10 +1265,17 @@ class DotNetPeParser {
         val fieldNames = HashMap<Int, String>(types.sumOf { it.fields.size } + 16)
         val methodNames = HashMap<Int, String>(types.sumOf { it.methods.size } + 16)
         val typeNames = HashMap<Int, String>(types.size + rawTypeRefs.size + 16)
+        val methodArgCounts = HashMap<Int, Int>(types.sumOf { it.methods.size } + rawMemberRefs.size + 16)
+        val methodReturnsVoid = HashSet<Int>()
+
         for (t in types) {
             typeNames[t.token] = t.name
             for (f in t.fields) fieldNames[f.token] = "${t.name}.${f.name}"
-            for (m in t.methods) methodNames[m.token] = "${t.name}.${m.name}"
+            for (m in t.methods) {
+                methodNames[m.token] = "${t.name}.${m.name}"
+                methodArgCounts[m.token] = m.params.size + if (m.isStatic) 0 else 1
+                if (m.returnType == "void") methodReturnsVoid.add(m.token)
+            }
         }
         val typeRefNames = HashMap<Int, String>(rawTypeRefs.size + 16)
         for (i in rawTypeRefs.indices) {
@@ -1084,9 +1296,28 @@ class DotNetPeParser {
                 else -> null
             }
             val mName = getStr(rm.nameIdx)
+            val tok = 0x0A000000 or (i + 1)
             if (mName.isNotBlank()) {
-                memberRefNames[0x0A000000 or (i + 1)] = if (!owner.isNullOrBlank()) "$owner.$mName" else mName
+                memberRefNames[tok] = if (!owner.isNullOrBlank()) "$owner.$mName" else mName
             }
+            val (retType, params, hasThis) = blobHelper.readMethodSigWithHasThis(rm.sigIdx)
+            methodArgCounts[tok] = params.size + if (hasThis) 1 else 0
+            if (retType == "void") methodReturnsVoid.add(tok)
+        }
+        val methodSpecNames = HashMap<Int, String>(rawMethodSpecs.size)
+        for (i in rawMethodSpecs.indices) {
+            val ms = rawMethodSpecs[i]
+            val baseTok = if ((ms.methodCoded and 0x01) == 0) {
+                0x06000000 or (ms.methodCoded ushr 1)
+            } else {
+                0x0A000000 or (ms.methodCoded ushr 1)
+            }
+            val baseName = methodNames[baseTok] ?: memberRefNames[baseTok] ?: "Method"
+            val genArgs = blobHelper.readMethodSpecArgs(ms.instBlobIdx)
+            val specTok = 0x2B000000 or (i + 1)
+            methodSpecNames[specTok] = if (genArgs.isNotEmpty()) "$baseName<${genArgs.joinToString(", ")}>" else baseName
+            methodArgCounts[baseTok]?.let { methodArgCounts[specTok] = it }
+            if (baseTok in methodReturnsVoid) methodReturnsVoid.add(specTok)
         }
         return TokenResolver(
             usOffset = usStream?.offset ?: -1,
@@ -1096,7 +1327,10 @@ class DotNetPeParser {
             fieldNames = fieldNames,
             methodNames = methodNames,
             typeNames = typeNames,
-            memberRefNames = memberRefNames
+            memberRefNames = memberRefNames,
+            methodSpecNames = methodSpecNames,
+            methodArgCounts = methodArgCounts,
+            methodReturnsVoid = methodReturnsVoid
         )
     }
 
@@ -1242,8 +1476,16 @@ class DotNetPeParser {
         )
     }
 
+    private data class IrNode(
+        val offset: Int,
+        val text: String,
+        val branchTarget: Int? = null,
+        val branchCond: String? = null,
+        val isUnconditionalBranch: Boolean = false
+    )
+
     /**
-     * Symbolic stack-machine CIL-to-C# decompiler for Tiny and Fat CLI method headers.
+     * Symbolic stack-machine CIL-to-C# decompiler with structured if/else & while CFG recovery.
      */
     private fun decompileCilMethodBody(
         bytes: ByteArray,
@@ -1263,12 +1505,10 @@ class DotNetPeParser {
         val codeSize: Int
         when (format) {
             0x02 -> {
-                // Tiny format: upper 6 bits = code size
                 codeSize = (flagsByte ushr 2) and 0x3F
                 codeOff = off + 1
             }
             0x03 -> {
-                // Fat format: 12-byte header
                 if (off + 12 > bytes.size) return listOf("// Truncated Fat CIL header.")
                 val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
                 val hdrSizeDwords = (bytes[off + 1].toInt() ushr 4) and 0x0F
@@ -1283,7 +1523,7 @@ class DotNetPeParser {
         }
 
         val stack = ArrayDeque<String>()
-        val out = ArrayList<String>()
+        val ir = ArrayList<IrNode>()
         val declaredLocals = HashSet<Int>()
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
 
@@ -1295,12 +1535,12 @@ class DotNetPeParser {
 
         fun pop(): String = if (stack.isEmpty()) "/*stack*/" else stack.removeLast()
 
-        fun assignLocal(idx: Int, value: String) {
+        fun assignLocal(relPc: Int, idx: Int, value: String) {
             val varName = "local_$idx"
             if (declaredLocals.add(idx)) {
-                out.add("var $varName = $value;")
+                ir.add(IrNode(relPc, "var $varName = $value;"))
             } else {
-                out.add("$varName = $value;")
+                ir.add(IrNode(relPc, "$varName = $value;"))
             }
         }
 
@@ -1308,7 +1548,7 @@ class DotNetPeParser {
         val end = codeOff + codeSize
         var steps = 0
 
-        while (pc < end && steps < 400) {
+        while (pc < end && steps < 450) {
             steps++
             val relPc = pc - codeOff
             val op = bytes[pc++].toInt() and 0xFF
@@ -1322,17 +1562,17 @@ class DotNetPeParser {
                 0x07 -> stack.addLast("local_1")
                 0x08 -> stack.addLast("local_2")
                 0x09 -> stack.addLast("local_3")
-                0x0A -> assignLocal(0, pop())
-                0x0B -> assignLocal(1, pop())
-                0x0C -> assignLocal(2, pop())
-                0x0D -> assignLocal(3, pop())
+                0x0A -> assignLocal(relPc, 0, pop())
+                0x0B -> assignLocal(relPc, 1, pop())
+                0x0C -> assignLocal(relPc, 2, pop())
+                0x0D -> assignLocal(relPc, 3, pop())
                 0x0E -> { if (pc < end) stack.addLast(argExpr(bytes[pc++].toInt() and 0xFF)) }
                 0x11 -> { if (pc < end) stack.addLast("local_${bytes[pc++].toInt() and 0xFF}") }
                 0x12 -> { if (pc < end) stack.addLast("ref local_${bytes[pc++].toInt() and 0xFF}") }
-                0x13 -> { if (pc < end) assignLocal(bytes[pc++].toInt() and 0xFF, pop()) }
+                0x13 -> { if (pc < end) assignLocal(relPc, bytes[pc++].toInt() and 0xFF, pop()) }
                 0x14 -> stack.addLast("null")
-                in 0x15..0x1E -> stack.addLast(((op - 0x16)).toString()) // ldc.i4.m1 .. ldc.i4.8
-                0x1F -> { if (pc < end) stack.addLast(bytes[pc++].toInt().toString()) } // ldc.i4.s
+                in 0x15..0x1E -> stack.addLast((op - 0x16).toString())
+                0x1F -> { if (pc < end) stack.addLast(bytes[pc++].toInt().toString()) }
                 0x20 -> {
                     if (pc + 4 <= end) {
                         stack.addLast(buf.getInt(pc).toString())
@@ -1357,30 +1597,44 @@ class DotNetPeParser {
                         pc += 8
                     } else pc = end
                 }
-                0x25 -> { // dup
-                    val top = stack.lastOrNull() ?: "/*dup*/"
-                    stack.addLast(top)
-                }
-                0x26 -> { // pop
+                0x25 -> stack.addLast(stack.lastOrNull() ?: "/*dup*/")
+                0x26 -> {
                     val v = pop()
-                    if (v.contains("(")) out.add("$v;")
+                    if (v.contains("(")) ir.add(IrNode(relPc, "$v;"))
                 }
                 0x28, 0x6F -> { // call / callvirt
                     if (pc + 4 <= end) {
-                        val tok = buf.getInt(pc)
-                        pc += 4
+                        val tok = buf.getInt(pc); pc += 4
                         val resolved = tokenResolver.resolveToken(tok)
-                        val arg = if (stack.isNotEmpty()) pop() else ""
-                        val callExpr = if (resolved.endsWith(".ctor")) {
-                            "${resolved.removeSuffix("..ctor")}($arg)"
-                        } else if (arg.isNotEmpty() && !resolved.contains("get_") && !resolved.contains("set_")) {
-                            "$resolved($arg)"
+                        val expectedTotal = tokenResolver.methodArgCounts[tok] ?: if (stack.isNotEmpty()) 1 else 0
+                        val takeCount = expectedTotal.coerceIn(0, minOf(stack.size, 8))
+                        val popped = (0 until takeCount).map { pop() }.reversed()
+                        val receiver: String?
+                        val args: List<String>
+                        if (op == 0x6F && popped.isNotEmpty() && resolved.contains(".")) {
+                            receiver = popped.first()
+                            args = popped.drop(1)
                         } else {
-                            "$resolved()"
+                            receiver = null
+                            args = popped
                         }
-                        if (op == 0x28 && resolved.endsWith("..ctor") && stack.lastOrNull() == "this") {
-                            pop()
-                            out.add("// base ctor: $callExpr;")
+                        val mShort = resolved.substringAfterLast('.')
+                        val callExpr = if (resolved.endsWith(".ctor") || resolved.endsWith("..ctor")) {
+                            val tName = resolved.removeSuffix("..ctor").removeSuffix(".ctor")
+                            if (receiver == "this" || stack.lastOrNull() == "this") {
+                                if (receiver == null && stack.lastOrNull() == "this") pop()
+                                "base(${args.joinToString(", ")})"
+                            } else {
+                                "$tName(${args.joinToString(", ")})"
+                            }
+                        } else if (receiver != null) {
+                            "$receiver.$mShort(${args.joinToString(", ")})"
+                        } else {
+                            "$resolved(${args.joinToString(", ")})"
+                        }
+
+                        if (tok in tokenResolver.methodReturnsVoid) {
+                            ir.add(IrNode(relPc, "$callExpr;"))
                         } else {
                             stack.addLast(callExpr)
                         }
@@ -1388,68 +1642,84 @@ class DotNetPeParser {
                 }
                 0x73 -> { // newobj
                     if (pc + 4 <= end) {
-                        val tok = buf.getInt(pc)
-                        pc += 4
+                        val tok = buf.getInt(pc); pc += 4
                         val typeName = tokenResolver.resolveToken(tok).removeSuffix("..ctor").removeSuffix(".ctor")
-                        val arg = if (stack.isNotEmpty() && typeName != "Object") pop() else ""
-                        stack.addLast("new $typeName($arg)")
+                        val total = (tokenResolver.methodArgCounts[tok] ?: 1) - 1
+                        val take = total.coerceIn(0, minOf(stack.size, 8))
+                        val args = (0 until take).map { pop() }.reversed()
+                        stack.addLast("new $typeName(${args.joinToString(", ")})")
                     } else pc = end
                 }
                 0x2A -> { // ret
                     if (returnType != "void" && stack.isNotEmpty()) {
-                        out.add("return ${pop()};")
+                        ir.add(IrNode(relPc, "return ${pop()};"))
                     } else {
                         while (stack.isNotEmpty()) {
                             val rem = stack.removeFirst()
-                            if (rem.contains("(")) out.add("$rem;")
+                            if (rem.contains("(")) ir.add(IrNode(relPc, "$rem;"))
                         }
-                        out.add("return;")
+                        ir.add(IrNode(relPc, "return;"))
                     }
                 }
                 0x2B -> { // br.s
                     if (pc < end) {
                         val delta = bytes[pc++].toInt()
-                        out.add("// goto IL_%04X".format((pc - codeOff + delta).coerceAtLeast(0)))
+                        val target = (pc - codeOff + delta).coerceAtLeast(0)
+                        ir.add(IrNode(relPc, "// goto IL_%04X".format(target), branchTarget = target, isUnconditionalBranch = true))
                     }
                 }
                 0x2C -> { // brfalse.s
                     if (pc < end) {
                         val delta = bytes[pc++].toInt()
+                        val target = (pc - codeOff + delta).coerceAtLeast(0)
                         val cond = pop()
-                        out.add("if (!$cond) goto IL_%04X;".format((pc - codeOff + delta).coerceAtLeast(0)))
+                        ir.add(IrNode(relPc, "if (!($cond)) goto IL_%04X;".format(target), branchTarget = target, branchCond = cond))
                     }
                 }
                 0x2D -> { // brtrue.s
                     if (pc < end) {
                         val delta = bytes[pc++].toInt()
+                        val target = (pc - codeOff + delta).coerceAtLeast(0)
                         val cond = pop()
-                        out.add("if ($cond) goto IL_%04X;".format((pc - codeOff + delta).coerceAtLeast(0)))
+                        ir.add(IrNode(relPc, "if ($cond) goto IL_%04X;".format(target), branchTarget = target, branchCond = "!($cond)"))
                     }
                 }
-                in 0x2E..0x32 -> { // beq.s..blt.s
+                in 0x2E..0x32 -> {
                     if (pc < end) {
                         val delta = bytes[pc++].toInt()
+                        val target = (pc - codeOff + delta).coerceAtLeast(0)
                         val b = pop(); val a = pop()
-                        val cmp = when (op) { 0x2E -> "=="; 0x2F -> ">="; 0x30 -> ">"; 0x31 -> "<="; else -> "<" }
-                        out.add("if ($a $cmp $b) goto IL_%04X;".format((pc - codeOff + delta).coerceAtLeast(0)))
+                        val (cmp, invCmp) = when (op) {
+                            0x2E -> "==" to "!="
+                            0x2F -> ">=" to "<"
+                            0x30 -> ">" to "<="
+                            0x31 -> "<=" to ">"
+                            else -> "<" to ">="
+                        }
+                        ir.add(IrNode(relPc, "if ($a $cmp $b) goto IL_%04X;".format(target), branchTarget = target, branchCond = "$a $invCmp $b"))
                     }
                 }
                 0x38 -> { // br
                     if (pc + 4 <= end) {
                         val delta = buf.getInt(pc); pc += 4
-                        out.add("// goto IL_%04X".format((pc - codeOff + delta).coerceAtLeast(0)))
+                        val target = (pc - codeOff + delta).coerceAtLeast(0)
+                        ir.add(IrNode(relPc, "// goto IL_%04X".format(target), branchTarget = target, isUnconditionalBranch = true))
                     } else pc = end
                 }
                 0x39 -> { // brfalse
                     if (pc + 4 <= end) {
                         val delta = buf.getInt(pc); pc += 4
-                        out.add("if (!(${pop()})) goto IL_%04X;".format((pc - codeOff + delta).coerceAtLeast(0)))
+                        val target = (pc - codeOff + delta).coerceAtLeast(0)
+                        val cond = pop()
+                        ir.add(IrNode(relPc, "if (!($cond)) goto IL_%04X;".format(target), branchTarget = target, branchCond = cond))
                     } else pc = end
                 }
                 0x3A -> { // brtrue
                     if (pc + 4 <= end) {
                         val delta = buf.getInt(pc); pc += 4
-                        out.add("if (${pop()}) goto IL_%04X;".format((pc - codeOff + delta).coerceAtLeast(0)))
+                        val target = (pc - codeOff + delta).coerceAtLeast(0)
+                        val cond = pop()
+                        ir.add(IrNode(relPc, "if ($cond) goto IL_%04X;".format(target), branchTarget = target, branchCond = "!($cond)"))
                     } else pc = end
                 }
                 0x58 -> { val b = pop(); val a = pop(); stack.addLast("($a + $b)") }
@@ -1468,7 +1738,7 @@ class DotNetPeParser {
                         stack.addLast("\"$escaped\"")
                     } else pc = end
                 }
-                0x74, 0x75 -> { // castclass / isinst
+                0x74, 0x75 -> {
                     if (pc + 4 <= end) {
                         val tok = buf.getInt(pc); pc += 4
                         val tName = tokenResolver.resolveToken(tok)
@@ -1476,8 +1746,8 @@ class DotNetPeParser {
                         stack.addLast(if (op == 0x74) "($tName)$v" else "($v as $tName)")
                     } else pc = end
                 }
-                0x7A -> out.add("throw ${pop()};")
-                0x7B -> { // ldfld
+                0x7A -> ir.add(IrNode(relPc, "throw ${pop()};"))
+                0x7B -> {
                     if (pc + 4 <= end) {
                         val tok = buf.getInt(pc); pc += 4
                         val target = pop()
@@ -1485,31 +1755,30 @@ class DotNetPeParser {
                         stack.addLast("$target.$fName")
                     } else pc = end
                 }
-                0x7D -> { // stfld
+                0x7D -> {
                     if (pc + 4 <= end) {
                         val tok = buf.getInt(pc); pc += 4
                         val v = pop(); val target = pop()
                         val fName = tokenResolver.resolveToken(tok).substringAfterLast('.')
-                        out.add("$target.$fName = $v;")
+                        ir.add(IrNode(relPc, "$target.$fName = $v;"))
                     } else pc = end
                 }
-                0x7E -> { // ldsfld
+                0x7E -> {
                     if (pc + 4 <= end) {
                         val tok = buf.getInt(pc); pc += 4
                         stack.addLast(tokenResolver.resolveToken(tok))
                     } else pc = end
                 }
-                0x80 -> { // stsfld
+                0x80 -> {
                     if (pc + 4 <= end) {
                         val tok = buf.getInt(pc); pc += 4
-                        out.add("${tokenResolver.resolveToken(tok)} = ${pop()};")
+                        ir.add(IrNode(relPc, "${tokenResolver.resolveToken(tok)} = ${pop()};"))
                     } else pc = end
                 }
-                0x8D -> { // newarr
+                0x8D -> {
                     if (pc + 4 <= end) {
                         val tok = buf.getInt(pc); pc += 4
-                        val elemType = tokenResolver.resolveToken(tok)
-                        stack.addLast("new $elemType[${pop()}]")
+                        stack.addLast("new ${tokenResolver.resolveToken(tok)}[${pop()}]")
                     } else pc = end
                 }
                 0x8E -> stack.addLast("${pop()}.Length")
@@ -1517,22 +1786,94 @@ class DotNetPeParser {
                     if (pc < end) {
                         val op2 = bytes[pc++].toInt() and 0xFF
                         when (op2) {
-                            0x01 -> { val b = pop(); val a = pop(); stack.addLast("($a == $b)") } // ceq
-                            0x02, 0x03 -> { val b = pop(); val a = pop(); stack.addLast("($a > $b)") } // cgt
-                            0x04, 0x05 -> { val b = pop(); val a = pop(); stack.addLast("($a < $b)") } // clt
-                            else -> out.add("// IL_%04X: ext_0x%02X".format(relPc, op2))
+                            0x01 -> { val b = pop(); val a = pop(); stack.addLast("($a == $b)") }
+                            0x02, 0x03 -> { val b = pop(); val a = pop(); stack.addLast("($a > $b)") }
+                            0x04, 0x05 -> { val b = pop(); val a = pop(); stack.addLast("($a < $b)") }
+                            else -> ir.add(IrNode(relPc, "// IL_%04X: ext_0x%02X".format(relPc, op2)))
                         }
                     }
                 }
                 else -> {
-                    // Best-effort skip for 4-byte token/branch opcodes vs 1-byte
                     if (op in listOf(0x27, 0x6A, 0x70, 0x71, 0x79, 0x7C, 0x7F, 0x81, 0x8C, 0xA5, 0xD0)) {
                         pc += minOf(4, end - pc)
                     }
                 }
             }
         }
-        return if (out.isEmpty()) listOf("// Empty CIL body (IL bytes: $codeSize)") else out
+        if (ir.isEmpty()) return listOf("// Empty CIL body (IL bytes: $codeSize)")
+
+        return structureCilControlFlow(ir)
+    }
+
+    private fun structureCilControlFlow(ir: List<IrNode>): List<String> {
+        // Recover structured while-loops and if/else blocks from forward & backward IL branches
+        data class BlockClose(val endOffset: Int, val elseEndOffset: Int? = null, val isWhile: Boolean = false)
+        val out = ArrayList<String>(ir.size)
+        val openBlocks = ArrayDeque<BlockClose>()
+        var idx = 0
+
+        fun emitClosingAt(curOffset: Int) {
+            while (openBlocks.isNotEmpty() && curOffset >= openBlocks.last().endOffset) {
+                val top = openBlocks.removeLast()
+                val pad = "    ".repeat(openBlocks.size)
+                if (top.elseEndOffset != null && top.elseEndOffset > curOffset) {
+                    out.add("$pad}")
+                    out.add("${pad}else")
+                    out.add("$pad{")
+                    openBlocks.addLast(BlockClose(endOffset = top.elseEndOffset))
+                    break
+                } else {
+                    out.add("$pad}")
+                }
+            }
+        }
+
+        while (idx < ir.size) {
+            val node = ir[idx]
+            emitClosingAt(node.offset)
+            val pad = "    ".repeat(openBlocks.size)
+
+            if (node.branchCond != null && node.branchTarget != null && node.branchTarget > node.offset) {
+                // Look for matching backward unconditional branch just before target -> while loop
+                val tailJump = ir.lastOrNull {
+                    it.isUnconditionalBranch &&
+                        it.offset > node.offset &&
+                        it.offset < node.branchTarget &&
+                        (it.branchTarget ?: Int.MAX_VALUE) <= node.offset
+                }
+                if (tailJump != null) {
+                    out.add("${pad}while (${node.branchCond})")
+                    out.add("$pad{")
+                    openBlocks.addLast(BlockClose(endOffset = node.branchTarget, isWhile = true))
+                    idx++
+                    continue
+                }
+                // Look for forward unconditional branch just before target -> if / else
+                val elseJump = ir.firstOrNull {
+                    it.isUnconditionalBranch &&
+                        it.offset > node.offset &&
+                        it.offset < node.branchTarget &&
+                        (it.branchTarget ?: 0) > node.branchTarget
+                }
+                out.add("${pad}if (${node.branchCond})")
+                out.add("$pad{")
+                openBlocks.addLast(BlockClose(endOffset = node.branchTarget, elseEndOffset = elseJump?.branchTarget))
+                idx++
+                continue
+            }
+
+            // Skip raw backward/else goto comments that were already lifted into structured control flow
+            val handledLoopOrElse = node.isUnconditionalBranch && openBlocks.any { blk ->
+                (blk.isWhile && (node.branchTarget ?: Int.MAX_VALUE) <= node.offset) ||
+                    (blk.elseEndOffset != null && node.branchTarget == blk.elseEndOffset)
+            }
+            if (!handledLoopOrElse) {
+                out.add("$pad${node.text}")
+            }
+            idx++
+        }
+        emitClosingAt(Int.MAX_VALUE)
+        return out
     }
 
     private class BlobSigReader(
@@ -1552,19 +1893,25 @@ class DotNetPeParser {
         }
 
         fun readMethodSig(blobIdx: Int): Pair<String, List<String>> {
-            if (blobStream == null || blobIdx <= 0) return "void" to emptyList()
+            val (ret, params, _) = readMethodSigWithHasThis(blobIdx)
+            return ret to params
+        }
+
+        fun readMethodSigWithHasThis(blobIdx: Int): Triple<String, List<String>, Boolean> {
+            if (blobStream == null || blobIdx <= 0) return Triple("void", emptyList(), false)
             val start = blobStream.offset + blobIdx
-            if (start !in bytes.indices) return "void" to emptyList()
+            if (start !in bytes.indices) return Triple("void", emptyList(), false)
             val (len, lenBytes) = decodeCompressedUInt(bytes, start)
             var p = start + lenBytes
             val end = minOf(bytes.size, p + len)
-            if (p >= end) return "void" to emptyList()
+            if (p >= end) return Triple("void", emptyList(), false)
             val callConv = bytes[p++].toInt() and 0xFF
+            val hasThis = (callConv and 0x20) != 0
             if ((callConv and 0x10) != 0 && p < end) {
                 val (_, gcBytes) = decodeCompressedUInt(bytes, p)
                 p += gcBytes
             }
-            if (p >= end) return "void" to emptyList()
+            if (p >= end) return Triple("void", emptyList(), hasThis)
             val (paramCount, pcBytes) = decodeCompressedUInt(bytes, p)
             p += pcBytes
             val (retType, nextP) = readType(p, end)
@@ -1576,7 +1923,55 @@ class DotNetPeParser {
                 params.add(pt)
                 p = np
             }
-            return retType to params
+            return Triple(retType, params, hasThis)
+        }
+
+        fun readMethodSpecArgs(blobIdx: Int): List<String> {
+            if (blobStream == null || blobIdx <= 0) return emptyList()
+            val start = blobStream.offset + blobIdx
+            if (start !in bytes.indices) return emptyList()
+            val (len, lenBytes) = decodeCompressedUInt(bytes, start)
+            var p = start + lenBytes
+            val end = minOf(bytes.size, p + len)
+            if (p >= end || (bytes[p].toInt() and 0xFF) != 0x0A) return emptyList()
+            p++
+            val (argc, acBytes) = decodeCompressedUInt(bytes, p)
+            p += acBytes
+            val out = ArrayList<String>(argc.coerceAtMost(8))
+            repeat(argc.coerceAtMost(8)) {
+                if (p >= end) return@repeat
+                val (t, np) = readType(p, end)
+                out.add(t)
+                p = np
+            }
+            return out
+        }
+
+        fun readConstantValue(typeCode: Int, blobIdx: Int): String? {
+            if (blobStream == null || blobIdx <= 0) return null
+            val start = blobStream.offset + blobIdx
+            if (start !in bytes.indices) return null
+            val (len, lenBytes) = decodeCompressedUInt(bytes, start)
+            val p = start + lenBytes
+            if (p + len > bytes.size) return null
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            return when (typeCode) {
+                0x02 -> if (len >= 1) (if (bytes[p] != 0.toByte()) "true" else "false") else null
+                0x03 -> if (len >= 2) "'${(buf.getShort(p).toInt() and 0xFFFF).toChar()}'" else null
+                0x04 -> if (len >= 1) bytes[p].toInt().toString() else null
+                0x05 -> if (len >= 1) (bytes[p].toInt() and 0xFF).toString() else null
+                0x06 -> if (len >= 2) buf.getShort(p).toString() else null
+                0x07 -> if (len >= 2) (buf.getShort(p).toInt() and 0xFFFF).toString() else null
+                0x08 -> if (len >= 4) buf.getInt(p).toString() else null
+                0x09 -> if (len >= 4) (buf.getInt(p).toLong() and 0xFFFFFFFFL).toString() else null
+                0x0A -> if (len >= 8) "${buf.getLong(p)}L" else null
+                0x0B -> if (len >= 8) "${buf.getLong(p)}UL" else null
+                0x0C -> if (len >= 4) "${buf.getFloat(p)}f" else null
+                0x0D -> if (len >= 8) buf.getDouble(p).toString() else null
+                0x0E -> "\"${String(bytes, p, len, Charsets.UTF_16LE).replace("\"", "\\\"")}\""
+                0x12 -> "null"
+                else -> null
+            }
         }
 
         private fun readType(pos: Int, end: Int): Pair<String, Int> {

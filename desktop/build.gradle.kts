@@ -45,6 +45,8 @@ sourceSets {
       exclude("com/example/core/engine/DeviceFileBrowser.kt")
       exclude("com/example/core/engine/DeviceFileTools.kt")
       exclude("com/example/core/engine/AndroidPdfReportWriter.kt")
+      exclude("com/example/core/engine/OggTheoraSoftwareDecoder.kt")
+      exclude("com/example/core/engine/DiagnosticBundleExporter.kt")
     }
     java {
       srcDir("src/main/java")

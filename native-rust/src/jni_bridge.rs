@@ -3,8 +3,8 @@ use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::{
-    archive, arsc, axml, dex, diagnostics, diff, entropy, godot, integrity, media, python, scanner,
-    sentinel, strings, triage,
+    archive, arsc, axml, dex, diagnostics, diff, elf_disasm, entropy, godot, integrity, media,
+    python, scanner, sentinel, strings, triage,
 };
 
 #[no_mangle]
@@ -467,6 +467,45 @@ pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeDiffA
         Err(_) => return std::ptr::null_mut(),
     };
     let json = serde_json::to_string(&diff::diff_archives(&l, &r)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeDisassembleElf(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    max_insns: jint,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let cap = if max_insns > 0 { max_insns as usize } else { 320 };
+    let json = serde_json::to_string(&elf_disasm::disassemble_elf_file(&p, cap)).unwrap_or_default();
+    env.new_string(json)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeIndexApkParallel(
+    mut env: JNIEnv,
+    _class: JClass,
+    apk_path: JString,
+    max_dex_files: jint,
+    max_classes_per_dex: jint,
+) -> jstring {
+    let p: String = match env.get_string(&apk_path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let max_dex = if max_dex_files > 0 { max_dex_files as usize } else { 24 };
+    let max_cls = if max_classes_per_dex > 0 { max_classes_per_dex as usize } else { 1500 };
+    let json = serde_json::to_string(&dex::index_apk_parallel(&p, max_dex, max_cls))
+        .unwrap_or_default();
     env.new_string(json)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())

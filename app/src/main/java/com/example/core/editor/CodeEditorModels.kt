@@ -16,6 +16,15 @@ enum class EditorColorTheme(val label: String) {
 }
 
 @Serializable
+enum class CodeSyntaxTheme(val displayName: String, val isDarkPreferred: Boolean) {
+    BYTELAB_DEFAULT("ByteLab", false),
+    DRACULA("Dracula", true),
+    MONOKAI("Monokai", true),
+    TOKYO_NIGHT("Tokyo Night", true),
+    NORD("Nord", true)
+}
+
+@Serializable
 data class CodeEditorSettings(
     val syntaxHighlighting: Boolean = true,
     val showLineNumbers: Boolean = true,
@@ -32,7 +41,8 @@ data class CodeEditorSettings(
     val fontSizeSp: Int = 13,
     val fontChoice: CodeFontChoice = CodeFontChoice.JETBRAINS_MONO,
     val lineSpacingMultiplier: Float = 1.25f,
-    val theme: EditorColorTheme = EditorColorTheme.AUTO
+    val theme: EditorColorTheme = EditorColorTheme.AUTO,
+    val syntaxTheme: CodeSyntaxTheme = CodeSyntaxTheme.BYTELAB_DEFAULT
 )
 
 enum class LanguageMode(val displayName: String) {

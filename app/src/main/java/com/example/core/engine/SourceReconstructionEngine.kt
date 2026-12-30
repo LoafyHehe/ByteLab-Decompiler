@@ -221,6 +221,33 @@ class SourceReconstructionEngine(
                     dexSummaries.add(summary)
                 } else if (signals.dexEntries.isNotEmpty()) {
                     val dexList = signals.dexEntries.take(MAX_DEX_FILES_INDEXED)
+                    // Run multi-threaded Rust DEX pre-indexer across all classes*.dex shards when JNI core is available
+                    com.example.core.nativecore.NativeBridge.indexApkParallelJson(
+                        apkPath = localFile.absolutePath,
+                        maxDexFiles = MAX_DEX_FILES_INDEXED,
+                        maxClassesPerDex = MAX_CLASSES_PER_DEX_BUDGET
+                    )?.let { parallelJson ->
+                        runCatching {
+                            val obj = kotlinx.serialization.json.Json.parseToJsonElement(parallelJson) as? kotlinx.serialization.json.JsonObject
+                            val ok = (obj?.get("ok") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBooleanStrictOrNull() == true
+                            if (ok && obj != null) {
+                                val threads = (obj["threads_used"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 1
+                                val elapsed = (obj["elapsed_ms"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull() ?: 0L
+                                val dexCount = (obj["dex_files_indexed"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                                val shards = obj["shards"] as? kotlinx.serialization.json.JsonArray
+                                shards?.forEach { shardEl ->
+                                    val sObj = shardEl as? kotlinx.serialization.json.JsonObject ?: return@forEach
+                                    val strs = sObj["interesting_strings"] as? kotlinx.serialization.json.JsonArray ?: return@forEach
+                                    for (strEl in strs) {
+                                        if (stringSamples.size >= 400) break
+                                        val v = (strEl as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+                                        if (v.isNotBlank() && v !in stringSamples) stringSamples.add(v)
+                                    }
+                                }
+                                diagnostics.add("Rust parallel DEX pre-index: $dexCount DEX shards on $threads threads in ${elapsed}ms.")
+                            }
+                        }
+                    }
                     dexList.forEachIndexed { idx, dexEntry ->
                         jobContext.ensureActive()
                         val frac = 0.35f + (idx.toFloat() / dexList.size.coerceAtLeast(1)) * 0.35f

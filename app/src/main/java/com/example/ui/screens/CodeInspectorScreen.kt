@@ -40,6 +40,8 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.CompareArrows
@@ -108,12 +110,16 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.core.editor.CodeEditorSettings
+import com.example.core.editor.CodeSyntaxTheme
 import com.example.core.engine.BackendType
+import com.example.core.engine.DeobfuscationEngine
 import com.example.core.engine.DeviceFileBrowser
 import com.example.core.engine.DeviceFileEntry
 import com.example.core.engine.DeviceFileTools
 import com.example.core.engine.ExplorerOrganizer
 import com.example.core.engine.GodotAndUnityParser
+import com.example.core.engine.SmaliDexPatcher
 import com.example.core.engine.StringDecoderAndNetworkExtractor
 import com.example.ui.components.CxTopBar
 import com.example.ui.components.ProvenanceBadge
@@ -149,6 +155,9 @@ fun CodeInspectorScreen(
     onTriggerAiExplain: ((fileName: String, backendName: String, code: String) -> Unit)? = null,
     onDismissAiExplain: () -> Unit = {},
     onCompareInDiff: ((title: String, code: String) -> Unit)? = null,
+    onSmaliPatchAndSign: ((classDesc: String, methodName: String, action: SmaliDexPatcher.PatchAction, matchText: String, replaceText: String) -> Unit)? = null,
+    editorSettings: CodeEditorSettings = CodeEditorSettings(),
+    onUpdateSyntaxTheme: ((CodeSyntaxTheme) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var zenMode by remember { mutableStateOf(false) }
@@ -174,7 +183,8 @@ fun CodeInspectorScreen(
         mutableStateOf(hasImageFile && state.isImagePreview)
     }
     var wordWrap by remember { mutableStateOf(false) }
-    var fontSizeSp by remember { mutableFloatStateOf(12f) }
+    var fontSizeSp by remember(editorSettings.fontSizeSp) { mutableFloatStateOf(editorSettings.fontSizeSp.toFloat()) }
+    var localSyntaxTheme by remember(editorSettings.syntaxTheme) { mutableStateOf(editorSettings.syntaxTheme) }
     var findOpen by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var activeMatchIndex by remember { mutableIntStateOf(0) }
@@ -182,10 +192,22 @@ fun CodeInspectorScreen(
     var splitTabIndex by remember(openTabs.size) { mutableIntStateOf(if (openTabs.size > 1) 1 else 0) }
     var showStringDecoder by remember { mutableStateOf(false) }
     var xorInputText by remember { mutableStateOf("") }
+    var xorCustomKey by remember { mutableStateOf("") }
+    var showDeobfPreview by remember(output?.title) { mutableStateOf(false) }
+    var showSmaliPatchDialog by remember(output?.title) { mutableStateOf(false) }
     var showGodotTree by remember(output?.title) { mutableStateOf(false) }
 
-    val lines = remember(output?.content) {
-        output?.content?.lines()?.take(MAX_RENDERED_LINES).orEmpty()
+    val activeDisplayContent = remember(output?.content, output?.title, showDeobfPreview) {
+        val raw = output?.content.orEmpty()
+        if (showDeobfPreview && raw.isNotBlank()) {
+            DeobfuscationEngine.analyzeAndSuggestRenames(raw, output?.title ?: "Class").rewrittenPreview
+        } else {
+            raw
+        }
+    }
+
+    val lines = remember(activeDisplayContent) {
+        activeDisplayContent.lines().take(MAX_RENDERED_LINES)
     }
     val matchingLineIndices = remember(lines, findQuery) {
         val q = findQuery.trim()
@@ -654,6 +676,34 @@ fun CodeInspectorScreen(
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
+                if (output?.backend == BackendType.SMALI && onSmaliPatchAndSign != null) {
+                    FilterChip(
+                        selected = showSmaliPatchDialog,
+                        onClick = { tickHaptic(); showSmaliPatchDialog = true },
+                        leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                        label = { Text("Patch DEX", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.padding(end = 4.dp).testTag("inspector_patch_dex_button")
+                    )
+                }
+                FilterChip(
+                    selected = localSyntaxTheme != CodeSyntaxTheme.BYTELAB_DEFAULT,
+                    onClick = {
+                        tickHaptic()
+                        val entries = CodeSyntaxTheme.entries
+                        val next = entries[(entries.indexOf(localSyntaxTheme) + 1) % entries.size]
+                        localSyntaxTheme = next
+                        onUpdateSyntaxTheme?.invoke(next)
+                    },
+                    label = { Text(localSyntaxTheme.displayName, style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.padding(end = 4.dp).testTag("inspector_syntax_theme_cycle")
+                )
+                FilterChip(
+                    selected = showDeobfPreview,
+                    onClick = { tickHaptic(); showDeobfPreview = !showDeobfPreview },
+                    leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                    label = { Text("Deobf", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.padding(end = 4.dp).testTag("inspector_deobf_toggle")
+                )
                 Text(
                     text = "${lines.size} lines${if (wordWrap) " • wrap" else ""}",
                     style = MaterialTheme.typography.labelSmall,
@@ -860,16 +910,98 @@ fun CodeInspectorScreen(
                         val lower = output.title.lowercase()
                         lower.endsWith(".tscn") || lower.endsWith(".tres") || output.content.trimStart().startsWith("[gd_scene") || output.content.trimStart().startsWith("[gd_resource")
                     }
+                    if (showSmaliPatchDialog && onSmaliPatchAndSign != null) {
+                        val defaultClass = remember(state.node?.displayName, output.content) {
+                            Regex("""\.class\s+.*?(L[^;\s]+;)""").find(output.content)?.groupValues?.getOrNull(1)
+                                ?: state.node?.displayName?.removeSuffix(".smali").orEmpty()
+                        }
+                        var pClass by remember(defaultClass) { mutableStateOf(defaultClass) }
+                        var pMethod by remember { mutableStateOf("") }
+                        var pAction by remember { mutableStateOf(SmaliDexPatcher.PatchAction.FORCE_RETURN_TRUE) }
+                        var pMatch by remember { mutableStateOf("") }
+                        var pReplace by remember { mutableStateOf("") }
+                        AlertDialog(
+                            onDismissRequest = { showSmaliPatchDialog = false },
+                            title = { Text("Inline Smali DEX Patcher") },
+                            text = {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = pClass,
+                                        onValueChange = { pClass = it },
+                                        label = { Text("Target Class Descriptor") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = pMethod,
+                                        onValueChange = { pMethod = it },
+                                        label = { Text("Method Name (optional)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    androidx.compose.foundation.layout.FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        SmaliDexPatcher.PatchAction.entries.forEach { act ->
+                                            FilterChip(
+                                                selected = pAction == act,
+                                                onClick = { pAction = act },
+                                                label = { Text(act.label, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                    if (pAction == SmaliDexPatcher.PatchAction.REPLACE_STRING ||
+                                        pAction == SmaliDexPatcher.PatchAction.NOP_INVOKE
+                                    ) {
+                                        OutlinedTextField(
+                                            value = pMatch,
+                                            onValueChange = { pMatch = it },
+                                            label = { Text("Match substring") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    if (pAction == SmaliDexPatcher.PatchAction.REPLACE_STRING) {
+                                        OutlinedTextField(
+                                            value = pReplace,
+                                            onValueChange = { pReplace = it },
+                                            label = { Text("Replacement string") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    enabled = pClass.isNotBlank(),
+                                    onClick = {
+                                        showSmaliPatchDialog = false
+                                        onSmaliPatchAndSign(pClass, pMethod, pAction, pMatch, pReplace)
+                                    }
+                                ) { Text("Patch & Sign APK") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showSmaliPatchDialog = false }) { Text("Cancel") }
+                            }
+                        )
+                    }
                     if (showStringDecoder) {
                         val decodedCandidates = remember(output.content) {
                             StringDecoderAndNetworkExtractor.detectAndDecodeStrings(output.content, maxResults = 40)
                         }
-                        val xorResults = remember(xorInputText) {
-                            if (xorInputText.length >= 2) StringDecoderAndNetworkExtractor.bruteForceSingleByteXor(xorInputText, 6) else emptyList()
+                        val multiDecryptResults = remember(xorInputText, xorCustomKey) {
+                            if (xorInputText.length >= 2) {
+                                DeobfuscationEngine.decryptMultiLayer(xorInputText, xorCustomKey)
+                            } else emptyList()
                         }
                         AlertDialog(
                             onDismissRequest = { showStringDecoder = false },
-                            title = { Text("Auto String Decoder") },
+                            title = { Text("String Decryptor & Deobfuscator") },
                             text = {
                                 Column(
                                     modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -883,21 +1015,28 @@ fun CodeInspectorScreen(
                                     OutlinedTextField(
                                         value = xorInputText,
                                         onValueChange = { xorInputText = it },
-                                        label = { Text("Test 1-byte XOR (hex or text)") },
+                                        label = { Text("Ciphertext (Hex, Base64, ROT, XOR)") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth().testTag("xor_decoder_input")
                                     )
-                                    if (xorResults.isNotEmpty()) {
-                                        Text("XOR Matches", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                        xorResults.forEach { xr ->
+                                    OutlinedTextField(
+                                        value = xorCustomKey,
+                                        onValueChange = { xorCustomKey = it },
+                                        label = { Text("Optional repeating XOR key (ASCII or hex)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("xor_custom_key_input")
+                                    )
+                                    if (multiDecryptResults.isNotEmpty()) {
+                                        Text("Decrypted Candidates", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                        multiDecryptResults.forEach { dec ->
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Column(modifier = Modifier.padding(8.dp)) {
-                                                    Text("Key ${xr.keyHint}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                                    Text(xr.decoded, fontFamily = codeFontFamily, fontSize = 11.sp)
+                                                    Text("${dec.method} • Key ${dec.keyHint}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                                    Text(dec.plaintext, fontFamily = codeFontFamily, fontSize = 11.sp)
                                                 }
                                             }
                                         }
@@ -927,14 +1066,28 @@ fun CodeInspectorScreen(
                         openTabs.getOrNull(splitTabIndex.coerceIn(0, (openTabs.size - 1).coerceAtLeast(0)))
                             ?: openTabs.firstOrNull { it.node.virtualPath != state.node?.virtualPath }
                     }
+                    val syntaxPalette = remember(localSyntaxTheme, dark) {
+                        SyntaxHighlighter.paletteFor(localSyntaxTheme, dark)
+                    }
+                    val canvasBg = syntaxPalette.background ?: MaterialTheme.colorScheme.surface
+                    val defaultTextCol = syntaxPalette.defaultText ?: SyntaxHighlighter.defaultLineColor(dark)
+                    val pinchZoomModifier = Modifier.pointerInput(Unit) {
+                        detectTransformGestures { _, _, zoom, _ ->
+                            if (zoom != 1f) {
+                                fontSizeSp = (fontSizeSp * zoom).coerceIn(9f, 24f)
+                            }
+                        }
+                    }
                     val codeModifier = if (wordWrap) {
                         Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surface)
+                            .background(canvasBg)
+                            .then(pinchZoomModifier)
                     } else {
                         Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surface)
+                            .background(canvasBg)
+                            .then(pinchZoomModifier)
                             .horizontalScroll(hScroll)
                     }
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -1035,8 +1188,13 @@ fun CodeInspectorScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         itemsIndexed(lines, key = { idx, _ -> idx }) { idx, rawLine ->
-                            val styled = remember(rawLine, isSmali, dark, q) {
-                                val base = SyntaxHighlighter.highlightLine(rawLine, isSmali, darkTheme = dark)
+                            val styled = remember(rawLine, isSmali, dark, q, localSyntaxTheme) {
+                                val base = SyntaxHighlighter.highlightLine(
+                                    line = rawLine,
+                                    isSmali = isSmali,
+                                    darkTheme = dark,
+                                    syntaxTheme = localSyntaxTheme
+                                )
                                 if (q.isEmpty()) base else applyFindHighlight(base, rawLine, q)
                             }
                             val isActiveLine = highlightedMatchLine == idx
@@ -1053,7 +1211,7 @@ fun CodeInspectorScreen(
                                     text = (idx + 1).toString().padStart(4, ' '),
                                     fontFamily = codeFontFamily,
                                     fontSize = (fontSizeSp - 1f).coerceAtLeast(8.5f).sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    color = defaultTextCol.copy(alpha = 0.48f),
                                     modifier = Modifier.width(38.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -1062,7 +1220,7 @@ fun CodeInspectorScreen(
                                     fontFamily = codeFontFamily,
                                     fontSize = fontSizeSp.sp,
                                     lineHeight = (fontSizeSp * 1.42f).sp,
-                                    color = SyntaxHighlighter.defaultLineColor(dark),
+                                    color = defaultTextCol,
                                     softWrap = wordWrap
                                 )
                             }

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.engine.ApkRepackSigner
 import com.example.core.engine.ProjectToolsEngine
+import com.example.core.engine.SmaliDexPatcher
 import com.example.ui.components.CxTopBar
 import com.example.ui.theme.AlertRose
 import com.example.ui.theme.LocalCodeFontChoice
@@ -69,6 +70,13 @@ fun ProjectToolsAndRepackScreen(
     onLoadDependencies: () -> Unit,
     onExtractEndpoints: () -> Unit,
     onRunRepackSign: (patchPath: String?, patchContent: String?) -> Unit,
+    onRunSmaliDexPatch: (
+        classDescriptor: String,
+        methodName: String,
+        action: SmaliDexPatcher.PatchAction,
+        matchText: String,
+        replacementText: String
+    ) -> Unit = { _, _, _, _, _ -> },
     onExportSignedApk: (suggestedFileName: String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -277,6 +285,97 @@ fun ProjectToolsAndRepackScreen(
                                 Icon(Icons.Rounded.Build, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 Text("Repack & Debug-Sign")
+                            }
+                        }
+                    }
+                }
+                item(key = "dex_patch_card") {
+                    var targetClass by remember { mutableStateOf("com.example.BuildConfig") }
+                    var targetMethod by remember { mutableStateOf("") }
+                    var matchStr by remember { mutableStateOf("") }
+                    var replaceStr by remember { mutableStateOf("") }
+                    var selectedAction by remember { mutableStateOf(SmaliDexPatcher.PatchAction.FORCE_RETURN_TRUE) }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Smali / DEX Bytecode Patcher & Auto-Signer", fontWeight = FontWeight.Bold)
+                            Text(
+                                "Modifies classes*.dex instructions via dexlib2 (force boolean/void return, replace const-string, or NOP invoke calls) and debug-signs the APK.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = targetClass,
+                                onValueChange = { targetClass = it },
+                                label = { Text("Class (e.g. com.app.Auth or Lcom/app/Auth;)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("dex_patch_class_input")
+                            )
+                            OutlinedTextField(
+                                value = targetMethod,
+                                onValueChange = { targetMethod = it },
+                                label = { Text("Method Name (optional for string/NOP)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("dex_patch_method_input")
+                            )
+                            androidx.compose.foundation.layout.FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                SmaliDexPatcher.PatchAction.entries.forEach { act ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = selectedAction == act,
+                                        onClick = { selectedAction = act },
+                                        label = { Text(act.label, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                            if (selectedAction == SmaliDexPatcher.PatchAction.REPLACE_STRING ||
+                                selectedAction == SmaliDexPatcher.PatchAction.NOP_INVOKE
+                            ) {
+                                OutlinedTextField(
+                                    value = matchStr,
+                                    onValueChange = { matchStr = it },
+                                    label = {
+                                        Text(
+                                            if (selectedAction == SmaliDexPatcher.PatchAction.NOP_INVOKE)
+                                                "Invoke signature substring (e.g. isRooted)"
+                                            else "Match const-string substring"
+                                        )
+                                    },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (selectedAction == SmaliDexPatcher.PatchAction.REPLACE_STRING) {
+                                OutlinedTextField(
+                                    value = replaceStr,
+                                    onValueChange = { replaceStr = it },
+                                    label = { Text("Replacement String") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    onRunSmaliDexPatch(
+                                        targetClass,
+                                        targetMethod,
+                                        selectedAction,
+                                        matchStr,
+                                        replaceStr
+                                    )
+                                },
+                                enabled = !isRepacking && targetClass.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("dex_patch_apply_button")
+                            ) {
+                                Icon(Icons.Rounded.Build, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Patch DEX & Debug-Sign APK")
                             }
                         }
                     }
