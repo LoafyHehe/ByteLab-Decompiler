@@ -71,7 +71,7 @@ pub fn diff_entry_status(left_crc: u64, right_crc: u64, left_exists: bool, right
 
 // Rolling byte-level checksum used in integrity/sentinel quick checks.
 pub fn fnv1a_step(hash: u64, byte_val: u64) -> u64 {
-    (hash ^ (byte_val & 0xFFu64)) * 1099511628211u64
+    (((hash & 0xFFFFFFFFu64) ^ (byte_val & 0xFFu64)) * 16777619u64) & 0xFFFFFFFFu64
 }
 
 pub fn diagnostics_engine_name() -> str {

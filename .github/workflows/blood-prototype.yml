@@ -33,10 +33,6 @@ jobs:
           blood --version
           chmod +x native-blood/benchmark.sh
           ./native-blood/benchmark.sh "" native-blood/bench-out
-          for f in native-blood/src/*.blood; do
-            echo "=== Checking ${f} ==="
-            blood check "${f}" 2>&1 || true
-          done | tee native-blood/bench-out/per-file-check.log
 
       - name: Experimental WASM32 check
         if: ${{ inputs.run_wasm_check }}

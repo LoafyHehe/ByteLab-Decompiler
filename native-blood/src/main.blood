@@ -57,7 +57,8 @@ fn classify_magic(b0: u64, b1: u64, b2: u64, b3: u64) -> BinaryFormat {
 }
 
 fn lcg_next(state: u64) -> u64 {
-    (state * 6364136223846793005u64) + 1442695040888963407u64
+    let s: u64 = state & 0xFFFFFFFFu64
+    ((s * 1664525u64) + 1013904223u64) & 0xFFFFFFFFu64
 }
 
 struct ScanSummary {
@@ -67,7 +68,7 @@ struct ScanSummary {
 }
 
 fn run_synthetic_scan(iterations: u64) -> ScanSummary {
-    let state: u64 = 0xB17E1AB000000004u64
+    let state: u64 = 0x1AB00004u64
     let checksum: u64 = 0u64
     let hits: u64 = 0u64
     let b0: u64 = 0u64
@@ -77,7 +78,7 @@ fn run_synthetic_scan(iterations: u64) -> ScanSummary {
 
     for i in 0..iterations {
         state = lcg_next(state)
-        let byte_val: u64 = (state >> 32u64) & 0xFFu64
+        let byte_val: u64 = (state >> 16u64) & 0xFFu64
         b0 = b1
         b1 = b2
         b2 = b3

@@ -1,0 +1,9 @@
+blood trap: integer_overflow in bytelab:bytelab.lcg_next at src/main.blood:60
+backtrace:
+  #0 bytelab_bytelab.lcg_next (0x5654734e6c83)
+  #1 bytelab_bytelab.run_synthetic_scan (0x5654734e7a24)
+  #2 bytelab_bytelab.main (0x5654734e6d1d)
+  #3 main (0x5654734e7ffd)
+  #4 0x7f2fbac2a8c0
+  #5 0x7f2fbac2a9d7
+  #6 _start (0x5654734e2ce4)

@@ -79,13 +79,15 @@ pub fn section_name(sec: WasmSection) -> str {
 
 // Constant folding helper for lifted i32 binary opcodes.
 pub fn fold_i32_binop(opcode: u64, lhs: u64, rhs: u64) -> u64 {
-    if opcode == 0x6Au64 { return (lhs + rhs) & 0xFFFFFFFFu64 } // i32.add
-    if opcode == 0x6Bu64 { return (lhs - rhs) & 0xFFFFFFFFu64 } // i32.sub
-    if opcode == 0x6Cu64 { return (lhs * rhs) & 0xFFFFFFFFu64 } // i32.mul
-    if opcode == 0x71u64 { return (lhs & rhs) & 0xFFFFFFFFu64 } // i32.and
-    if opcode == 0x72u64 { return (lhs | rhs) & 0xFFFFFFFFu64 } // i32.or
-    if opcode == 0x73u64 { return (lhs ^ rhs) & 0xFFFFFFFFu64 } // i32.xor
-    lhs
+    let a: u64 = lhs & 0xFFFFFFFFu64
+    let b: u64 = rhs & 0xFFFFFFFFu64
+    if opcode == 0x6Au64 { return (a + b) & 0xFFFFFFFFu64 } // i32.add
+    if opcode == 0x6Bu64 { return ((a + 0x100000000u64) - b) & 0xFFFFFFFFu64 } // i32.sub
+    if opcode == 0x6Cu64 { return (a * b) & 0xFFFFFFFFu64 } // i32.mul
+    if opcode == 0x71u64 { return (a & b) & 0xFFFFFFFFu64 } // i32.and
+    if opcode == 0x72u64 { return (a | b) & 0xFFFFFFFFu64 } // i32.or
+    if opcode == 0x73u64 { return (a ^ b) & 0xFFFFFFFFu64 } // i32.xor
+    a
 }
 
 pub fn lift_opcode_name(op: u64) -> str {

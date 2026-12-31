@@ -4,7 +4,8 @@ namespace tests_fuzz
 //   Built-in deterministic property-based / fuzz-style tests across binary parsers
 
 fn fuzz_lcg(state: u64) -> u64 {
-    (state * 6364136223846793005u64) + 1442695040888963407u64
+    let s: u64 = state & 0xFFFFFFFFu64
+    ((s * 1664525u64) + 1013904223u64) & 0xFFFFFFFFu64
 }
 
 // Fuzz property 1: bounded slice guard never returns offset + length > total_size.
@@ -12,11 +13,11 @@ fn prop_guard_slice_in_bounds(seed: u64, rounds: u64) -> bool {
     let s = seed
     for i in 0..rounds {
         s = fuzz_lcg(s)
-        let total = (s >> 16u64) & 0xFFFFu64
+        let total = (s >> 8u64) & 0xFFFFu64
         s = fuzz_lcg(s)
-        let off = (s >> 16u64) & 0x1FFFFu64
+        let off = (s >> 8u64) & 0x1FFFFu64
         s = fuzz_lcg(s)
-        let req = (s >> 16u64) & 0xFFFFu64
+        let req = (s >> 8u64) & 0xFFFFu64
 
         let clamped_off = if off >= total { total } else { off }
         let avail = total - clamped_off

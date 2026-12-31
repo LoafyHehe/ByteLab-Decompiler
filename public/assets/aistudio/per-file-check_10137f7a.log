@@ -1,0 +1,36 @@
+=== Checking native-blood/src/collab_patch.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/core_formats.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/deobf_entropy.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/encrypted_export.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/ffi_bridge.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/godot_decomp.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/il2cpp.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/lua_asar.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/luau_decompiler.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/macho_ios.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/main.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/media_demux.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/pe_dotnet.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/rules_scanner.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/sandbox.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/swf_hermes.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/tests_fuzz.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
+=== Checking native-blood/src/wasm_lifter.blood ===
+error: no Blood workspace or package found in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler (no workspace.blood or package.blood); pass --db DIR to read a stored branch
