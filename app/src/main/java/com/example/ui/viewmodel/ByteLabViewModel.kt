@@ -1975,32 +1975,59 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
                 val sourceFile = File(project.workspacePath)
                 val tempDexDir = WorkspacePaths.tempDexDir(app.filesDir, pid)
 
+                val renderFn: suspend (com.example.core.engine.ReconstructedNode) -> com.example.core.engine.ReconstructionOutput = { node ->
+                    val cls = dexLookup.findForNode(node)
+                        ?: if (mayHaveUnindexedDex) repo.findDexClassForNode(pid, node) else null
+                    engine.backendManager.reconstructNode(
+                        workspaceArchive = sourceFile,
+                        tempDexDir = tempDexDir,
+                        node = node,
+                        classSummary = cls,
+                        requestedBackend = node.recommendedBackend,
+                        projectMetaJson = project.metadataJson,
+                        bypassCache = false
+                    )
+                }
+
                 val summary = withContext(Dispatchers.IO) {
-                    app.contentResolver.openOutputStream(uri)?.use { out ->
-                        engine.exporter.exportProjectZip(
-                            sourceFile = sourceFile,
-                            projectName = project.displayName,
-                            nodes = nodes,
-                            metadataJson = project.metadataJson,
-                            outputStream = out,
-                            renderNodeContent = { node ->
-                                val cls = dexLookup.findForNode(node)
-                                    ?: if (mayHaveUnindexedDex) repo.findDexClassForNode(pid, node) else null
-                                engine.backendManager.reconstructNode(
-                                    workspaceArchive = sourceFile,
-                                    tempDexDir = tempDexDir,
-                                    node = node,
-                                    classSummary = cls,
-                                    requestedBackend = node.recommendedBackend,
-                                    projectMetaJson = project.metadataJson,
-                                    bypassCache = true
-                                )
-                            },
-                            onProgress = { cur, total, name ->
-                                _exportProgressText.value = "Exporting $cur/$total: $name"
-                            }
-                        )
-                    } ?: throw IllegalStateException("Unable to open destination ZIP stream.")
+                    if (com.example.core.nativecore.NativeBridge.isAvailable) {
+                        val tempZip = File(app.cacheDir, "export_${System.nanoTime()}.zip")
+                        try {
+                            val res = engine.exporter.exportProjectZipFastToFile(
+                                sourceFile = sourceFile,
+                                targetZipFile = tempZip,
+                                projectName = project.displayName,
+                                nodes = nodes,
+                                metadataJson = project.metadataJson,
+                                renderNodeContent = renderFn,
+                                onProgress = { cur, total, name ->
+                                    _exportProgressText.value = "Exporting $cur/$total: $name"
+                                }
+                            )
+                            app.contentResolver.openOutputStream(uri)?.use { out ->
+                                tempZip.inputStream().buffered(256 * 1024).use { input ->
+                                    input.copyTo(out, 256 * 1024)
+                                }
+                            } ?: throw IllegalStateException("Unable to open destination ZIP stream.")
+                            res
+                        } finally {
+                            runCatching { tempZip.delete() }
+                        }
+                    } else {
+                        app.contentResolver.openOutputStream(uri)?.use { out ->
+                            engine.exporter.exportProjectZip(
+                                sourceFile = sourceFile,
+                                projectName = project.displayName,
+                                nodes = nodes,
+                                metadataJson = project.metadataJson,
+                                outputStream = out,
+                                renderNodeContent = renderFn,
+                                onProgress = { cur, total, name ->
+                                    _exportProgressText.value = "Exporting $cur/$total: $name"
+                                }
+                            )
+                        } ?: throw IllegalStateException("Unable to open destination ZIP stream.")
+                    }
                 }
                 val capNote = if (summary.wasTruncated) " (prioritized subset of ${summary.totalCandidates})" else ""
                 _statusMessage.value = "Exported ${summary.exportedFiles} files$capNote (${summary.approxBytesWritten / 1024} KB)"

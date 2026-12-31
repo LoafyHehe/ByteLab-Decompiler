@@ -14,6 +14,10 @@ import java.io.OutputStream
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /**
  * High-throughput streaming project ZIP exporter.
@@ -85,6 +89,38 @@ class StreamingProjectExporter(
                 exportedFiles += 2
 
                 var lastProgressMs = 0L
+                val parallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+                val renderBatchSize = parallelism * 4
+                val pendingNonRaw = ArrayList<Triple<ReconstructedNode, String, Int>>(renderBatchSize)
+
+                suspend fun flushPendingBatch() {
+                    if (pendingNonRaw.isEmpty()) return
+                    val batch = pendingNonRaw.toList()
+                    pendingNonRaw.clear()
+                    val renderedBatch = coroutineScope {
+                        batch.map { (node, safePath, step) ->
+                            async(Dispatchers.Default) {
+                                Triple(safePath, step, runCatching { renderNodeContent(node) })
+                            }
+                        }.awaitAll()
+                    }
+                    zipOut.setLevel(Deflater.BEST_SPEED)
+                    for ((safePath, _, renderedResult) in renderedBatch) {
+                        renderedResult.onSuccess { rendered ->
+                            runCatching {
+                                val resolvedPath = resolveExportPath(safePath, rendered)
+                                val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
+                                totalBytesOut += writeTextEntry(zipOut, uniquePath, rendered.content)
+                                exportedFiles++
+                            }.onFailure {
+                                skippedFiles++
+                            }
+                        }.onFailure {
+                            skippedFiles++
+                        }
+                    }
+                }
+
                 for ((index, node) in exportable.withIndex()) {
                     val safePath = archiveReader.sanitizeZipPath(node.virtualPath) ?: continue
                     val step = index + 1
@@ -94,15 +130,18 @@ class StreamingProjectExporter(
                         onProgress(step, total, node.displayName)
                     }
 
-                    runCatching {
-                        val canStreamRaw = zipSession != null &&
-                            node.rawArchivePath != null &&
-                            isRawStreamKind(node.kind) &&
-                            node.sizeBytes <= MAX_STREAM_ASSET_BYTES
+                    val canStreamRaw = zipSession != null &&
+                        node.rawArchivePath != null &&
+                        isRawStreamKind(node.kind) &&
+                        node.sizeBytes <= MAX_STREAM_ASSET_BYTES
 
-                        if (canStreamRaw) {
+                    if (canStreamRaw) {
+                        flushPendingBatch()
+                        runCatching {
                             val uniquePath = deduplicateZipPath(safePath, usedPaths)
                             val entry = ZipEntry(uniquePath)
+                            val skipCompress = isAlreadyCompressedPath(uniquePath)
+                            zipOut.setLevel(if (skipCompress) Deflater.NO_COMPRESSION else Deflater.BEST_SPEED)
                             zipOut.putNextEntry(entry)
                             val copied = zipSession.copyEntryToStreamBounded(
                                 node.rawArchivePath,
@@ -112,17 +151,17 @@ class StreamingProjectExporter(
                             zipOut.closeEntry()
                             totalBytesOut += copied
                             exportedFiles++
-                        } else {
-                            val rendered = renderNodeContent(node)
-                            val resolvedPath = resolveExportPath(safePath, rendered)
-                            val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
-                            totalBytesOut += writeTextEntry(zipOut, uniquePath, rendered.content)
-                            exportedFiles++
+                        }.onFailure {
+                            skippedFiles++
                         }
-                    }.onFailure {
-                        skippedFiles++
+                    } else {
+                        pendingNonRaw.add(Triple(node, safePath, step))
+                        if (pendingNonRaw.size >= renderBatchSize) {
+                            flushPendingBatch()
+                        }
                     }
                 }
+                flushPendingBatch()
             }
         } finally {
             zipSession?.close()
@@ -265,6 +304,11 @@ class StreamingProjectExporter(
             kind == NodeKind.GODOT_PCK ||
             kind == NodeKind.RESOURCE_TABLE
 
+    private fun isAlreadyCompressedPath(path: String): Boolean {
+        val ext = path.substringAfterLast('.', "").lowercase()
+        return ext in ALREADY_COMPRESSED_EXTS
+    }
+
     private fun writeTextEntry(zipOut: ZipOutputStream, path: String, content: String): Long {
         val entry = ZipEntry(path)
         zipOut.putNextEntry(entry)
@@ -331,11 +375,15 @@ class StreamingProjectExporter(
     )
 
     companion object {
-        private const val STREAM_BUF = 128 * 1024
+        private const val STREAM_BUF = 256 * 1024
         private const val PROGRESS_INTERVAL_COUNT = 25
         private const val PROGRESS_INTERVAL_MS = 120L
         const val MAX_EXPORT_ENTRIES = 3000
         private const val MAX_STREAM_ASSET_BYTES = 16L * 1024L * 1024L
+        private val ALREADY_COMPRESSED_EXTS = setOf(
+            "png", "jpg", "jpeg", "webp", "gif", "mp3", "mp4", "m4a", "ogg", "opus",
+            "flac", "aac", "zip", "jar", "apk", "aab", "gz", "xz", "7z", "zst", "pck", "woff2"
+        )
         private val PACKAGE_JSON_REGEX = Regex(""""packageName"\s*:\s*"([^"]+)"""")
 
         class DexClassLookup(

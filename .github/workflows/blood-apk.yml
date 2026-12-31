@@ -145,6 +145,11 @@ jobs:
           echo "=== libbytelab_blood_jni.so JNI exports ===" | tee -a "$ELF_LOG"
           "$LLVM_NM" -D --defined-only app/src/main/jniLibs/arm64-v8a/libbytelab_blood_jni.so | grep Java_com_example_core_nativecore_BloodBridge_ | tee -a "$ELF_LOG"
 
+          LLVM_STRIP="${LLVM_BIN}/llvm-strip"
+          if [ -x "$LLVM_STRIP" ]; then
+            "$LLVM_STRIP" --strip-unneeded app/src/main/jniLibs/arm64-v8a/libbytelab_blood.so app/src/main/jniLibs/arm64-v8a/libbytelab_blood_jni.so
+          fi
+
           python3 - <<'PY'
           import hashlib, os, struct, sys
           for so in [
@@ -199,15 +204,15 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Experimental Blood Debug APK
+      - name: Build Experimental Blood Debug APK (arm64-v8a only)
         run: |
           chmod +x ./gradlew || true
-          bash ./gradlew :app:assembleDebug --stacktrace
+          bash ./gradlew :app:assembleDebug -Pbytelab.experimentalArm64Only=true --stacktrace
 
-      - name: Verify APK contains Blood arm64 native libraries
+      - name: Verify APK contains Blood arm64 native libraries & report size breakdown
         run: |
           python3 - <<'PY'
-          import glob, hashlib, sys, zipfile
+          import collections, glob, hashlib, sys, zipfile
           apks = glob.glob("app/build/outputs/apk/debug/*.apk")
           if not apks:
               print("ERROR: No debug APK produced", file=sys.stderr)
@@ -217,17 +222,30 @@ jobs:
               "lib/arm64-v8a/libbytelab_blood.so",
               "lib/arm64-v8a/libbytelab_blood_jni.so",
           ]
+          groups = collections.Counter()
+          entries = []
           with zipfile.ZipFile(apk) as zf:
               names = set(zf.namelist())
               missing = [r for r in required if r not in names]
               if missing:
                   print(f"ERROR: APK missing required Blood native libs: {missing}", file=sys.stderr)
                   sys.exit(1)
+              for info in zf.infolist():
+                  entries.append((info.compress_size, info.file_size, info.filename))
+                  parts = info.filename.split("/")
+                  key = "/".join(parts[:2]) if len(parts) >= 2 else parts[0]
+                  groups[key] += info.compress_size
               for r in required:
                   info = zf.getinfo(r)
-                  print(f"APK verified entry: {r} ({info.file_size} bytes)")
+                  print(f"APK verified entry: {r} ({info.file_size} bytes uncompressed, {info.compress_size} bytes compressed)")
+          print("\n=== APK size breakdown by folder (compressed bytes) ===")
+          for k, v in groups.most_common(12):
+              print(f"  {v / (1024*1024):6.2f} MB  {k}")
+          print("\n=== Top 15 largest APK entries ===")
+          for comp, uncomp, name in sorted(entries, reverse=True)[:15]:
+              print(f"  {comp / (1024*1024):6.2f} MB (raw {uncomp / (1024*1024):6.2f} MB)  {name}")
           data = open(apk, "rb").read()
-          print(f"APK OK: {apk} ({len(data)} bytes, sha256={hashlib.sha256(data).hexdigest()[:16]})")
+          print(f"\nAPK OK: {apk} ({len(data) / (1024*1024):.2f} MB, sha256={hashlib.sha256(data).hexdigest()[:16]})")
           PY
 
       - name: Upload Experimental Blood Debug APK
