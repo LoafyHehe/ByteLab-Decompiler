@@ -100,6 +100,36 @@ object NativeBridge {
     @JvmStatic
     external fun nativeIndexApkParallel(apkPath: String, maxDexFiles: Int, maxClassesPerDex: Int): String?
 
+    @JvmStatic
+    external fun nativeInspectPeDotNet(path: String): String?
+
+    @JvmStatic
+    external fun nativeInspectWasm(path: String): String?
+
+    @JvmStatic
+    external fun nativeInspectMachO(path: String): String?
+
+    @JvmStatic
+    external fun nativeDecompileLuau(path: String): String?
+
+    @JvmStatic
+    external fun nativeInspectIl2Cpp(path: String): String?
+
+    @JvmStatic
+    external fun nativeInspectSwf(path: String): String?
+
+    @JvmStatic
+    external fun nativeInspectHermes(path: String): String?
+
+    @JvmStatic
+    external fun nativeDemuxMedia(path: String): String?
+
+    @JvmStatic
+    external fun nativeAnalyzeDeobfEntropy(path: String, blockSize: Int): String?
+
+    @JvmStatic
+    external fun nativeScanYaraLite(path: String, hexPattern: String): String?
+
     fun scanFileForSentinel(path: String, marker: String): Boolean? = invokeNative("sentinel") {
         nativeScanFileForSentinel(path, marker)
     }
@@ -220,6 +250,48 @@ object NativeBridge {
     ): String? = invokeNative("dex_parallel") {
         nativeIndexApkParallel(apkPath, maxDexFiles, maxClassesPerDex)?.takeIf { it.isNotBlank() }
     }
+
+    fun inspectPeDotNetJson(path: String): String? = invokeNative("pe_dotnet") {
+        nativeInspectPeDotNet(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun inspectWasmJson(path: String): String? = invokeNative("wasm") {
+        nativeInspectWasm(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun inspectMachOJson(path: String): String? = invokeNative("macho") {
+        nativeInspectMachO(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun decompileLuauJson(path: String): String? = invokeNative("luau_decomp") {
+        nativeDecompileLuau(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun inspectIl2CppJson(path: String): String? = invokeNative("il2cpp") {
+        nativeInspectIl2Cpp(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun inspectSwfJson(path: String): String? = invokeNative("swf") {
+        nativeInspectSwf(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun inspectHermesJson(path: String): String? = invokeNative("hermes") {
+        nativeInspectHermes(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun demuxMediaJson(path: String): String? = invokeNative("media_demux") {
+        nativeDemuxMedia(path)?.takeIf { it.isNotBlank() }
+    }
+
+    fun analyzeDeobfEntropyJson(path: String, blockSize: Int = 1024): String? =
+        invokeNative("deobf_entropy") {
+            nativeAnalyzeDeobfEntropy(path, blockSize)?.takeIf { it.isNotBlank() }
+        }
+
+    fun scanYaraLiteJson(path: String, hexPattern: String): String? =
+        invokeNative("yara_lite") {
+            nativeScanYaraLite(path, hexPattern)?.takeIf { it.isNotBlank() }
+        }
 
     /**
      * Returns names of operations that genuinely executed through JNI in this session.

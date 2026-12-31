@@ -1,0 +1,108 @@
+// Experimental ByteLab native-core module #1 & #2:
+//   #1: Effect-sandboxed file & archive inspection (`needs` / `fails` capabilities)
+//   #2: Memory-mapped / bounded zero-copy scanner design
+//
+// Pre-alpha notice: verify stdlib effect signatures via `blood guide language` on your toolchain.
+
+pub enum SandboxViolation {
+    PathTraversal,
+    BudgetExceeded,
+    UnboundedAllocation,
+    DepthLimitReached,
+    ForbiddenCapability,
+}
+
+pub struct ScanBudget {
+    max_file_bytes: u64,
+    max_archive_entries: u64,
+    max_depth: u64,
+    max_expansion_ratio: u64,
+    chunk_bytes: u64,
+}
+
+pub fn default_mobile_budget() -> ScanBudget {
+    ScanBudget {
+        max_file_bytes: 134217728u64,     // 128 MiB cap
+        max_archive_entries: 65536u64,
+        max_depth: 16u64,
+        max_expansion_ratio: 100u64,      // zip-bomb defense
+        chunk_bytes: 65536u64,            // 64 KiB streaming window
+    }
+}
+
+pub struct GuardedSlice {
+    offset: u64,
+    length: u64,
+    total_size: u64,
+    is_truncated: bool,
+}
+
+// Pure bounded slice validation (zero heap allocation, safe for mmap views).
+pub fn guard_slice(offset: u64, requested: u64, total_size: u64) -> GuardedSlice {
+    if offset >= total_size {
+        return GuardedSlice {
+            offset: total_size,
+            length: 0u64,
+            total_size: total_size,
+            is_truncated: true,
+        }
+    }
+    let avail = total_size - offset
+    if requested > avail {
+        return GuardedSlice {
+            offset: offset,
+            length: avail,
+            total_size: total_size,
+            is_truncated: true,
+        }
+    }
+    GuardedSlice {
+        offset: offset,
+        length: requested,
+        total_size: total_size,
+        is_truncated: false,
+    }
+}
+
+// Checks relative archive entry safety without performing any filesystem IO.
+pub fn validate_archive_entry(
+    compressed_bytes: u64,
+    uncompressed_bytes: u64,
+    depth: u64,
+    budget: ScanBudget,
+) -> u64 {
+    if depth > budget.max_depth {
+        return 1u64 // DepthLimitReached
+    }
+    if uncompressed_bytes > budget.max_file_bytes {
+        return 2u64 // BudgetExceeded
+    }
+    if compressed_bytes > 0u64 && (uncompressed_bytes / compressed_bytes) > budget.max_expansion_ratio {
+        return 3u64 // Zip-bomb ratio violation
+    }
+    0u64 // Safe
+}
+
+// Computes how many streaming windows are needed to cover `total_size` bytes.
+pub fn window_count(total_size: u64, chunk_bytes: u64) -> u64 {
+    if chunk_bytes == 0u64 || total_size == 0u64 {
+        return 0u64
+    }
+    (total_size + chunk_bytes - 1u64) / chunk_bytes
+}
+
+// Effect-sandboxed inspection descriptor: callers can only grant ReadFs, never WriteFs/Net.
+pub fn check_read_only_budget(file_size: u64, entry_count: u64, budget: ScanBudget) -> bool {
+    file_size <= budget.max_file_bytes && entry_count <= budget.max_archive_entries
+}
+
+test "sandbox guards enforce bounds and expansion ratio" {
+    let budget = default_mobile_budget()
+    assert validate_archive_entry(1024u64, 4096u64, 2u64, budget) == 0u64
+    assert validate_archive_entry(1024u64, 4096u64, 32u64, budget) == 1u64
+    assert validate_archive_entry(100u64, 500000u64, 1u64, budget) == 3u64
+    let sl = guard_slice(100u64, 50u64, 120u64)
+    assert sl.length == 20u64
+    assert sl.is_truncated == true
+    assert window_count(131073u64, 65536u64) == 3u64
+}

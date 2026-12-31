@@ -1,0 +1,79 @@
+// Experimental ByteLab native-core module #19:
+//   Flash SWF (FWS/CWS/ZWS) & React Native Hermes (.hbc) bytecode header parsers
+
+pub enum SwfCompression {
+    Invalid,
+    Uncompressed, // FWS
+    Zlib,         // CWS
+    Lzma,         // ZWS
+}
+
+pub struct SwfHeader {
+    compression: SwfCompression,
+    version: u64,
+    file_length: u64,
+}
+
+pub struct HermesHeader {
+    is_valid: bool,
+    version: u64,
+    file_length: u64,
+    function_count: u64,
+    string_count: u64,
+}
+
+pub fn swf_compression_label(c: SwfCompression) -> str {
+    match c {
+        SwfCompression.Invalid => "INVALID"
+        SwfCompression.Uncompressed => "FWS (Uncompressed)"
+        SwfCompression.Zlib => "CWS (Zlib)"
+        SwfCompression.Lzma => "ZWS (LZMA)"
+    }
+}
+
+pub fn parse_swf_header(b0: u64, b1: u64, b2: u64, version: u64, file_length: u64) -> SwfHeader {
+    let valid_tail = b1 == 0x57u64 && b2 == 0x53u64 // 'W','S'
+    let comp = if !valid_tail {
+        SwfCompression.Invalid
+    } else if b0 == 0x46u64 {
+        SwfCompression.Uncompressed
+    } else if b0 == 0x43u64 {
+        SwfCompression.Zlib
+    } else if b0 == 0x5Au64 {
+        SwfCompression.Lzma
+    } else {
+        SwfCompression.Invalid
+    }
+    SwfHeader {
+        compression: comp,
+        version: version,
+        file_length: file_length,
+    }
+}
+
+// Hermes HBC magic (little-endian 64-bit): 0x1F1903C103BC1FC6.
+pub fn parse_hermes_header(
+    magic_lo: u64,
+    magic_hi: u64,
+    version: u64,
+    file_length: u64,
+    fn_count: u64,
+    str_count: u64,
+) -> HermesHeader {
+    let valid_magic = magic_lo == 0x03BC1FC6u64 && magic_hi == 0x1F1903C1u64
+    HermesHeader {
+        is_valid: valid_magic && version >= 74u64 && version <= 105u64,
+        version: version,
+        file_length: file_length,
+        function_count: fn_count,
+        string_count: str_count,
+    }
+}
+
+test "Flash SWF and React Native Hermes HBC header parsing" {
+    let swf = parse_swf_header(0x43u64, 0x57u64, 0x53u64, 32u64, 65536u64)
+    assert swf_compression_label(swf.compression) == "CWS (Zlib)"
+    let hbc = parse_hermes_header(0x03BC1FC6u64, 0x1F1903C1u64, 96u64, 524288u64, 1200u64, 4800u64)
+    assert hbc.is_valid == true
+    assert hbc.version == 96u64
+}

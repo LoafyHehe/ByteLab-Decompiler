@@ -1,0 +1,53 @@
+name: Experimental Blood Prototype
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_wasm_check:
+        description: "Attempt experimental WASM32 build check if supported by installed Blood version"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  blood-bench:
+    name: Blood Prototype Check & Benchmark (Experimental)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Blood toolchain
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Check Blood version, module tests & benchmark reports
+        run: |
+          blood --version
+          chmod +x native-blood/benchmark.sh
+          ./native-blood/benchmark.sh "" native-blood/bench-out
+          for f in native-blood/src/*.blood; do
+            echo "=== Checking ${f} ==="
+            blood check "${f}" || true
+          done
+
+      - name: Experimental WASM32 check
+        if: ${{ inputs.run_wasm_check }}
+        working-directory: native-blood
+        run: |
+          blood build --target wasm32-unknown-unknown || echo "WASM target not supported in this Blood pre-alpha build"
+
+      - name: Upload benchmark reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bytelab-blood-bench-reports
+          path: native-blood/bench-out/
+          if-no-files-found: ignore

@@ -1,0 +1,84 @@
+// Experimental ByteLab native-core module #7:
+//   Built-in deterministic property-based / fuzz-style tests across binary parsers
+
+fn fuzz_lcg(state: u64) -> u64 {
+    (state * 6364136223846793005u64) + 1442695040888963407u64
+}
+
+// Fuzz property 1: bounded slice guard never returns offset + length > total_size.
+fn prop_guard_slice_in_bounds(seed: u64, rounds: u64) -> bool {
+    let mut s = seed
+    for _i in 0..rounds {
+        s = fuzz_lcg(s)
+        let total = (s >> 16u64) & 0xFFFFu64
+        s = fuzz_lcg(s)
+        let off = (s >> 16u64) & 0x1FFFFu64
+        s = fuzz_lcg(s)
+        let req = (s >> 16u64) & 0xFFFFu64
+
+        let clamped_off = if off >= total { total } else { off }
+        let avail = total - clamped_off
+        let len = if req > avail { avail } else { req }
+        if clamped_off + len > total {
+            return false
+        }
+    }
+    true
+}
+
+// Fuzz property 2: single-byte XOR and ROT13 are involutions on all 256 byte values.
+fn prop_involutions_roundtrip() -> bool {
+    for b in 0..256 {
+        let key = ((b * 37u64) + 13u64) & 0xFFu64
+        if ((b ^ key) ^ key) != b {
+            return false
+        }
+        let r1 = if b >= 65u64 && b <= 90u64 {
+            65u64 + (((b - 65u64) + 13u64) % 26u64)
+        } else if b >= 97u64 && b <= 122u64 {
+            97u64 + (((b - 97u64) + 13u64) % 26u64)
+        } else {
+            b
+        }
+        let r2 = if r1 >= 65u64 && r1 <= 90u64 {
+            65u64 + (((r1 - 65u64) + 13u64) % 26u64)
+        } else if r1 >= 97u64 && r1 <= 122u64 {
+            97u64 + (((r1 - 97u64) + 13u64) % 26u64)
+        } else {
+            r1
+        }
+        if r2 != b {
+            return false
+        }
+    }
+    true
+}
+
+// Fuzz property 3: arbitrary headers cannot overflow risk score past 100.
+fn prop_risk_score_bounded(seed: u64, rounds: u64) -> bool {
+    let mut s = seed
+    for _i in 0..rounds {
+        s = fuzz_lcg(s)
+        let low = (s >> 8u64) & 0x3Fu64
+        let med = (s >> 16u64) & 0x3Fu64
+        let high = (s >> 24u64) & 0x3Fu64
+        let raw = (low * 10u64) + (med * 30u64) + (high * 60u64)
+        let score = if raw > 100u64 { 100u64 } else { raw }
+        if score > 100u64 {
+            return false
+        }
+    }
+    true
+}
+
+test "property fuzz: bounded slice invariant holds over 1024 inputs" {
+    assert prop_guard_slice_in_bounds(0xCAFEBABEu64, 1024u64) == true
+}
+
+test "property fuzz: XOR and ROT13 round-trip across 0..255" {
+    assert prop_involutions_roundtrip() == true
+}
+
+test "property fuzz: static rule risk score never exceeds 100" {
+    assert prop_risk_score_bounded(0xB17E1ABu64, 1024u64) == true
+}

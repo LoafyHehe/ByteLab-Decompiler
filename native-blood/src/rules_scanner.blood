@@ -1,0 +1,64 @@
+// Experimental ByteLab native-core module #9:
+//   Defensive static byte pattern & YARA-lite rule engine
+
+pub enum RuleSeverity {
+    Info,
+    Low,
+    Medium,
+    High,
+}
+
+pub struct StaticRuleMatch {
+    rule_id: u64,
+    offset: u64,
+    severity: RuleSeverity,
+    score_weight: u64,
+}
+
+pub fn severity_weight(sev: RuleSeverity) -> u64 {
+    match sev {
+        RuleSeverity.Info => 0u64
+        RuleSeverity.Low => 10u64
+        RuleSeverity.Medium => 30u64
+        RuleSeverity.High => 60u64
+    }
+}
+
+pub fn severity_label(sev: RuleSeverity) -> str {
+    match sev {
+        RuleSeverity.Info => "INFO"
+        RuleSeverity.Low => "LOW"
+        RuleSeverity.Medium => "MEDIUM"
+        RuleSeverity.High => "HIGH"
+    }
+}
+
+// Wildcard byte matcher: mask byte 0x00 treats pattern byte as wildcard (`??`).
+pub fn match_byte_masked(sample: u64, pattern: u64, mask: u64) -> bool {
+    (sample & mask) == (pattern & mask)
+}
+
+// Match a 4-byte masked rule signature (YARA-lite hex sequence).
+pub fn match_sig4(
+    s0: u64, s1: u64, s2: u64, s3: u64,
+    p0: u64, p1: u64, p2: u64, p3: u64,
+    m0: u64, m1: u64, m2: u64, m3: u64,
+) -> bool {
+    match_byte_masked(s0, p0, m0)
+        && match_byte_masked(s1, p1, m1)
+        && match_byte_masked(s2, p2, m2)
+        && match_byte_masked(s3, p3, m3)
+}
+
+// Simple rule scoring accumulator clamped to 0..=100.
+pub fn aggregate_risk_score(hit_count_low: u64, hit_count_med: u64, hit_count_high: u64) -> u64 {
+    let raw = (hit_count_low * 10u64) + (hit_count_med * 30u64) + (hit_count_high * 60u64)
+    if raw > 100u64 { 100u64 } else { raw }
+}
+
+test "YARA-lite wildcard matcher and risk aggregation" {
+    assert match_sig4(0x7Fu64, 0x45u64, 0x4Cu64, 0x46u64, 0x7Fu64, 0x45u64, 0x00u64, 0x46u64, 0xFFu64, 0xFFu64, 0x00u64, 0xFFu64) == true
+    assert match_sig4(0x4Du64, 0x5Au64, 0x90u64, 0x00u64, 0x7Fu64, 0x45u64, 0x4Cu64, 0x46u64, 0xFFu64, 0xFFu64, 0xFFu64, 0xFFu64) == false
+    assert aggregate_risk_score(1u64, 1u64, 0u64) == 40u64
+    assert aggregate_risk_score(2u64, 2u64, 2u64) == 100u64
+}

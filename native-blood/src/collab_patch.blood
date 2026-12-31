@@ -1,0 +1,60 @@
+// ByteLab Blood collaborative code editor line-patch rebase engine.
+// Mirrors native-rust/src/collab_patch.rs.
+// Designed for IP-private server-relayed rooms (never direct P2P IP exposure).
+
+pub struct RebaseDecision {
+    adjusted_start: u64,
+    has_overlap_conflict: bool,
+}
+
+// Rebase incoming patch [inc_start, inc_start + inc_del) against one prior accepted patch
+// [prior_start, prior_start + prior_del) that inserted `prior_ins` lines.
+pub fn rebase_line_range(
+    prior_start: u64,
+    prior_del: u64,
+    prior_ins: u64,
+    inc_start: u64,
+    inc_del: u64,
+) -> RebaseDecision {
+    let prior_end = prior_start + prior_del
+    let inc_end = inc_start + inc_del
+
+    if prior_end <= inc_start {
+        // Prior patch finished strictly before incoming patch starts; shift start by net delta.
+        let next_start = (inc_start + prior_ins) - prior_del
+        return RebaseDecision {
+            adjusted_start: next_start,
+            has_overlap_conflict: false,
+        }
+    }
+    if inc_end <= prior_start {
+        // Incoming patch finishes strictly before prior patch starts; unchanged.
+        return RebaseDecision {
+            adjusted_start: inc_start,
+            has_overlap_conflict: false,
+        }
+    }
+    // Overlapping ranges require conflict markers rather than silent overwrite.
+    RebaseDecision {
+        adjusted_start: inc_start,
+        has_overlap_conflict: true,
+    }
+}
+
+pub fn room_code_expected_len() -> u64 {
+    12u64 // BL-XXXX-XXXX
+}
+
+test "collab line-patch rebase shifts non-overlapping edits and flags overlaps" {
+    let shifted = rebase_line_range(0u64, 0u64, 2u64, 3u64, 1u64)
+    assert shifted.has_overlap_conflict == false
+    assert shifted.adjusted_start == 5u64
+
+    let before = rebase_line_range(5u64, 1u64, 3u64, 1u64, 1u64)
+    assert before.has_overlap_conflict == false
+    assert before.adjusted_start == 1u64
+
+    let overlap = rebase_line_range(2u64, 2u64, 2u64, 3u64, 1u64)
+    assert overlap.has_overlap_conflict == true
+    assert room_code_expected_len() == 12u64
+}

@@ -1,0 +1,71 @@
+// Experimental ByteLab native-core module #16:
+//   Ogg/Theora & media demuxer + Godot GST2/RSRC texture container unwrapping
+
+pub enum MediaKind {
+    Unknown,
+    OggContainer,
+    OggTheora,
+    OggVorbis,
+    GodotGst2,
+    GodotRsrc,
+    Png,
+    Webp,
+}
+
+pub struct OggPageHeader {
+    is_valid: bool,
+    version: u64,
+    header_type: u64,
+    serial_no: u64,
+    page_seq: u64,
+    segments: u64,
+}
+
+pub fn media_label(kind: MediaKind) -> str {
+    match kind {
+        MediaKind.Unknown => "UNKNOWN"
+        MediaKind.OggContainer => "OGG"
+        MediaKind.OggTheora => "OGG/Theora"
+        MediaKind.OggVorbis => "OGG/Vorbis"
+        MediaKind.GodotGst2 => "GST2 (Godot StreamTexture2D)"
+        MediaKind.GodotRsrc => "RSRC (Godot Binary Resource)"
+        MediaKind.Png => "PNG"
+        MediaKind.Webp => "WEBP"
+    }
+}
+
+pub fn classify_media_magic(b0: u64, b1: u64, b2: u64, b3: u64) -> MediaKind {
+    if b0 == 0x4Fu64 && b1 == 0x67u64 && b2 == 0x67u64 && b3 == 0x53u64 { return MediaKind.OggContainer }
+    if b0 == 0x47u64 && b1 == 0x53u64 && b2 == 0x54u64 && b3 == 0x32u64 { return MediaKind.GodotGst2 }
+    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x52u64 && b3 == 0x43u64 { return MediaKind.GodotRsrc }
+    if b0 == 0x89u64 && b1 == 0x50u64 && b2 == 0x4Eu64 && b3 == 0x47u64 { return MediaKind.Png }
+    if b0 == 0x52u64 && b1 == 0x49u64 && b2 == 0x46u64 && b3 == 0x46u64 { return MediaKind.Webp }
+    MediaKind.Unknown
+}
+
+pub fn parse_ogg_page(
+    b0: u64, b1: u64, b2: u64, b3: u64,
+    ver: u64, htype: u64, serial: u64, seq: u64, segments: u64,
+) -> OggPageHeader {
+    let valid = b0 == 0x4Fu64 && b1 == 0x67u64 && b2 == 0x67u64 && b3 == 0x53u64 && ver == 0u64
+    OggPageHeader {
+        is_valid: valid,
+        version: ver,
+        header_type: htype,
+        serial_no: serial,
+        page_seq: seq,
+        segments: segments,
+    }
+}
+
+// Compute unwrap offset for GST2 header (4-byte magic + version + dims + format + flags = 52 bytes typical).
+pub fn gst2_payload_offset(format_flags: u64) -> u64 {
+    if (format_flags & 0x01u64) != 0u64 { 56u64 } else { 52u64 }
+}
+
+test "Ogg page and GST2 media unwrapping checks" {
+    assert media_label(classify_media_magic(0x47u64, 0x53u64, 0x54u64, 0x32u64)) == "GST2 (Godot StreamTexture2D)"
+    let page = parse_ogg_page(0x4Fu64, 0x67u64, 0x67u64, 0x53u64, 0u64, 2u64, 42u64, 0u64, 1u64)
+    assert page.is_valid == true
+    assert gst2_payload_offset(0u64) == 52u64
+}

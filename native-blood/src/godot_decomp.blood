@@ -1,0 +1,75 @@
+// Experimental ByteLab native-core module #14:
+//   Godot .pck/.sparsepck, .gdc bytecode disassembler & .tscn/.tres header helpers
+
+pub enum GodotFormat {
+    Unknown,
+    Pck,
+    GdcBytecode,
+    RsrcBinary,
+    RsrcCompressed,
+    TscnText,
+    TresText,
+}
+
+pub struct GodotPckHeader {
+    is_valid: bool,
+    pack_version: u64,
+    engine_major: u64,
+    engine_minor: u64,
+    engine_patch: u64,
+    flags: u64,
+    file_base: u64,
+}
+
+pub fn classify_godot_magic(b0: u64, b1: u64, b2: u64, b3: u64) -> GodotFormat {
+    if b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x50u64 && b3 == 0x43u64 { return GodotFormat.Pck }     // GDPC
+    if b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x53u64 && b3 == 0x43u64 { return GodotFormat.GdcBytecode } // GDSC
+    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x52u64 && b3 == 0x43u64 { return GodotFormat.RsrcBinary }  // RSRC
+    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x43u64 && b3 == 0x43u64 { return GodotFormat.RsrcCompressed } // RSCC
+    GodotFormat.Unknown
+}
+
+pub fn parse_pck_header(
+    b0: u64, b1: u64, b2: u64, b3: u64,
+    pack_ver: u64,
+    major: u64, minor: u64, patch: u64,
+    flags: u64,
+    file_base: u64,
+) -> GodotPckHeader {
+    let valid = b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x50u64 && b3 == 0x43u64 && pack_ver <= 3u64
+    GodotPckHeader {
+        is_valid: valid,
+        pack_version: pack_ver,
+        engine_major: major,
+        engine_minor: minor,
+        engine_patch: patch,
+        flags: flags,
+        file_base: file_base,
+    }
+}
+
+pub fn gdc_token_name(token: u64) -> str {
+    if token == 1u64 { return "IDENTIFIER" }
+    if token == 2u64 { return "CONSTANT" }
+    if token == 3u64 { return "SELF" }
+    if token == 4u64 { return "BUILT_IN_TYPE" }
+    if token == 10u64 { return "FUNC" }
+    if token == 11u64 { return "VAR" }
+    if token == 12u64 { return "CONST" }
+    if token == 13u64 { return "SIGNAL" }
+    if token == 14u64 { return "CLASS_NAME" }
+    if token == 15u64 { return "EXTENDS" }
+    "TOKEN"
+}
+
+pub fn tscn_root_header(is_scene: bool) -> str {
+    if is_scene { "[gd_scene format=3]" } else { "[gd_resource format=3]" }
+}
+
+test "Godot PCK, GDC token, and TSCN/TRES headers" {
+    let pck = parse_pck_header(0x47u64, 0x44u64, 0x50u64, 0x43u64, 2u64, 4u64, 3u64, 0u64, 0u64, 96u64)
+    assert pck.is_valid == true
+    assert pck.engine_major == 4u64
+    assert gdc_token_name(10u64) == "FUNC"
+    assert tscn_root_header(true) == "[gd_scene format=3]"
+}

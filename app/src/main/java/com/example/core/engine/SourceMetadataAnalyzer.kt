@@ -123,6 +123,7 @@ class SourceMetadataAnalyzer {
         }
         val luaEntries = entries.filter {
             !it.isDirectory && (it.path.endsWith(".lua", ignoreCase = true) ||
+                it.path.endsWith(".luau", ignoreCase = true) ||
                 it.path.endsWith(".luac", ignoreCase = true) ||
                 it.path.endsWith(".lub", ignoreCase = true))
         }

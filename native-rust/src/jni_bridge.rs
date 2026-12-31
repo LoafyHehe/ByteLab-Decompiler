@@ -3,8 +3,9 @@ use jni::sys::{jboolean, jint, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::{
-    archive, arsc, axml, dex, diagnostics, diff, elf_disasm, entropy, godot, integrity, media,
-    python, scanner, sentinel, strings, triage,
+    archive, arsc, axml, deobf_entropy, dex, diagnostics, diff, elf_disasm, entropy, godot,
+    il2cpp, integrity, lua_asar, macho_ios, media, media_demux, pe_dotnet, python, rules_scanner,
+    scanner, sentinel, strings, swf_hermes, triage, wasm_lifter,
 };
 
 #[no_mangle]
@@ -509,4 +510,153 @@ pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeIndex
     env.new_string(json)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectPeDotNet(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&pe_dotnet::inspect_pe_dotnet_file(&p)).unwrap_or_default();
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectWasm(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&wasm_lifter::inspect_wasm_file(&p)).unwrap_or_default();
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectMachO(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&macho_ios::inspect_macho_file(&p)).unwrap_or_default();
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeDecompileLuau(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&lua_asar::inspect_luau_file(&p)).unwrap_or_default();
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectIl2Cpp(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&il2cpp::inspect_il2cpp_file(&p)).unwrap_or_default();
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectSwf(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&swf_hermes::inspect_swf_file(&p)).unwrap_or_default();
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeInspectHermes(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&swf_hermes::inspect_hermes_file(&p)).unwrap_or_default();
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeDemuxMedia(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&media_demux::inspect_media_demux_file(&p)).unwrap_or_default();
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeAnalyzeDeobfEntropy(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    block_size: jint,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let bs = if block_size > 0 { block_size as usize } else { 1024 };
+    let json = serde_json::to_string(&deobf_entropy::inspect_deobf_entropy_file(&p, bs))
+        .unwrap_or_default();
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeScanYaraLite(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    hex_pattern: JString,
+) -> jstring {
+    let p: String = match env.get_string(&path) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let pat: String = match env.get_string(&hex_pattern) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let json = serde_json::to_string(&rules_scanner::scan_file_yara_lite(&p, &pat))
+        .unwrap_or_default();
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }

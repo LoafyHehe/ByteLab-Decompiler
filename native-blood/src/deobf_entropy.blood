@@ -1,0 +1,73 @@
+// Experimental ByteLab native-core module #11:
+//   Native string deobfuscator & rolling entropy heatmap helpers (XOR, ROT13, Base64, GZIP-B64)
+
+pub enum EncodingHint {
+    PlainAscii,
+    XorSingleByte,
+    Rot13,
+    Base64Candidate,
+    GzipBase64Candidate,
+    HighEntropyPacked,
+}
+
+pub fn encoding_label(hint: EncodingHint) -> str {
+    match hint {
+        EncodingHint.PlainAscii => "ASCII"
+        EncodingHint.XorSingleByte => "XOR-1B"
+        EncodingHint.Rot13 => "ROT13"
+        EncodingHint.Base64Candidate => "BASE64"
+        EncodingHint.GzipBase64Candidate => "GZIP+BASE64"
+        EncodingHint.HighEntropyPacked => "PACKED/ENCRYPTED"
+    }
+}
+
+pub fn xor_byte(b: u64, key: u64) -> u64 {
+    (b ^ key) & 0xFFu64
+}
+
+pub fn rot13_byte(b: u64) -> u64 {
+    if b >= 0x41u64 && b <= 0x5Au64 {
+        return 0x41u64 + (((b - 0x41u64) + 13u64) % 26u64)
+    }
+    if b >= 0x61u64 && b <= 0x7Au64 {
+        return 0x61u64 + (((b - 0x61u64) + 13u64) % 26u64)
+    }
+    b
+}
+
+pub fn is_base64_char(b: u64) -> bool {
+    (b >= 0x41u64 && b <= 0x5Au64)
+        || (b >= 0x61u64 && b <= 0x7Au64)
+        || (b >= 0x30u64 && b <= 0x39u64)
+        || b == 0x2Bu64 || b == 0x2Fu64 || b == 0x3Du64
+}
+
+// Detects gzip-compressed payload prefix in Base64 ("H4sI" => 0x1F 0x8B 0x08).
+pub fn is_gzip_b64_prefix(b0: u64, b1: u64, b2: u64, b3: u64) -> bool {
+    b0 == 0x48u64 && b1 == 0x34u64 && b2 == 0x73u64 && b3 == 0x49u64
+}
+
+// Integer-scaled Shannon-like bucket score (0..=100) for rolling heatmap blocks without float math.
+pub fn entropy_bucket_score(distinct_buckets: u64, max_buckets: u64) -> u64 {
+    if max_buckets == 0u64 {
+        return 0u64
+    }
+    let scaled = (distinct_buckets * 100u64) / max_buckets
+    if scaled > 100u64 { 100u64 } else { scaled }
+}
+
+pub fn classify_heatmap_block(score_pct: u64) -> str {
+    if score_pct >= 88u64 { return "CRITICAL_PACKED" }
+    if score_pct >= 72u64 { return "HIGH_COMPRESSED" }
+    if score_pct >= 40u64 { return "CODE_MIXED" }
+    "LOW_SPARSE"
+}
+
+test "deobfuscation transforms and heatmap bucketing" {
+    assert xor_byte(xor_byte(0x41u64, 0x5Au64), 0x5Au64) == 0x41u64
+    assert rot13_byte(rot13_byte(0x61u64)) == 0x61u64
+    assert is_base64_char(0x2Bu64) == true
+    assert is_gzip_b64_prefix(0x48u64, 0x34u64, 0x73u64, 0x49u64) == true
+    assert classify_heatmap_block(entropy_bucket_score(240u64, 256u64)) == "CRITICAL_PACKED"
+    assert classify_heatmap_block(entropy_bucket_score(64u64, 256u64)) == "LOW_SPARSE"
+}

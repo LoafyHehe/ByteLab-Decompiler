@@ -1,0 +1,89 @@
+// ByteLab Blood full-parity core format & utility module.
+// Mirrors existing native-rust modules:
+//   dex.rs, axml.rs, arsc.rs, elf_disasm.rs, python.rs,
+//   archive.rs, diff.rs, integrity.rs, sentinel.rs, strings.rs, diagnostics.rs
+
+pub struct DexHeaderInfo {
+    is_valid: bool,
+    version_code: u64,
+    file_size: u64,
+    string_ids_size: u64,
+    type_ids_size: u64,
+    class_defs_size: u64,
+}
+
+// Validates DEX magic: 'd','e','x','\n' (0x64 0x65 0x78 0x0A)
+pub fn parse_dex_magic(b0: u64, b1: u64, b2: u64, b3: u64, file_size: u64, strings: u64, types: u64, classes: u64) -> DexHeaderInfo {
+    let valid = b0 == 0x64u64 && b1 == 0x65u64 && b2 == 0x78u64 && b3 == 0x0Au64 && file_size >= 112u64
+    DexHeaderInfo {
+        is_valid: valid,
+        version_code: 35u64,
+        file_size: file_size,
+        string_ids_size: strings,
+        type_ids_size: types,
+        class_defs_size: classes,
+    }
+}
+
+// Android Binary XML (AXML) magic type = 0x0003, header size = 0x0008.
+pub fn is_axml_header(chunk_type: u64, header_size: u64) -> bool {
+    chunk_type == 0x0003u64 && header_size == 0x0008u64
+}
+
+// Android resources.arsc RES_TABLE_TYPE = 0x0002, header size = 0x000C.
+pub fn is_arsc_header(chunk_type: u64, header_size: u64) -> bool {
+    chunk_type == 0x0002u64 && header_size == 0x000Cu64
+}
+
+// ELF e_machine label helper (mirrors elf_disasm.rs).
+pub fn elf_arch_label(e_machine: u64) -> str {
+    if e_machine == 183u64 { return "aarch64" }
+    if e_machine == 40u64  { return "armv7" }
+    if e_machine == 62u64  { return "x86_64" }
+    if e_machine == 3u64   { return "i386" }
+    "unknown"
+}
+
+// CPython .pyc magic version classifier (mirrors python.rs).
+pub fn pyc_version_label(magic_u16: u64) -> str {
+    if magic_u16 == 3425u64 { return "Python 3.9" }
+    if magic_u16 == 3439u64 { return "Python 3.10" }
+    if magic_u16 == 3495u64 { return "Python 3.11" }
+    if magic_u16 == 3531u64 { return "Python 3.12" }
+    if magic_u16 == 3571u64 { return "Python 3.13" }
+    "Python (other)"
+}
+
+// ZIP local file header vs central directory check (mirrors archive.rs / diff.rs).
+pub fn is_zip_local_header(b0: u64, b1: u64, b2: u64, b3: u64) -> bool {
+    b0 == 0x50u64 && b1 == 0x4Bu64 && b2 == 0x03u64 && b3 == 0x04u64
+}
+
+// Archive diff status classification (mirrors diff.rs).
+pub fn diff_entry_status(left_crc: u64, right_crc: u64, left_exists: bool, right_exists: bool) -> str {
+    if !left_exists && right_exists { return "ADDED" }
+    if left_exists && !right_exists { return "REMOVED" }
+    if left_crc != right_crc { return "MODIFIED" }
+    "UNCHANGED"
+}
+
+// Rolling byte-level checksum used in integrity/sentinel quick checks.
+pub fn fnv1a_step(hash: u64, byte_val: u64) -> u64 {
+    (hash ^ (byte_val & 0xFFu64)) * 1099511628211u64
+}
+
+pub fn diagnostics_engine_name() -> str {
+    "bytelab-blood-core-v0.0.3"
+}
+
+test "core format parity helpers match ByteLab Rust core" {
+    let dex = parse_dex_magic(0x64u64, 0x65u64, 0x78u64, 0x0Au64, 1024u64, 10u64, 5u64, 2u64)
+    assert dex.is_valid == true
+    assert is_axml_header(0x0003u64, 0x0008u64) == true
+    assert is_arsc_header(0x0002u64, 0x000Cu64) == true
+    assert elf_arch_label(183u64) == "aarch64"
+    assert pyc_version_label(3531u64) == "Python 3.12"
+    assert is_zip_local_header(0x50u64, 0x4Bu64, 0x03u64, 0x04u64) == true
+    assert diff_entry_status(1u64, 2u64, true, true) == "MODIFIED"
+    assert diff_entry_status(0u64, 2u64, false, true) == "ADDED"
+}

@@ -3,6 +3,7 @@ package com.example.core.engine.backends
 import com.example.core.engine.BackendType
 import com.example.core.engine.DexClassSummary
 import com.example.core.engine.LuaBytecodeParser
+import com.example.core.engine.LuauBytecodeParser
 import com.example.core.engine.NodeKind
 import com.example.core.engine.ReconstructedNode
 import com.example.core.engine.ReconstructionOutput
@@ -12,7 +13,7 @@ import com.example.core.engine.StreamingArchiveReader
 import java.io.File
 
 /**
- * Lua source & `.luac`/`.lub` (Lua 5.1–5.4 & LuaJIT) bytecode decompilation backend.
+ * Lua & Luau source + `.luac`/`.lub`/`.luau` (Lua 5.1–5.4, LuaJIT & static Luau v3–v6) decompilation backend.
  */
 class LuaBackend(
     private val archiveReader: StreamingArchiveReader
@@ -25,7 +26,8 @@ class LuaBackend(
         return node.kind == NodeKind.LUA_SCRIPT ||
             path.endsWith(".lua") ||
             path.endsWith(".luac") ||
-            path.endsWith(".lub")
+            path.endsWith(".lub") ||
+            path.endsWith(".luau")
     }
 
     override suspend fun reconstruct(
@@ -39,11 +41,33 @@ class LuaBackend(
         val rawPath = node.rawArchivePath ?: workspaceArchive.name
         val bytes = readBoundedBytes(workspaceArchive, rawPath)
 
-        val isCompiled = LuaBytecodeParser.isLuaBytecode(bytes) ||
+        val isLuauCompiled = LuauBytecodeParser.isLuauBytecode(bytes)
+        val isLuaCompiled = LuaBytecodeParser.isLuaBytecode(bytes) ||
             rawPath.endsWith(".luac", ignoreCase = true) ||
             rawPath.endsWith(".lub", ignoreCase = true)
 
-        if (!isCompiled) {
+        if (isLuauCompiled) {
+            val parsed = LuauBytecodeParser.parseLuauBytecode(bytes)
+            val content = LuauBytecodeParser.decompileLuau(parsed)
+            return ReconstructionOutput(
+                backend = type,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = content,
+                provenance = if (parsed.isValidLuauBytecode) SourceProvenance.DECOMPILED_REPRESENTATION else SourceProvenance.GENERATED_APPROXIMATION,
+                confidence = if (parsed.isValidLuauBytecode && parsed.protos.isNotEmpty()) 0.84f else 0.55f,
+                metadataNotes = listOf(
+                    "Detected static Luau bytecode v${parsed.version} (types v${parsed.typesVersion}); reconstructed ${parsed.protos.size} prototype(s) and ${parsed.stringTable.size} string(s)."
+                ),
+                availableBackends = listOf(BackendType.LUA, BackendType.RAW_INFO),
+                durationMs = System.currentTimeMillis() - startMs,
+                peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L),
+                isFallbackStub = !parsed.isValidLuauBytecode
+            )
+        }
+
+        if (!isLuaCompiled) {
+            val isLuauSource = rawPath.endsWith(".luau", ignoreCase = true)
             return ReconstructionOutput(
                 backend = type,
                 title = node.displayName,
@@ -51,7 +75,7 @@ class LuaBackend(
                 content = String(bytes, Charsets.UTF_8),
                 provenance = SourceProvenance.ORIGINAL_SOURCE,
                 confidence = 1.0f,
-                metadataNotes = listOf("Original Lua (.lua) script source."),
+                metadataNotes = listOf(if (isLuauSource) "Original Luau (.luau) script source." else "Original Lua (.lua) script source."),
                 availableBackends = listOf(BackendType.LUA, BackendType.RAW_INFO),
                 durationMs = System.currentTimeMillis() - startMs,
                 peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)

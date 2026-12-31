@@ -1,0 +1,72 @@
+// Experimental ByteLab native-core module #17:
+//   Zero-copy C-ABI / JNI bridge contract (libbytelab_blood.so)
+//   Mirrors all 36 JNI exports in native-rust/src/jni_bridge.rs
+//
+// Pre-alpha notice: C-ABI `@export` / `extern "C"` annotations are tracked here as the
+// interface contract until Blood stabilizes Android NDK shared-library exports.
+
+pub fn expected_export_count() -> u64 {
+    36u64
+}
+
+pub fn export_name_by_index(index: u64) -> str {
+    if index == 0u64  { return "nativeDiagnosticsJson" }
+    if index == 1u64  { return "nativeScanFileForSentinel" }
+    if index == 2u64  { return "nativeSha256File" }
+    if index == 3u64  { return "nativeInspectArchiveEntries" }
+    if index == 4u64  { return "nativeInspectDexHeader" }
+    if index == 5u64  { return "nativeInspectAxmlHeader" }
+    if index == 6u64  { return "nativeInspectArscHeader" }
+    if index == 7u64  { return "nativeEntropyFile" }
+    if index == 8u64  { return "nativeTriageBinaryFile" }
+    if index == 9u64  { return "nativeScanPatternsFile" }
+    if index == 10u64 { return "nativeInspectGodotPck" }
+    if index == 11u64 { return "nativeExtractGodotPckEntry" }
+    if index == 12u64 { return "nativeExtractGodotPckBatch" }
+    if index == 13u64 { return "nativeInspectGodotGdc" }
+    if index == 14u64 { return "nativeInspectGodotRes" }
+    if index == 15u64 { return "nativeDetectMediaSignature" }
+    if index == 16u64 { return "nativeExtractStringsAndEndpoints" }
+    if index == 17u64 { return "nativeDecodeGodotProjectBinary" }
+    if index == 18u64 { return "nativeInspectArchiveEntriesLimit" }
+    if index == 19u64 { return "nativeBatchExtractMedia" }
+    if index == 20u64 { return "nativeExportZipRawCopy" }
+    if index == 21u64 { return "nativeCatalogGameAssets" }
+    if index == 22u64 { return "nativeInspectPythonPyc" }
+    if index == 23u64 { return "nativeDiffArchives" }
+    if index == 24u64 { return "nativeDisassembleElf" }
+    if index == 25u64 { return "nativeIndexApkParallel" }
+    if index == 26u64 { return "nativeInspectPeDotNet" }
+    if index == 27u64 { return "nativeInspectWasm" }
+    if index == 28u64 { return "nativeInspectMachO" }
+    if index == 29u64 { return "nativeDecompileLuau" }
+    if index == 30u64 { return "nativeInspectIl2Cpp" }
+    if index == 31u64 { return "nativeInspectSwf" }
+    if index == 32u64 { return "nativeInspectHermes" }
+    if index == 33u64 { return "nativeDemuxMedia" }
+    if index == 34u64 { return "nativeAnalyzeDeobfEntropy" }
+    if index == 35u64 { return "nativeScanYaraLite" }
+    "UNKNOWN_EXPORT"
+}
+
+pub fn bridge_abi_version() -> u64 {
+    2u64
+}
+
+pub fn verify_bridge_registry() -> bool {
+    let mut ok = true
+    for i in 0..36 {
+        if export_name_by_index(i) == "UNKNOWN_EXPORT" {
+            ok = false
+        }
+    }
+    ok && export_name_by_index(36u64) == "UNKNOWN_EXPORT"
+}
+
+test "C-ABI / JNI bridge lists all 36 Rust+Blood parity exports" {
+    assert expected_export_count() == 36u64
+    assert verify_bridge_registry() == true
+    assert export_name_by_index(26u64) == "nativeInspectPeDotNet"
+    assert export_name_by_index(29u64) == "nativeDecompileLuau"
+    assert export_name_by_index(35u64) == "nativeScanYaraLite"
+}

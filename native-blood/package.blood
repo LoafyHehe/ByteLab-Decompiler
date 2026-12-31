@@ -1,0 +1,15 @@
+// Experimental ByteLab native-core prototype manifest for Blood (anomalyco/blood).
+// Includes standalone CLI (`bytelab-blood`) and WebAssembly inspector target notes.
+// Pre-alpha notice: confirm manifest fields with `blood new` / `blood guide language`
+// on your installed Blood toolchain version before production use.
+
+package {
+    name: "bytelab_blood_bench"
+    version: "0.0.3"
+    entry: "src/main.blood"
+}
+
+// Tracked build targets (verify support on installed Blood toolchain):
+//   - host native CLI : bytelab-blood
+//   - android-arm64   : libbytelab_blood.so (JNI/C-ABI contract in src/ffi_bridge.blood)
+//   - wasm32          : experimental static browser inspector (item #20)

@@ -1,6 +1,7 @@
 use bytelab_core::{
-    archive, arsc, axml, dex, diagnostics, diff, entropy, godot, integrity, media, python, scanner,
-    strings, triage,
+    archive, arsc, axml, collab_patch, deobf_entropy, dex, diagnostics, diff, entropy, godot,
+    il2cpp, integrity, lua_asar, macho_ios, media, media_demux, pe_dotnet, python, rules_scanner,
+    scanner, strings, swf_hermes, triage, wasm_lifter,
 };
 use std::env;
 use std::fs;
@@ -14,7 +15,19 @@ fn print_usage() {
          \x20 bytelab-cli diagnostics                Print native core diagnostics as JSON\n\
          \x20 bytelab-cli sha256 <file>              Stream SHA-256 digest of a file\n\
          \x20 bytelab-cli entropy <file>             Stream Shannon entropy & packing report as JSON\n\
+         \x20 bytelab-cli deobf <file>               Rolling entropy heatmap & XOR/GZIP-B64 scan\n\
          \x20 bytelab-cli triage <file>              Fast PE/ELF/Mach-O/DEX/Godot/ZIP triage as JSON\n\
+         \x20 bytelab-cli pe <file>                  Parse PE32/PE32+ & .NET BSJB metadata as JSON\n\
+         \x20 bytelab-cli wasm <file>                Parse & lift WebAssembly (.wasm) as JSON\n\
+         \x20 bytelab-cli macho <file>               Parse Mach-O 32/64/Fat header as JSON\n\
+         \x20 bytelab-cli luau <file>                Static Luau bytecode v3-v6 decompiler as JSON\n\
+         \x20 bytelab-cli asar <file>                Parse Electron .asar Pickle header as JSON\n\
+         \x20 bytelab-cli il2cpp <file>              Parse IL2CPP global-metadata.dat as JSON\n\
+         \x20 bytelab-cli swf <file>                 Parse Flash .swf (FWS/CWS/ZWS) header as JSON\n\
+         \x20 bytelab-cli hermes <file>              Parse React Native Hermes .hbc header as JSON\n\
+         \x20 bytelab-cli ogg <file>                 Demux Ogg pages / GST2 / RSRC as JSON\n\
+         \x20 bytelab-cli yara-lite <file> <hex>     Defensive masked hex signature scan as JSON\n\
+         \x20 bytelab-cli collab-room [seed]         Generate a shareable BL-XXXX-XXXX room code\n\
          \x20 bytelab-cli scan <file> <p1,p2,...>    Fast multi-pattern scan (files/APKs) as JSON\n\
          \x20 bytelab-cli strings <file>             Fast URL/webhook/IP/res:// /Base64 extractor\n\
          \x20 bytelab-cli media-sig <file>           Hex magic-byte + Ogg/Godot media detector as JSON\n\
@@ -281,6 +294,110 @@ fn main() {
             if !report.ok {
                 process::exit(1);
             }
+        }
+        "pe" => {
+            let path = require_path(&args, "pe");
+            let report = pe_dotnet::inspect_pe_dotnet_file(path);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "wasm" => {
+            let path = require_path(&args, "wasm");
+            let report = wasm_lifter::inspect_wasm_file(path);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "macho" => {
+            let path = require_path(&args, "macho");
+            let report = macho_ios::inspect_macho_file(path);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "luau" => {
+            let path = require_path(&args, "luau");
+            let report = lua_asar::inspect_luau_file(path);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "asar" => {
+            let path = require_path(&args, "asar");
+            match fs::read(path) {
+                Ok(b) => {
+                    let report = lua_asar::parse_asar_header_bytes(&b);
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+                    if !report.ok {
+                        process::exit(1);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    process::exit(1);
+                }
+            }
+        }
+        "il2cpp" => {
+            let path = require_path(&args, "il2cpp");
+            let report = il2cpp::inspect_il2cpp_file(path);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "swf" => {
+            let path = require_path(&args, "swf");
+            let report = swf_hermes::inspect_swf_file(path);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "hermes" => {
+            let path = require_path(&args, "hermes");
+            let report = swf_hermes::inspect_hermes_file(path);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "ogg" => {
+            let path = require_path(&args, "ogg");
+            let report = media_demux::inspect_media_demux_file(path);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "deobf" => {
+            let path = require_path(&args, "deobf");
+            let report = deobf_entropy::inspect_deobf_entropy_file(path, 1024);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "yara-lite" => {
+            let path = require_path(&args, "yara-lite");
+            if args.len() < 4 {
+                eprintln!("error: missing <hex_pattern> argument for 'yara-lite'");
+                process::exit(2);
+            }
+            let report = rules_scanner::scan_file_yara_lite(path, &args[3]);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string()));
+            if !report.ok {
+                process::exit(1);
+            }
+        }
+        "collab-room" => {
+            let seed: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0xB17E_1ABu64);
+            println!("{}", collab_patch::format_room_code(seed));
         }
         other => {
             eprintln!("error: unknown command '{other}'");

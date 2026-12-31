@@ -1,0 +1,100 @@
+// Experimental ByteLab native-core module #3:
+//   Blood-native PE32 / PE32+ & .NET (BSJB CLR metadata) parser
+
+pub enum PeKind {
+    Invalid,
+    Pe32,
+    Pe32Plus,
+}
+
+pub struct PeHeaderInfo {
+    kind: PeKind,
+    machine: u64,
+    sections: u64,
+    characteristics: u64,
+    pe_offset: u64,
+    has_clr_dir: bool,
+}
+
+pub struct BsjbInfo {
+    is_valid: bool,
+    major_version: u64,
+    minor_version: u64,
+    stream_count: u64,
+}
+
+pub fn pe_kind_label(kind: PeKind) -> str {
+    match kind {
+        PeKind.Invalid => "INVALID"
+        PeKind.Pe32 => "PE32 (x86)"
+        PeKind.Pe32Plus => "PE32+ (x64/ARM64)"
+    }
+}
+
+pub fn machine_label(machine: u64) -> str {
+    if machine == 0x014Cu64 { return "i386" }
+    if machine == 0x8664u64 { return "x86_64" }
+    if machine == 0xAA64u64 { return "arm64" }
+    if machine == 0x01C4u64 { return "armv7" }
+    "unknown"
+}
+
+pub fn classify_pe_magic(mz0: u64, mz1: u64, pe0: u64, pe1: u64, opt_magic: u64) -> PeKind {
+    if mz0 != 0x4Du64 || mz1 != 0x5Au64 {
+        return PeKind.Invalid
+    }
+    if pe0 != 0x50u64 || pe1 != 0x45u64 {
+        return PeKind.Invalid
+    }
+    if opt_magic == 0x010Bu64 {
+        return PeKind.Pe32
+    }
+    if opt_magic == 0x020Bu64 {
+        return PeKind.Pe32Plus
+    }
+    PeKind.Invalid
+}
+
+// Validate CLR BSJB metadata signature (0x424A5342 == "BSJB" little-endian).
+pub fn parse_bsjb_signature(b0: u64, b1: u64, b2: u64, b3: u64, major: u64, minor: u64, streams: u64) -> BsjbInfo {
+    let valid = b0 == 0x42u64 && b1 == 0x53u64 && b2 == 0x4Au64 && b3 == 0x42u64
+    BsjbInfo {
+        is_valid: valid,
+        major_version: major,
+        minor_version: minor,
+        stream_count: streams,
+    }
+}
+
+pub fn inspect_pe_summary(
+    mz0: u64,
+    mz1: u64,
+    pe_offset: u64,
+    pe0: u64,
+    pe1: u64,
+    machine: u64,
+    sections: u64,
+    opt_magic: u64,
+    characteristics: u64,
+    clr_rva: u64,
+) -> PeHeaderInfo {
+    let kind = classify_pe_magic(mz0, mz1, pe0, pe1, opt_magic)
+    PeHeaderInfo {
+        kind: kind,
+        machine: machine,
+        sections: sections,
+        characteristics: characteristics,
+        pe_offset: pe_offset,
+        has_clr_dir: clr_rva > 0u64,
+    }
+}
+
+test "PE32+ and BSJB CLR metadata detection" {
+    let hdr = inspect_pe_summary(0x4Du64, 0x5Au64, 0x80u64, 0x50u64, 0x45u64, 0x8664u64, 6u64, 0x020Bu64, 0x2022u64, 0x2008u64)
+    assert pe_kind_label(hdr.kind) == "PE32+ (x64/ARM64)"
+    assert machine_label(hdr.machine) == "x86_64"
+    assert hdr.has_clr_dir == true
+    let bsjb = parse_bsjb_signature(0x42u64, 0x53u64, 0x4Au64, 0x42u64, 1u64, 1u64, 5u64)
+    assert bsjb.is_valid == true
+    assert bsjb.stream_count == 5u64
+}

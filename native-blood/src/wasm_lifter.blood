@@ -1,0 +1,122 @@
+// Experimental ByteLab native-core module #4:
+//   WebAssembly (.wasm) header/section parser, lifter & dead-code optimizer sketch
+
+pub enum WasmSection {
+    Custom,
+    Type,
+    Import,
+    Function,
+    Table,
+    Memory,
+    Global,
+    Export,
+    Start,
+    Element,
+    Code,
+    Data,
+    DataCount,
+    Unknown,
+}
+
+pub struct WasmHeader {
+    is_valid: bool,
+    version: u64,
+}
+
+pub struct WasmOptStats {
+    input_ops: u64,
+    folded_constants: u64,
+    eliminated_nops: u64,
+    output_ops: u64,
+}
+
+pub fn parse_wasm_header(b0: u64, b1: u64, b2: u64, b3: u64, v0: u64, v1: u64, v2: u64, v3: u64) -> WasmHeader {
+    let valid_magic = b0 == 0x00u64 && b1 == 0x61u64 && b2 == 0x73u64 && b3 == 0x6Du64
+    let version = v0 | (v1 << 8u64) | (v2 << 16u64) | (v3 << 24u64)
+    WasmHeader {
+        is_valid: valid_magic && version == 1u64,
+        version: version,
+    }
+}
+
+pub fn section_from_id(id: u64) -> WasmSection {
+    if id == 0u64 { return WasmSection.Custom }
+    if id == 1u64 { return WasmSection.Type }
+    if id == 2u64 { return WasmSection.Import }
+    if id == 3u64 { return WasmSection.Function }
+    if id == 4u64 { return WasmSection.Table }
+    if id == 5u64 { return WasmSection.Memory }
+    if id == 6u64 { return WasmSection.Global }
+    if id == 7u64 { return WasmSection.Export }
+    if id == 8u64 { return WasmSection.Start }
+    if id == 9u64 { return WasmSection.Element }
+    if id == 10u64 { return WasmSection.Code }
+    if id == 11u64 { return WasmSection.Data }
+    if id == 12u64 { return WasmSection.DataCount }
+    WasmSection.Unknown
+}
+
+pub fn section_name(sec: WasmSection) -> str {
+    match sec {
+        WasmSection.Custom => "custom"
+        WasmSection.Type => "type"
+        WasmSection.Import => "import"
+        WasmSection.Function => "function"
+        WasmSection.Table => "table"
+        WasmSection.Memory => "memory"
+        WasmSection.Global => "global"
+        WasmSection.Export => "export"
+        WasmSection.Start => "start"
+        WasmSection.Element => "element"
+        WasmSection.Code => "code"
+        WasmSection.Data => "data"
+        WasmSection.DataCount => "data_count"
+        WasmSection.Unknown => "unknown"
+    }
+}
+
+// Constant folding helper for lifted i32 binary opcodes.
+pub fn fold_i32_binop(opcode: u64, lhs: u64, rhs: u64) -> u64 {
+    if opcode == 0x6Au64 { return (lhs + rhs) & 0xFFFFFFFFu64 } // i32.add
+    if opcode == 0x6Bu64 { return (lhs - rhs) & 0xFFFFFFFFu64 } // i32.sub
+    if opcode == 0x6Cu64 { return (lhs * rhs) & 0xFFFFFFFFu64 } // i32.mul
+    if opcode == 0x71u64 { return (lhs & rhs) & 0xFFFFFFFFu64 } // i32.and
+    if opcode == 0x72u64 { return (lhs | rhs) & 0xFFFFFFFFu64 } // i32.or
+    if opcode == 0x73u64 { return (lhs ^ rhs) & 0xFFFFFFFFu64 } // i32.xor
+    lhs
+}
+
+pub fn lift_opcode_name(op: u64) -> str {
+    if op == 0x01u64 { return "nop" }
+    if op == 0x0Bu64 { return "end" }
+    if op == 0x0Fu64 { return "return" }
+    if op == 0x10u64 { return "call" }
+    if op == 0x20u64 { return "local.get" }
+    if op == 0x21u64 { return "local.set" }
+    if op == 0x41u64 { return "i32.const" }
+    if op == 0x6Au64 { return "i32.add" }
+    if op == 0x6Bu64 { return "i32.sub" }
+    if op == 0x6Cu64 { return "i32.mul" }
+    "op"
+}
+
+pub fn optimize_stats(input_ops: u64, folded: u64, nops: u64) -> WasmOptStats {
+    let removed = folded + nops
+    let out_ops = if removed > input_ops { 0u64 } else { input_ops - removed }
+    WasmOptStats {
+        input_ops: input_ops,
+        folded_constants: folded,
+        eliminated_nops: nops,
+        output_ops: out_ops,
+    }
+}
+
+test "WASM header, section mapping, and i32 folding" {
+    let hdr = parse_wasm_header(0x00u64, 0x61u64, 0x73u64, 0x6Du64, 1u64, 0u64, 0u64, 0u64)
+    assert hdr.is_valid == true
+    assert section_name(section_from_id(10u64)) == "code"
+    assert fold_i32_binop(0x6Au64, 20u64, 22u64) == 42u64
+    assert lift_opcode_name(0x10u64) == "call"
+    let st = optimize_stats(100u64, 12u64, 8u64)
+    assert st.output_ops == 80u64
+}

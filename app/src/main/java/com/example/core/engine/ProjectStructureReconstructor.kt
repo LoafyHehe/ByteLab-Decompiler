@@ -355,9 +355,10 @@ class ProjectStructureReconstructor(
                 }
 
                 entry.path.endsWith(".lua", ignoreCase = true) ||
+                    entry.path.endsWith(".luau", ignoreCase = true) ||
                     entry.path.endsWith(".luac", ignoreCase = true) ||
                     entry.path.endsWith(".lub", ignoreCase = true) -> {
-                    val isBytecode = !entry.path.endsWith(".lua", ignoreCase = true)
+                    val isBytecode = entry.path.endsWith(".luac", ignoreCase = true) || entry.path.endsWith(".lub", ignoreCase = true)
                     val rel = entry.path.trimStart('/')
                     val vPath = "Lua Scripts/$rel"
                     addFile(
@@ -373,7 +374,11 @@ class ProjectStructureReconstructor(
                             sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
                             confidence = if (isBytecode) 0.85f else 1.0f,
                             isFrameworkGenerated = false,
-                            summary = if (isBytecode) "Compiled Lua bytecode (.luac/.lub)" else "Original Lua source"
+                            summary = when {
+                                isBytecode -> "Compiled Lua/Luau bytecode"
+                                entry.path.endsWith(".luau", ignoreCase = true) -> "Luau script (.luau)"
+                                else -> "Original Lua source"
+                            }
                         )
                     )
                 }

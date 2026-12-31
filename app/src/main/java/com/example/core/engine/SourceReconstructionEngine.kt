@@ -507,7 +507,7 @@ class SourceReconstructionEngine(
                             }
                         }
                         lowerName.endsWith(".py") -> pythonCount = 1
-                        lowerName.endsWith(".luac") || lowerName.endsWith(".lub") -> {
+                        lowerName.endsWith(".luac") || lowerName.endsWith(".lub") || lowerName.endsWith(".luau") -> {
                             luaCount = 1
                             runCatching {
                                 val b = localFile.inputStream().use { inp ->
@@ -515,7 +515,11 @@ class SourceReconstructionEngine(
                                     val n = inp.read(arr).coerceAtLeast(0)
                                     arr.copyOf(n)
                                 }
-                                luaVersionLabel = LuaBytecodeParser.parseLuaBytecode(b).versionLabel
+                                luaVersionLabel = if (LuauBytecodeParser.isLuauBytecode(b)) {
+                                    "Luau v${b[0].toInt() and 0xFF}"
+                                } else {
+                                    LuaBytecodeParser.parseLuaBytecode(b).versionLabel
+                                }
                             }
                         }
                         lowerName.endsWith(".lua") -> luaCount = 1
