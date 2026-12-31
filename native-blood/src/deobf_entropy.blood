@@ -1,3 +1,5 @@
+namespace deobf_entropy
+
 // Experimental ByteLab native-core module #11:
 //   Native string deobfuscator & rolling entropy heatmap helpers (XOR, ROT13, Base64, GZIP-B64)
 
@@ -12,12 +14,12 @@ pub enum EncodingHint {
 
 pub fn encoding_label(hint: EncodingHint) -> str {
     match hint {
-        EncodingHint.PlainAscii => "ASCII"
-        EncodingHint.XorSingleByte => "XOR-1B"
-        EncodingHint.Rot13 => "ROT13"
-        EncodingHint.Base64Candidate => "BASE64"
-        EncodingHint.GzipBase64Candidate => "GZIP+BASE64"
-        EncodingHint.HighEntropyPacked => "PACKED/ENCRYPTED"
+        .PlainAscii => "ASCII",
+        .XorSingleByte => "XOR-1B",
+        .Rot13 => "ROT13",
+        .Base64Candidate => "BASE64",
+        .GzipBase64Candidate => "GZIP+BASE64",
+        .HighEntropyPacked => "PACKED/ENCRYPTED",
     }
 }
 

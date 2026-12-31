@@ -1,3 +1,5 @@
+namespace wasm_lifter
+
 // Experimental ByteLab native-core module #4:
 //   WebAssembly (.wasm) header/section parser, lifter & dead-code optimizer sketch
 
@@ -40,38 +42,38 @@ pub fn parse_wasm_header(b0: u64, b1: u64, b2: u64, b3: u64, v0: u64, v1: u64, v
 }
 
 pub fn section_from_id(id: u64) -> WasmSection {
-    if id == 0u64 { return WasmSection.Custom }
-    if id == 1u64 { return WasmSection.Type }
-    if id == 2u64 { return WasmSection.Import }
-    if id == 3u64 { return WasmSection.Function }
-    if id == 4u64 { return WasmSection.Table }
-    if id == 5u64 { return WasmSection.Memory }
-    if id == 6u64 { return WasmSection.Global }
-    if id == 7u64 { return WasmSection.Export }
-    if id == 8u64 { return WasmSection.Start }
-    if id == 9u64 { return WasmSection.Element }
-    if id == 10u64 { return WasmSection.Code }
-    if id == 11u64 { return WasmSection.Data }
-    if id == 12u64 { return WasmSection.DataCount }
-    WasmSection.Unknown
+    if id == 0u64 { return .Custom }
+    if id == 1u64 { return .Type }
+    if id == 2u64 { return .Import }
+    if id == 3u64 { return .Function }
+    if id == 4u64 { return .Table }
+    if id == 5u64 { return .Memory }
+    if id == 6u64 { return .Global }
+    if id == 7u64 { return .Export }
+    if id == 8u64 { return .Start }
+    if id == 9u64 { return .Element }
+    if id == 10u64 { return .Code }
+    if id == 11u64 { return .Data }
+    if id == 12u64 { return .DataCount }
+    .Unknown
 }
 
 pub fn section_name(sec: WasmSection) -> str {
     match sec {
-        WasmSection.Custom => "custom"
-        WasmSection.Type => "type"
-        WasmSection.Import => "import"
-        WasmSection.Function => "function"
-        WasmSection.Table => "table"
-        WasmSection.Memory => "memory"
-        WasmSection.Global => "global"
-        WasmSection.Export => "export"
-        WasmSection.Start => "start"
-        WasmSection.Element => "element"
-        WasmSection.Code => "code"
-        WasmSection.Data => "data"
-        WasmSection.DataCount => "data_count"
-        WasmSection.Unknown => "unknown"
+        .Custom => "custom",
+        .Type => "type",
+        .Import => "import",
+        .Function => "function",
+        .Table => "table",
+        .Memory => "memory",
+        .Global => "global",
+        .Export => "export",
+        .Start => "start",
+        .Element => "element",
+        .Code => "code",
+        .Data => "data",
+        .DataCount => "data_count",
+        .Unknown => "unknown",
     }
 }
 

@@ -1,3 +1,5 @@
+namespace tests_fuzz
+
 // Experimental ByteLab native-core module #7:
 //   Built-in deterministic property-based / fuzz-style tests across binary parsers
 
@@ -7,8 +9,8 @@ fn fuzz_lcg(state: u64) -> u64 {
 
 // Fuzz property 1: bounded slice guard never returns offset + length > total_size.
 fn prop_guard_slice_in_bounds(seed: u64, rounds: u64) -> bool {
-    let mut s = seed
-    for _i in 0..rounds {
+    let s = seed
+    for i in 0..rounds {
         s = fuzz_lcg(s)
         let total = (s >> 16u64) & 0xFFFFu64
         s = fuzz_lcg(s)
@@ -56,8 +58,8 @@ fn prop_involutions_roundtrip() -> bool {
 
 // Fuzz property 3: arbitrary headers cannot overflow risk score past 100.
 fn prop_risk_score_bounded(seed: u64, rounds: u64) -> bool {
-    let mut s = seed
-    for _i in 0..rounds {
+    let s = seed
+    for i in 0..rounds {
         s = fuzz_lcg(s)
         let low = (s >> 8u64) & 0x3Fu64
         let med = (s >> 16u64) & 0x3Fu64

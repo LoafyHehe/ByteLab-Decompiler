@@ -1,3 +1,5 @@
+namespace lua_asar
+
 // Experimental ByteLab native-core module #6:
 //   Lua 5.1-5.4 / Luac / Luau & Electron ASAR Chromium Pickle extractors
 
@@ -20,32 +22,32 @@ pub struct AsarHeader {
 
 pub fn lua_flavor_label(f: LuaFlavor) -> str {
     match f {
-        LuaFlavor.Invalid => "INVALID"
-        LuaFlavor.Lua51 => "Lua 5.1"
-        LuaFlavor.Lua52 => "Lua 5.2"
-        LuaFlavor.Lua53 => "Lua 5.3"
-        LuaFlavor.Lua54 => "Lua 5.4"
-        LuaFlavor.LuaJit => "LuaJIT"
-        LuaFlavor.Luau => "Luau"
+        .Invalid => "INVALID",
+        .Lua51 => "Lua 5.1",
+        .Lua52 => "Lua 5.2",
+        .Lua53 => "Lua 5.3",
+        .Lua54 => "Lua 5.4",
+        .LuaJit => "LuaJIT",
+        .Luau => "Luau",
     }
 }
 
 pub fn classify_lua_header(b0: u64, b1: u64, b2: u64, b3: u64, ver: u64) -> LuaFlavor {
     if b0 == 0x1Bu64 && b1 == 0x4Cu64 && b2 == 0x75u64 && b3 == 0x61u64 {
-        if ver == 0x51u64 { return LuaFlavor.Lua51 }
-        if ver == 0x52u64 { return LuaFlavor.Lua52 }
-        if ver == 0x53u64 { return LuaFlavor.Lua53 }
-        if ver == 0x54u64 { return LuaFlavor.Lua54 }
-        return LuaFlavor.Invalid
+        if ver == 0x51u64 { return .Lua51 }
+        if ver == 0x52u64 { return .Lua52 }
+        if ver == 0x53u64 { return .Lua53 }
+        if ver == 0x54u64 { return .Lua54 }
+        return .Invalid
     }
     if b0 == 0x1Bu64 && b1 == 0x4Cu64 && b2 == 0x4Au64 {
-        return LuaFlavor.LuaJit
+        return .LuaJit
     }
     // Luau bytecode starts with version byte 3..=6 followed by types version / string count.
     if b0 >= 3u64 && b0 <= 6u64 && b1 <= 3u64 {
-        return LuaFlavor.Luau
+        return .Luau
     }
-    LuaFlavor.Invalid
+    .Invalid
 }
 
 // Electron ASAR Chromium Pickle header: [u32=4][u32=header_size][u32=header_size-4][u32=json_len]

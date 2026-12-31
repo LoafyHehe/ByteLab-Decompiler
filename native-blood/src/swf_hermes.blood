@@ -1,3 +1,5 @@
+namespace swf_hermes
+
 // Experimental ByteLab native-core module #19:
 //   Flash SWF (FWS/CWS/ZWS) & React Native Hermes (.hbc) bytecode header parsers
 
@@ -24,25 +26,25 @@ pub struct HermesHeader {
 
 pub fn swf_compression_label(c: SwfCompression) -> str {
     match c {
-        SwfCompression.Invalid => "INVALID"
-        SwfCompression.Uncompressed => "FWS (Uncompressed)"
-        SwfCompression.Zlib => "CWS (Zlib)"
-        SwfCompression.Lzma => "ZWS (LZMA)"
+        .Invalid => "INVALID",
+        .Uncompressed => "FWS (Uncompressed)",
+        .Zlib => "CWS (Zlib)",
+        .Lzma => "ZWS (LZMA)",
     }
 }
 
 pub fn parse_swf_header(b0: u64, b1: u64, b2: u64, version: u64, file_length: u64) -> SwfHeader {
     let valid_tail = b1 == 0x57u64 && b2 == 0x53u64 // 'W','S'
-    let comp = if !valid_tail {
-        SwfCompression.Invalid
+    let comp: SwfCompression = if !valid_tail {
+        .Invalid
     } else if b0 == 0x46u64 {
-        SwfCompression.Uncompressed
+        .Uncompressed
     } else if b0 == 0x43u64 {
-        SwfCompression.Zlib
+        .Zlib
     } else if b0 == 0x5Au64 {
-        SwfCompression.Lzma
+        .Lzma
     } else {
-        SwfCompression.Invalid
+        .Invalid
     }
     SwfHeader {
         compression: comp,

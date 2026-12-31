@@ -1,3 +1,5 @@
+namespace il2cpp
+
 // Experimental ByteLab native-core module #13:
 //   Unity IL2CPP global-metadata.dat parser & dump.cs header summary restorer
 

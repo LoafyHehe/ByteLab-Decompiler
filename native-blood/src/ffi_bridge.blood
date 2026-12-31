@@ -1,3 +1,5 @@
+namespace ffi_bridge
+
 // Experimental ByteLab native-core module #17:
 //   Zero-copy C-ABI / JNI bridge contract (libbytelab_blood.so)
 //   Mirrors all 36 JNI exports in native-rust/src/jni_bridge.rs
@@ -54,7 +56,7 @@ pub fn bridge_abi_version() -> u64 {
 }
 
 pub fn verify_bridge_registry() -> bool {
-    let mut ok = true
+    let ok = true
     for i in 0..36 {
         if export_name_by_index(i) == "UNKNOWN_EXPORT" {
             ok = false

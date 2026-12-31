@@ -1,3 +1,5 @@
+namespace collab_patch
+
 // ByteLab Blood collaborative code editor line-patch rebase engine.
 // Mirrors native-rust/src/collab_patch.rs.
 // Designed for IP-private server-relayed rooms (never direct P2P IP exposure).

@@ -1,3 +1,5 @@
+namespace sandbox
+
 // Experimental ByteLab native-core module #1 & #2:
 //   #1: Effect-sandboxed file & archive inspection (`needs` / `fails` capabilities)
 //   #2: Memory-mapped / bounded zero-copy scanner design

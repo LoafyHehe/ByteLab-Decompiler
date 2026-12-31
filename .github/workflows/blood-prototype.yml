@@ -35,14 +35,14 @@ jobs:
           ./native-blood/benchmark.sh "" native-blood/bench-out
           for f in native-blood/src/*.blood; do
             echo "=== Checking ${f} ==="
-            blood check "${f}" || true
-          done
+            blood check "${f}" 2>&1 || true
+          done | tee native-blood/bench-out/per-file-check.log
 
       - name: Experimental WASM32 check
         if: ${{ inputs.run_wasm_check }}
         working-directory: native-blood
         run: |
-          blood build --target wasm32-unknown-unknown || echo "WASM target not supported in this Blood pre-alpha build"
+          blood build --target wasm32-unknown-unknown 2>&1 | tee bench-out/wasm-check.log || echo "WASM target not supported in this Blood pre-alpha build"
 
       - name: Upload benchmark reports
         if: always()

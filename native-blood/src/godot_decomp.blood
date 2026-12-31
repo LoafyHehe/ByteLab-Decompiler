@@ -1,3 +1,5 @@
+namespace godot_decomp
+
 // Experimental ByteLab native-core module #14:
 //   Godot .pck/.sparsepck, .gdc bytecode disassembler & .tscn/.tres header helpers
 
@@ -22,11 +24,11 @@ pub struct GodotPckHeader {
 }
 
 pub fn classify_godot_magic(b0: u64, b1: u64, b2: u64, b3: u64) -> GodotFormat {
-    if b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x50u64 && b3 == 0x43u64 { return GodotFormat.Pck }     // GDPC
-    if b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x53u64 && b3 == 0x43u64 { return GodotFormat.GdcBytecode } // GDSC
-    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x52u64 && b3 == 0x43u64 { return GodotFormat.RsrcBinary }  // RSRC
-    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x43u64 && b3 == 0x43u64 { return GodotFormat.RsrcCompressed } // RSCC
-    GodotFormat.Unknown
+    if b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x50u64 && b3 == 0x43u64 { return .Pck }
+    if b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x53u64 && b3 == 0x43u64 { return .GdcBytecode }
+    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x52u64 && b3 == 0x43u64 { return .RsrcBinary }
+    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x43u64 && b3 == 0x43u64 { return .RsrcCompressed }
+    .Unknown
 }
 
 pub fn parse_pck_header(

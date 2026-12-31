@@ -1,3 +1,5 @@
+namespace core_formats
+
 // ByteLab Blood full-parity core format & utility module.
 // Mirrors existing native-rust modules:
 //   dex.rs, axml.rs, arsc.rs, elf_disasm.rs, python.rs,

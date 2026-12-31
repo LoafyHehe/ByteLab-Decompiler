@@ -1,3 +1,5 @@
+namespace media_demux
+
 // Experimental ByteLab native-core module #16:
 //   Ogg/Theora & media demuxer + Godot GST2/RSRC texture container unwrapping
 
@@ -23,24 +25,24 @@ pub struct OggPageHeader {
 
 pub fn media_label(kind: MediaKind) -> str {
     match kind {
-        MediaKind.Unknown => "UNKNOWN"
-        MediaKind.OggContainer => "OGG"
-        MediaKind.OggTheora => "OGG/Theora"
-        MediaKind.OggVorbis => "OGG/Vorbis"
-        MediaKind.GodotGst2 => "GST2 (Godot StreamTexture2D)"
-        MediaKind.GodotRsrc => "RSRC (Godot Binary Resource)"
-        MediaKind.Png => "PNG"
-        MediaKind.Webp => "WEBP"
+        .Unknown => "UNKNOWN",
+        .OggContainer => "OGG",
+        .OggTheora => "OGG/Theora",
+        .OggVorbis => "OGG/Vorbis",
+        .GodotGst2 => "GST2 (Godot StreamTexture2D)",
+        .GodotRsrc => "RSRC (Godot Binary Resource)",
+        .Png => "PNG",
+        .Webp => "WEBP",
     }
 }
 
 pub fn classify_media_magic(b0: u64, b1: u64, b2: u64, b3: u64) -> MediaKind {
-    if b0 == 0x4Fu64 && b1 == 0x67u64 && b2 == 0x67u64 && b3 == 0x53u64 { return MediaKind.OggContainer }
-    if b0 == 0x47u64 && b1 == 0x53u64 && b2 == 0x54u64 && b3 == 0x32u64 { return MediaKind.GodotGst2 }
-    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x52u64 && b3 == 0x43u64 { return MediaKind.GodotRsrc }
-    if b0 == 0x89u64 && b1 == 0x50u64 && b2 == 0x4Eu64 && b3 == 0x47u64 { return MediaKind.Png }
-    if b0 == 0x52u64 && b1 == 0x49u64 && b2 == 0x46u64 && b3 == 0x46u64 { return MediaKind.Webp }
-    MediaKind.Unknown
+    if b0 == 0x4Fu64 && b1 == 0x67u64 && b2 == 0x67u64 && b3 == 0x53u64 { return .OggContainer }
+    if b0 == 0x47u64 && b1 == 0x53u64 && b2 == 0x54u64 && b3 == 0x32u64 { return .GodotGst2 }
+    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x52u64 && b3 == 0x43u64 { return .GodotRsrc }
+    if b0 == 0x89u64 && b1 == 0x50u64 && b2 == 0x4Eu64 && b3 == 0x47u64 { return .Png }
+    if b0 == 0x52u64 && b1 == 0x49u64 && b2 == 0x46u64 && b3 == 0x46u64 { return .Webp }
+    .Unknown
 }
 
 pub fn parse_ogg_page(

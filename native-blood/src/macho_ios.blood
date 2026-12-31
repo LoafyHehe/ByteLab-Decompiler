@@ -1,3 +1,5 @@
+namespace macho_ios
+
 // Experimental ByteLab native-core module #5:
 //   Mach-O 32/64 / Fat Universal binary & Apple binary plist (bplist00) parser
 
@@ -25,30 +27,30 @@ pub struct BplistHeader {
 
 pub fn macho_label(kind: MachOKind) -> str {
     match kind {
-        MachOKind.Invalid => "INVALID"
-        MachOKind.MachO32 => "Mach-O 32"
-        MachOKind.MachO64 => "Mach-O 64"
-        MachOKind.FatUniversal => "Fat/Universal Mach-O"
+        .Invalid => "INVALID",
+        .MachO32 => "Mach-O 32",
+        .MachO64 => "Mach-O 64",
+        .FatUniversal => "Fat/Universal Mach-O",
     }
 }
 
 pub fn classify_macho(magic: u64, cpu_type: u64, ncmds: u64) -> MachOInfo {
     if magic == 0xFEEDFACEu64 {
-        return MachOInfo { kind: MachOKind.MachO32, is_swapped: false, cpu_type: cpu_type, ncmds: ncmds }
+        return MachOInfo { kind: .MachO32, is_swapped: false, cpu_type: cpu_type, ncmds: ncmds }
     }
     if magic == 0xCEFAEDFEu64 {
-        return MachOInfo { kind: MachOKind.MachO32, is_swapped: true, cpu_type: cpu_type, ncmds: ncmds }
+        return MachOInfo { kind: .MachO32, is_swapped: true, cpu_type: cpu_type, ncmds: ncmds }
     }
     if magic == 0xFEEDFACFu64 {
-        return MachOInfo { kind: MachOKind.MachO64, is_swapped: false, cpu_type: cpu_type, ncmds: ncmds }
+        return MachOInfo { kind: .MachO64, is_swapped: false, cpu_type: cpu_type, ncmds: ncmds }
     }
     if magic == 0xCFFAEDFEu64 {
-        return MachOInfo { kind: MachOKind.MachO64, is_swapped: true, cpu_type: cpu_type, ncmds: ncmds }
+        return MachOInfo { kind: .MachO64, is_swapped: true, cpu_type: cpu_type, ncmds: ncmds }
     }
     if magic == 0xCAFEBABEu64 || magic == 0xBEBAFECAu64 {
-        return MachOInfo { kind: MachOKind.FatUniversal, is_swapped: magic != 0xCAFEBABEu64, cpu_type: cpu_type, ncmds: ncmds }
+        return MachOInfo { kind: .FatUniversal, is_swapped: magic != 0xCAFEBABEu64, cpu_type: cpu_type, ncmds: ncmds }
     }
-    MachOInfo { kind: MachOKind.Invalid, is_swapped: false, cpu_type: cpu_type, ncmds: ncmds }
+    MachOInfo { kind: .Invalid, is_swapped: false, cpu_type: cpu_type, ncmds: ncmds }
 }
 
 pub fn macho_cpu_label(cpu_type: u64) -> str {

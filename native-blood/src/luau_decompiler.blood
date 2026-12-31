@@ -1,3 +1,5 @@
+namespace luau_decompiler
+
 // ByteLab Blood static Luau bytecode v3-v6 parser & opcode decoder.
 // Mirrors native-rust/src/lua_asar.rs Luau parser.
 // Strictly static inspection only (no exploit, injection, or anti-cheat bypass features).

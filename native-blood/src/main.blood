@@ -1,25 +1,4 @@
-// Experimental ByteLab benchmark & standalone CLI prototype in Blood (anomalyco/blood).
-// Full core parity mirror alongside native-rust/ (UI stays Jetpack Compose only).
-//
-// Modules in native-blood/src/ (18 files):
-//   sandbox.blood          (#1, #2)  effect-sandbox guards & bounded zero-copy slices
-//   pe_dotnet.blood        (#3)      PE32/PE32+ & .NET BSJB CLR metadata parser
-//   wasm_lifter.blood      (#4)      WebAssembly header, lifter & i32 constant folder
-//   macho_ios.blood        (#5)      Mach-O 32/64/Fat & Apple bplist00 parser
-//   lua_asar.blood         (#6)      Lua 5.1-5.4 / Luau & Electron ASAR Pickle parser
-//   tests_fuzz.blood       (#7)      deterministic property-based fuzz tests
-//   rules_scanner.blood    (#9)      defensive static YARA-lite wildcard rule engine
-//   deobf_entropy.blood    (#11)     XOR/ROT13/Base64 deobfuscation & heatmap scoring
-//   il2cpp.blood           (#13)     Unity IL2CPP global-metadata.dat parser
-//   godot_decomp.blood     (#14)     Godot PCK/GDC/TSCN header helpers
-//   media_demux.blood      (#16)     Ogg/Theora & GST2/RSRC unwrapping helpers
-//   ffi_bridge.blood       (#17)     36-export C-ABI/JNI registry mirroring Rust jni_bridge.rs
-//   swf_hermes.blood       (#19)     Flash SWF & React Native Hermes HBC parsers
-//   core_formats.blood     (parity)  DEX/AXML/ARSC/ELF/PYC/ZIP/Diff/Integrity/Diagnostics
-//   luau_decompiler.blood  (new)     Static Luau v3-v6 bytecode header/opcode/AUX decoder
-//   encrypted_export.blood (new)     BLENC1 encrypted export header & device-key contract
-//   collab_patch.blood     (new)     IP-private collab room & line-patch rebase engine
-//   main.blood             (#20)     bytelab-blood CLI entry point & synthetic benchmark
+namespace bytelab
 
 enum BinaryFormat {
     Dex,
@@ -41,40 +20,40 @@ enum BinaryFormat {
 
 fn format_label(fmt: BinaryFormat) -> str {
     match fmt {
-        BinaryFormat.Dex => "DEX"
-        BinaryFormat.Elf => "ELF"
-        BinaryFormat.Pe => "PE"
-        BinaryFormat.MachO64 => "MACH-O64"
-        BinaryFormat.ZipApk => "ZIP/APK"
-        BinaryFormat.GodotPck => "GDPC"
-        BinaryFormat.GodotGdc => "GDSC"
-        BinaryFormat.GodotRes => "RSRC"
-        BinaryFormat.GodotGst2 => "GST2"
-        BinaryFormat.Wasm => "WASM"
-        BinaryFormat.LuaBc => "LUA"
-        BinaryFormat.SwfCws => "SWF-CWS"
-        BinaryFormat.Png => "PNG"
-        BinaryFormat.Ogg => "OGG"
-        BinaryFormat.Unknown => "UNKNOWN"
+        .Dex => "DEX",
+        .Elf => "ELF",
+        .Pe => "PE",
+        .MachO64 => "MACH-O64",
+        .ZipApk => "ZIP/APK",
+        .GodotPck => "GDPC",
+        .GodotGdc => "GDSC",
+        .GodotRes => "RSRC",
+        .GodotGst2 => "GST2",
+        .Wasm => "WASM",
+        .LuaBc => "LUA",
+        .SwfCws => "SWF-CWS",
+        .Png => "PNG",
+        .Ogg => "OGG",
+        .Unknown => "UNKNOWN",
     }
 }
 
 fn classify_magic(b0: u64, b1: u64, b2: u64, b3: u64) -> BinaryFormat {
-    if b0 == 0x64u64 && b1 == 0x65u64 && b2 == 0x78u64 && b3 == 0x0Au64 { return BinaryFormat.Dex }
-    if b0 == 0x7Fu64 && b1 == 0x45u64 && b2 == 0x4Cu64 && b3 == 0x46u64 { return BinaryFormat.Elf }
-    if b0 == 0x4Du64 && b1 == 0x5Au64 { return BinaryFormat.Pe }
-    if b0 == 0xCFu64 && b1 == 0xFAu64 && b2 == 0xEDu64 && b3 == 0xFEu64 { return BinaryFormat.MachO64 }
-    if b0 == 0x50u64 && b1 == 0x4Bu64 && b2 == 0x03u64 && b3 == 0x04u64 { return BinaryFormat.ZipApk }
-    if b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x50u64 && b3 == 0x43u64 { return BinaryFormat.GodotPck }
-    if b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x53u64 && b3 == 0x43u64 { return BinaryFormat.GodotGdc }
-    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x52u64 && b3 == 0x43u64 { return BinaryFormat.GodotRes }
-    if b0 == 0x47u64 && b1 == 0x53u64 && b2 == 0x54u64 && b3 == 0x32u64 { return BinaryFormat.GodotGst2 }
-    if b0 == 0x00u64 && b1 == 0x61u64 && b2 == 0x73u64 && b3 == 0x6Du64 { return BinaryFormat.Wasm }
-    if b0 == 0x1Bu64 && b1 == 0x4Cu64 && b2 == 0x75u64 && b3 == 0x61u64 { return BinaryFormat.LuaBc }
-    if b0 == 0x43u64 && b1 == 0x57u64 && b2 == 0x53u64 { return BinaryFormat.SwfCws }
-    if b0 == 0x89u64 && b1 == 0x50u64 && b2 == 0x4Eu64 && b3 == 0x47u64 { return BinaryFormat.Png }
-    if b0 == 0x4Fu64 && b1 == 0x67u64 && b2 == 0x67u64 && b3 == 0x53u64 { return BinaryFormat.Ogg }
-    BinaryFormat.Unknown
+    if b0 == 0x64u64 && b1 == 0x65u64 && b2 == 0x78u64 && b3 == 0x0Au64 { return .Dex }
+    if b0 == 0x7Fu64 && b1 == 0x45u64 && b2 == 0x4Cu64 && b3 == 0x46u64 { return .Elf }
+    if b0 == 0x4Du64 && b1 == 0x5Au64 { return .Pe }
+    if b0 == 0xCFu64 && b1 == 0xFAu64 && b2 == 0xEDu64 && b3 == 0xFEu64 { return .MachO64 }
+    if b0 == 0x50u64 && b1 == 0x4Bu64 && b2 == 0x03u64 && b3 == 0x04u64 { return .ZipApk }
+    if b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x50u64 && b3 == 0x43u64 { return .GodotPck }
+    if b0 == 0x47u64 && b1 == 0x44u64 && b2 == 0x53u64 && b3 == 0x43u64 { return .GodotGdc }
+    if b0 == 0x52u64 && b1 == 0x53u64 && b2 == 0x52u64 && b3 == 0x43u64 { return .GodotRes }
+    if b0 == 0x47u64 && b1 == 0x53u64 && b2 == 0x54u64 && b3 == 0x32u64 { return .GodotGst2 }
+    if b0 == 0x00u64 && b1 == 0x61u64 && b2 == 0x73u64 && b3 == 0x6Du64 { return .Wasm }
+    if b0 == 0x1Bu64 && b1 == 0x4Cu64 && b2 == 0x75u64 && b3 == 0x61u64 { return .LuaBc }
+    if b0 == 0x43u64 && b1 == 0x57u64 && b2 == 0x53u64 { return .SwfCws }
+    if b0 == 0x89u64 && b1 == 0x50u64 && b2 == 0x4Eu64 && b3 == 0x47u64 { return .Png }
+    if b0 == 0x4Fu64 && b1 == 0x67u64 && b2 == 0x67u64 && b3 == 0x53u64 { return .Ogg }
+    .Unknown
 }
 
 fn lcg_next(state: u64) -> u64 {
@@ -88,15 +67,15 @@ struct ScanSummary {
 }
 
 fn run_synthetic_scan(iterations: u64) -> ScanSummary {
-    let mut state: u64 = 0xB17E1AB000000004u64
-    let mut checksum: u64 = 0u64
-    let mut hits: u64 = 0u64
-    let mut b0: u64 = 0u64
-    let mut b1: u64 = 0u64
-    let mut b2: u64 = 0u64
-    let mut b3: u64 = 0u64
+    let state: u64 = 0xB17E1AB000000004u64
+    let checksum: u64 = 0u64
+    let hits: u64 = 0u64
+    let b0: u64 = 0u64
+    let b1: u64 = 0u64
+    let b2: u64 = 0u64
+    let b3: u64 = 0u64
 
-    for _i in 0..iterations {
+    for i in 0..iterations {
         state = lcg_next(state)
         let byte_val: u64 = (state >> 32u64) & 0xFFu64
         b0 = b1
@@ -107,10 +86,10 @@ fn run_synthetic_scan(iterations: u64) -> ScanSummary {
 
         let fmt = classify_magic(b0, b1, b2, b3)
         match fmt {
-            BinaryFormat.Unknown => {}
+            .Unknown => {},
             _ => {
                 hits = hits + 1u64
-            }
+            },
         }
     }
 

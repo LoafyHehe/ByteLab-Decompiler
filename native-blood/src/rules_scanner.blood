@@ -1,3 +1,5 @@
+namespace rules_scanner
+
 // Experimental ByteLab native-core module #9:
 //   Defensive static byte pattern & YARA-lite rule engine
 
@@ -17,19 +19,19 @@ pub struct StaticRuleMatch {
 
 pub fn severity_weight(sev: RuleSeverity) -> u64 {
     match sev {
-        RuleSeverity.Info => 0u64
-        RuleSeverity.Low => 10u64
-        RuleSeverity.Medium => 30u64
-        RuleSeverity.High => 60u64
+        .Info => 0u64,
+        .Low => 10u64,
+        .Medium => 30u64,
+        .High => 60u64,
     }
 }
 
 pub fn severity_label(sev: RuleSeverity) -> str {
     match sev {
-        RuleSeverity.Info => "INFO"
-        RuleSeverity.Low => "LOW"
-        RuleSeverity.Medium => "MEDIUM"
-        RuleSeverity.High => "HIGH"
+        .Info => "INFO",
+        .Low => "LOW",
+        .Medium => "MEDIUM",
+        .High => "HIGH",
     }
 }
 

@@ -1,3 +1,5 @@
+namespace encrypted_export
+
 // ByteLab Blood BLENC1 cross-device encrypted bundle header & key-contract module.
 // Mirrors native-rust/src/encrypted_export.rs.
 // Note: use an audited AES-256-GCM + PBKDF2-HMAC-SHA256 library once Blood crypto stdlib exists;

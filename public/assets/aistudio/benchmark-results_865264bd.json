@@ -1,0 +1,9 @@
+{
+  "blood_version": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+  "target_file": "synthetic-only",
+  "results": [
+    { "name": "blood_check", "status": "failed", "elapsed_ms": 19 },
+    { "name": "blood_test", "status": "failed", "elapsed_ms": 1384 },
+    { "name": "blood_run", "status": "failed", "elapsed_ms": 18 }
+  ]
+}

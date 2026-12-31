@@ -20,9 +20,10 @@ PY
 measure_cmd() {
   local label="$1"
   shift
+  local log_file="${OUT_DIR}/${label}.log"
   local start_ms end_ms elapsed status
   start_ms="$(now_ms)"
-  if "$@" >/dev/null 2>&1; then
+  if "$@" >"${log_file}" 2>&1; then
     status="ok"
   else
     status="failed"
@@ -62,7 +63,7 @@ if [ -n "${TARGET_FILE}" ] && [ -f "${TARGET_FILE}" ]; then
   fi
 fi
 
-# Emit Markdown report
+# Emit Markdown report (includes compiler log snippets for any failing step)
 {
   echo "# ByteLab Benchmark Report"
   echo ""
@@ -74,6 +75,19 @@ fi
   for row in "${RESULTS[@]}"; do
     IFS='|' read -r name status elapsed <<< "${row}"
     echo "| \`${name}\` | ${status} | ${elapsed} |"
+  done
+
+  for row in "${RESULTS[@]}"; do
+    IFS='|' read -r name status elapsed <<< "${row}"
+    log_file="${OUT_DIR}/${name}.log"
+    if [ "${status}" = "failed" ] && [ -s "${log_file}" ]; then
+      echo ""
+      echo "## Failure Log: \`${name}\`"
+      echo ""
+      echo '```text'
+      tail -n 60 "${log_file}"
+      echo '```'
+    fi
   done
 } > "${MD_OUT}"
 

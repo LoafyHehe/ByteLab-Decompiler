@@ -1,3 +1,5 @@
+namespace pe_dotnet
+
 // Experimental ByteLab native-core module #3:
 //   Blood-native PE32 / PE32+ & .NET (BSJB CLR metadata) parser
 
@@ -25,9 +27,9 @@ pub struct BsjbInfo {
 
 pub fn pe_kind_label(kind: PeKind) -> str {
     match kind {
-        PeKind.Invalid => "INVALID"
-        PeKind.Pe32 => "PE32 (x86)"
-        PeKind.Pe32Plus => "PE32+ (x64/ARM64)"
+        .Invalid => "INVALID",
+        .Pe32 => "PE32 (x86)",
+        .Pe32Plus => "PE32+ (x64/ARM64)",
     }
 }
 
@@ -41,18 +43,18 @@ pub fn machine_label(machine: u64) -> str {
 
 pub fn classify_pe_magic(mz0: u64, mz1: u64, pe0: u64, pe1: u64, opt_magic: u64) -> PeKind {
     if mz0 != 0x4Du64 || mz1 != 0x5Au64 {
-        return PeKind.Invalid
+        return .Invalid
     }
     if pe0 != 0x50u64 || pe1 != 0x45u64 {
-        return PeKind.Invalid
+        return .Invalid
     }
     if opt_magic == 0x010Bu64 {
-        return PeKind.Pe32
+        return .Pe32
     }
     if opt_magic == 0x020Bu64 {
-        return PeKind.Pe32Plus
+        return .Pe32Plus
     }
-    PeKind.Invalid
+    .Invalid
 }
 
 // Validate CLR BSJB metadata signature (0x424A5342 == "BSJB" little-endian).
