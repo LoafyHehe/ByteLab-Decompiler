@@ -1,0 +1,423 @@
+2026-12-31T14:10:14.2894693Z Current runner version: '2.338.2'
+2026-12-31T14:10:14.2931980Z ##[group]Runner Image Provisioner
+2026-12-31T14:10:14.2933370Z Hosted Compute Agent
+2026-12-31T14:10:14.2934398Z Version: 20261216.650
+2026-12-31T14:10:14.2935704Z Commit: 986ba954cf47196e0e30b8eb79190c7831863610
+2026-12-31T14:10:14.2937203Z Build Date: 2026-12-16T19:58:31Z
+2026-12-31T14:10:14.2938401Z Worker ID: {e68ba917-907b-4088-8135-dcdb905462f7}
+2026-12-31T14:10:14.2939752Z Region: eastus
+2026-12-31T14:10:14.2940704Z Cloud: Azure
+2026-12-31T14:10:14.2941689Z ##[endgroup]
+2026-12-31T14:10:14.2944607Z ##[group]Operating System
+2026-12-31T14:10:14.2945910Z Ubuntu
+2026-12-31T14:10:14.2946924Z 26.04.1
+2026-12-31T14:10:14.2947913Z LTS
+2026-12-31T14:10:14.2948931Z ##[endgroup]
+2026-12-31T14:10:14.2949872Z ##[group]Runner Image
+2026-12-31T14:10:14.2951067Z Image: ubuntu-26.04
+2026-12-31T14:10:14.2952803Z Version: 20261220.41.1
+2026-12-31T14:10:14.2954952Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261220.41/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-31T14:10:14.2957892Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261220.41
+2026-12-31T14:10:14.2959976Z ##[endgroup]
+2026-12-31T14:10:14.2961863Z ##[group]GITHUB_TOKEN Permissions
+2026-12-31T14:10:14.2964853Z Contents: read
+2026-12-31T14:10:14.2966174Z Metadata: read
+2026-12-31T14:10:14.2967181Z ##[endgroup]
+2026-12-31T14:10:14.2970482Z Secret source: Actions
+2026-12-31T14:10:14.2972082Z Cache mode: write
+2026-12-31T14:10:14.2973328Z Prepare workflow directory
+2026-12-31T14:10:14.3471986Z Prepare all required actions
+2026-12-31T14:10:14.3579764Z Getting action download info
+2026-12-31T14:10:14.6637364Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-12-31T14:10:14.7765671Z Download action repository 'dtolnay/rust-toolchain@stable' (SHA:e3de266d830a87de7ef0d2a8fd0427848d6e58f1)
+2026-12-31T14:10:14.8701488Z Download action repository 'taiki-e/install-action@v2' (SHA:2e53f2042a857e0917426871cbe3f2a9280eba17)
+2026-12-31T14:10:15.0355883Z Download action repository 'actions/setup-java@v4' (SHA:cf277c60eb25467037889841efdb72551f06f6c3)
+2026-12-31T14:10:15.2325378Z Download action repository 'gradle/actions@v4' (SHA:ed408507eac070d1f99cc633dbcf757c94c7933a)
+2026-12-31T14:10:15.6409283Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-12-31T14:10:16.0201009Z Complete job name: Blood arm64-v8a + Debug APK (Experimental)
+2026-12-31T14:10:16.1516352Z ##[group]Run actions/checkout@v4
+2026-12-31T14:10:16.1517803Z with:
+2026-12-31T14:10:16.1518678Z   fetch-depth: 1
+2026-12-31T14:10:16.1519691Z   repository: LoafyHehe/ByteLab-Decompiler
+2026-12-31T14:10:16.1528381Z   token: ***
+2026-12-31T14:10:16.1529272Z   ssh-strict: true
+2026-12-31T14:10:16.1530168Z   ssh-user: git
+2026-12-31T14:10:16.1531099Z   persist-credentials: true
+2026-12-31T14:10:16.1532135Z   clean: true
+2026-12-31T14:10:16.1533073Z   sparse-checkout-cone-mode: true
+2026-12-31T14:10:16.1534182Z   fetch-tags: false
+2026-12-31T14:10:16.1535104Z   show-progress: true
+2026-12-31T14:10:16.1536133Z   lfs: false
+2026-12-31T14:10:16.1536977Z   submodules: false
+2026-12-31T14:10:16.1537915Z   set-safe-directory: true
+2026-12-31T14:10:16.1538978Z   allow-unsafe-pr-checkout: false
+2026-12-31T14:10:16.1540414Z ##[endgroup]
+2026-12-31T14:10:16.2663899Z Syncing repository: LoafyHehe/ByteLab-Decompiler
+2026-12-31T14:10:16.2669077Z ##[group]Getting Git version info
+2026-12-31T14:10:16.2672103Z Working directory is '/home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler'
+2026-12-31T14:10:16.2676788Z [command]/usr/bin/git version
+2026-12-31T14:10:16.2678751Z git version 2.56.1
+2026-12-31T14:10:16.2684292Z ##[endgroup]
+2026-12-31T14:10:16.2692879Z Temporarily overriding HOME='/home/runner/work/_temp/497a874e-8c9a-42b2-a0b7-daccd7225b6d' before making global git config changes
+2026-12-31T14:10:16.2696883Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-31T14:10:16.2702034Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler
+2026-12-31T14:10:16.2772520Z Deleting the contents of '/home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler'
+2026-12-31T14:10:16.2777497Z ##[group]Initializing the repository
+2026-12-31T14:10:16.2786433Z [command]/usr/bin/git init /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler
+2026-12-31T14:10:16.2973270Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-31T14:10:16.2977465Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-31T14:10:16.2981318Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-31T14:10:16.2984749Z hint: call:
+2026-12-31T14:10:16.2986966Z hint:
+2026-12-31T14:10:16.2989210Z hint: 	git config --global init.defaultBranch <name>
+2026-12-31T14:10:16.2991972Z hint:
+2026-12-31T14:10:16.2996182Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-31T14:10:16.3000143Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-31T14:10:16.3004364Z hint:
+2026-12-31T14:10:16.3006558Z hint: 	git branch -m <name>
+2026-12-31T14:10:16.3008732Z hint:
+2026-12-31T14:10:16.3011764Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-31T14:10:16.3016876Z Initialized empty Git repository in /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler/.git/
+2026-12-31T14:10:16.3024717Z [command]/usr/bin/git remote add origin https://github.com/LoafyHehe/ByteLab-Decompiler
+2026-12-31T14:10:16.3109064Z ##[endgroup]
+2026-12-31T14:10:16.3112284Z ##[group]Disabling automatic garbage collection
+2026-12-31T14:10:16.3114987Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-31T14:10:16.3168209Z ##[endgroup]
+2026-12-31T14:10:16.3171103Z ##[group]Setting up auth
+2026-12-31T14:10:16.3185038Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-31T14:10:16.3269475Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-31T14:10:16.3895473Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-31T14:10:16.3939806Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-31T14:10:16.4212682Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-31T14:10:16.4249916Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-31T14:10:16.4520886Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-31T14:10:16.4560424Z ##[endgroup]
+2026-12-31T14:10:16.4570032Z ##[group]Fetching the repository
+2026-12-31T14:10:16.4573048Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +103e6d2b0b5c089bea2fb2d43d0fb99d38377efd:refs/remotes/origin/main
+2026-12-31T14:10:17.9016464Z From https://github.com/LoafyHehe/ByteLab-Decompiler
+2026-12-31T14:10:17.9029283Z  * [new ref]         103e6d2b0b5c089bea2fb2d43d0fb99d38377efd -> origin/main
+2026-12-31T14:10:17.9030616Z ##[endgroup]
+2026-12-31T14:10:17.9031083Z ##[group]Determining the checkout info
+2026-12-31T14:10:17.9031550Z ##[endgroup]
+2026-12-31T14:10:17.9033680Z [command]/usr/bin/git sparse-checkout disable
+2026-12-31T14:10:17.9096368Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-31T14:10:17.9125866Z ##[group]Checking out the ref
+2026-12-31T14:10:17.9130250Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-12-31T14:10:18.0034716Z Switched to a new branch 'main'
+2026-12-31T14:10:18.0040582Z branch 'main' set up to track 'origin/main'.
+2026-12-31T14:10:18.0051942Z ##[endgroup]
+2026-12-31T14:10:18.0104979Z [command]/usr/bin/git log -1 --format=%H
+2026-12-31T14:10:18.0131193Z 103e6d2b0b5c089bea2fb2d43d0fb99d38377efd
+2026-12-31T14:10:18.0343780Z ##[group]Run curl -fsSL https://blood-lang.org/install.sh | sh
+2026-12-31T14:10:18.0344378Z [36;1mcurl -fsSL https://blood-lang.org/install.sh | sh[0m
+2026-12-31T14:10:18.0344811Z [36;1mecho "$HOME/.blood/bin" >> "$GITHUB_PATH"[0m
+2026-12-31T14:10:18.0423106Z shell: /usr/bin/bash -e {0}
+2026-12-31T14:10:18.0423423Z ##[endgroup]
+2026-12-31T14:10:18.3092102Z Downloading blood 0.0.28 (linux-x86_64) from anomalyco/blood...
+2026-12-31T14:10:20.8467316Z Installed blood 0.0.28 to /home/runner/.blood/toolchains/v0.0.28
+2026-12-31T14:10:20.8966335Z Set default toolchain to 0.0.28 (/home/runner/.blood/bin/blood)
+2026-12-31T14:10:20.8967429Z Upgrade guide: /home/runner/.blood/toolchains/v0.0.28/share/migrations/UPGRADE.md
+2026-12-31T14:10:20.8968165Z API diff: /home/runner/.blood/toolchains/v0.0.28/share/migrations/api-diff.txt
+2026-12-31T14:10:20.8969277Z Upgrading a project? Run 'BLOOD_TOOLCHAIN=local blood rewrite --to 0.0.28' (see 'BLOOD_TOOLCHAIN=local blood guide upgrading').
+2026-12-31T14:10:20.8970192Z Agent skill: /home/runner/.blood/toolchains/v0.0.28/share/skill/SKILL.md
+2026-12-31T14:10:20.8970584Z 
+2026-12-31T14:10:20.8970710Z Add Blood to your PATH:
+2026-12-31T14:10:20.8971045Z   export PATH="/home/runner/.blood/bin:$PATH"
+2026-12-31T14:10:20.9342845Z ##[group]Run set -euo pipefail
+2026-12-31T14:10:20.9343223Z [36;1mset -euo pipefail[0m
+2026-12-31T14:10:20.9343630Z [36;1mSDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"[0m
+2026-12-31T14:10:20.9344053Z [36;1mNDK_VERSION="26.3.11579264"[0m
+2026-12-31T14:10:20.9344339Z [36;1mNDK_DIR="${SDK_ROOT}/ndk/${NDK_VERSION}"[0m
+2026-12-31T14:10:20.9344745Z [36;1mif [ ! -d "${NDK_DIR}" ] || [ ! -d "${SDK_ROOT}/platforms/android-24" ]; then[0m
+2026-12-31T14:10:20.9345469Z [36;1m  SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"[0m
+2026-12-31T14:10:20.9345946Z [36;1m  if [ ! -x "${SDKMANAGER}" ]; then[0m
+2026-12-31T14:10:20.9346493Z [36;1m    SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"[0m
+2026-12-31T14:10:20.9347015Z [36;1m  fi[0m
+2026-12-31T14:10:20.9347282Z [36;1m  if [ -z "${SDKMANAGER}" ] || [ ! -x "${SDKMANAGER}" ]; then[0m
+2026-12-31T14:10:20.9347747Z [36;1m    echo "::error::Executable sdkmanager not found under ${SDK_ROOT}"[0m
+2026-12-31T14:10:20.9348117Z [36;1m    exit 1[0m
+2026-12-31T14:10:20.9348326Z [36;1m  fi[0m
+2026-12-31T14:10:20.9348532Z [36;1m  set +o pipefail[0m
+2026-12-31T14:10:20.9348870Z [36;1m  yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null[0m
+2026-12-31T14:10:20.9349248Z [36;1m  set -o pipefail[0m
+2026-12-31T14:10:20.9349536Z [36;1m  "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" \[0m
+2026-12-31T14:10:20.9349844Z [36;1m    "platform-tools" \[0m
+2026-12-31T14:10:20.9350108Z [36;1m    "platforms;android-24" \[0m
+2026-12-31T14:10:20.9350371Z [36;1m    "ndk;${NDK_VERSION}"[0m
+2026-12-31T14:10:20.9350611Z [36;1mfi[0m
+2026-12-31T14:10:20.9350865Z [36;1mecho "ANDROID_NDK_HOME=${NDK_DIR}" >> "$GITHUB_ENV"[0m
+2026-12-31T14:10:20.9351240Z [36;1mecho "ANDROID_NDK_ROOT=${NDK_DIR}" >> "$GITHUB_ENV"[0m
+2026-12-31T14:10:20.9351593Z [36;1mecho "ANDROID_NDK=${NDK_DIR}" >> "$GITHUB_ENV"[0m
+2026-12-31T14:10:20.9394686Z shell: /usr/bin/bash -e {0}
+2026-12-31T14:10:20.9394975Z ##[endgroup]
+2026-12-31T14:10:28.3070368Z yes: standard output: Broken pipe
+2026-12-31T14:10:29.1430712Z Loading package information...                                                  
+2026-12-31T14:10:29.2343557Z Loading local repository...                                                     
+2026-12-31T14:10:29.2347624Z [                                       ] 3% Loading local repository...        
+2026-12-31T14:10:29.2396082Z [                                       ] 3% Fetch remote repository...         
+2026-12-31T14:10:29.6566635Z [=                                      ] 3% Fetch remote repository...         
+2026-12-31T14:10:29.7427850Z [=                                      ] 4% Fetch remote repository...         
+2026-12-31T14:10:29.7859220Z [=                                      ] 5% Fetch remote repository...         
+2026-12-31T14:10:29.8476758Z [==                                     ] 5% Fetch remote repository...         
+2026-12-31T14:10:29.9435416Z [==                                     ] 6% Fetch remote repository...         
+2026-12-31T14:10:30.0186924Z [==                                     ] 7% Fetch remote repository...         
+2026-12-31T14:10:30.0222970Z [==                                     ] 7% Computing updates...               
+2026-12-31T14:10:30.0362679Z [===                                    ] 8% Computing updates...               
+2026-12-31T14:10:30.0506345Z [===                                    ] 10% Computing updates...              
+2026-12-31T14:10:30.4512595Z [===                                    ] 10% Installing NDK (Side by side) 26.3
+2026-12-31T14:10:30.6632553Z [===                                    ] 10% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:30.8318434Z [====                                   ] 10% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:31.0038741Z [====                                   ] 11% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:31.1478469Z [====                                   ] 12% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:31.3130952Z [=====                                  ] 13% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:31.4374302Z [=====                                  ] 14% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:31.5144015Z [=====                                  ] 15% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:31.5657047Z [======                                 ] 15% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:31.6909814Z [======                                 ] 16% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:31.8217086Z [======                                 ] 17% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:31.9624203Z [=======                                ] 18% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:32.1069213Z [=======                                ] 19% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:32.1731010Z [=======                                ] 20% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:32.2495163Z [========                               ] 20% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:32.3427629Z [========                               ] 21% Downloading android-ndk-r26d-linux
+2026-12-31T14:10:32.8200514Z [========                               ] 21% Unzipping...                      
+2026-12-31T14:10:32.8201806Z [========                               ] 21% Unzipping... android-ndk-r26d/    
+2026-12-31T14:10:32.8224034Z [========                               ] 21% Unzipping... android-ndk-r26d/CHAN
+2026-12-31T14:10:32.8255933Z [========                               ] 21% Unzipping... android-ndk-r26d/wrap
+2026-12-31T14:10:32.9269672Z [========                               ] 21% Unzipping... android-ndk-r26d/preb
+2026-12-31T14:10:32.9557736Z [========                               ] 21% Unzipping... android-ndk-r26d/buil
+2026-12-31T14:10:32.9579900Z [========                               ] 21% Unzipping... android-ndk-r26d/NOTI
+2026-12-31T14:10:32.9588704Z [========                               ] 21% Unzipping... android-ndk-r26d/ndk-
+2026-12-31T14:10:32.9624768Z [========                               ] 21% Unzipping... android-ndk-r26d/NOTI
+2026-12-31T14:10:32.9632996Z [========                               ] 21% Unzipping... android-ndk-r26d/meta
+2026-12-31T14:10:32.9639500Z [========                               ] 21% Unzipping... android-ndk-r26d/ndk-
+2026-12-31T14:10:32.9708067Z [========                               ] 21% Unzipping... android-ndk-r26d/pyth
+2026-12-31T14:10:33.4202526Z [========                               ] 21% Unzipping... android-ndk-r26d/sour
+2026-12-31T14:10:33.4930147Z [========                               ] 21% Unzipping... android-ndk-r26d/simp
+2026-12-31T14:10:33.6190484Z [========                               ] 22% Unzipping... android-ndk-r26d/simp
+2026-12-31T14:10:33.6191269Z [========                               ] 22% Unzipping... android-ndk-r26d/ndk-
+2026-12-31T14:10:33.6193606Z [========                               ] 22% Unzipping... android-ndk-r26d/READ
+2026-12-31T14:10:34.2368019Z [========                               ] 22% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:34.9837206Z [=========                              ] 23% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:35.7953371Z [=========                              ] 24% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:36.1361793Z [=========                              ] 25% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:36.5413806Z [==========                             ] 25% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:37.9471287Z [==========                             ] 26% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:39.0277989Z [==========                             ] 27% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:39.8258723Z [===========                            ] 28% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:40.6620510Z [===========                            ] 29% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:41.0974215Z [===========                            ] 30% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:41.4350959Z [============                           ] 30% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:42.2718224Z [============                           ] 31% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:42.9051265Z [============                           ] 32% Unzipping... android-ndk-r26d/tool
+2026-12-31T14:10:42.9053767Z [============                           ] 32% Unzipping... android-ndk-r26d/ndk-
+2026-12-31T14:10:42.9908201Z [============                           ] 32% Unzipping... android-ndk-r26d/shad
+2026-12-31T14:10:43.1149985Z [=============                          ] 33% Unzipping... android-ndk-r26d/shad
+2026-12-31T14:10:43.5081163Z [=====================                  ] 55% Unzipping... android-ndk-r26d/shad
+2026-12-31T14:10:43.5623228Z [=====================                  ] 55% Installing Android SDK Platform 24
+2026-12-31T14:10:43.5816403Z [=====================                  ] 55% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.6057663Z [======================                 ] 55% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.6448383Z [======================                 ] 56% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.6756996Z [======================                 ] 57% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.7076448Z [=======================                ] 58% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.7356664Z [=======================                ] 59% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.7535904Z [=======================                ] 60% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.7697601Z [========================               ] 60% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.7915122Z [========================               ] 61% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.8122325Z [========================               ] 62% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.8328665Z [=========================              ] 63% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.8584896Z [=========================              ] 64% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.8742451Z [=========================              ] 65% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.8828657Z [==========================             ] 65% Downloading platform-24_r02.zip...
+2026-12-31T14:10:43.8925062Z [==========================             ] 66% Downloading platform-24_r02.zip...
+2026-12-31T14:10:44.1095916Z [==========================             ] 66% Unzipping... android-ndk-r26d/shad
+2026-12-31T14:10:44.1097156Z [==========================             ] 66% Unzipping... android-7.0/         
+2026-12-31T14:10:44.1321143Z [==========================             ] 66% Unzipping... android-7.0/android.j
+2026-12-31T14:10:44.1831784Z [==========================             ] 67% Unzipping... android-7.0/android.j
+2026-12-31T14:10:44.2305672Z [===========================            ] 68% Unzipping... android-7.0/android.j
+2026-12-31T14:10:44.2412070Z [===========================            ] 69% Unzipping... android-7.0/android.j
+2026-12-31T14:10:44.2414827Z [===========================            ] 69% Unzipping... android-7.0/sdk.prope
+2026-12-31T14:10:44.2418249Z [===========================            ] 69% Unzipping... android-7.0/uiautomat
+2026-12-31T14:10:44.2470966Z [===========================            ] 69% Unzipping... android-7.0/templates
+2026-12-31T14:10:44.2472640Z [===========================            ] 69% Unzipping... android-7.0/framework
+2026-12-31T14:10:44.2647078Z [===========================            ] 69% Unzipping... android-7.0/android-s
+2026-12-31T14:10:44.2648997Z [===========================            ] 69% Unzipping... android-7.0/source.pr
+2026-12-31T14:10:44.2650051Z [===========================            ] 69% Unzipping... android-7.0/skins/   
+2026-12-31T14:10:44.2680650Z [===========================            ] 69% Unzipping... android-7.0/skins/NOT
+2026-12-31T14:10:44.2710641Z [===========================            ] 69% Unzipping... android-7.0/skins/WVG
+2026-12-31T14:10:44.2740964Z [===========================            ] 69% Unzipping... android-7.0/skins/WSV
+2026-12-31T14:10:44.2800873Z [===========================            ] 69% Unzipping... android-7.0/skins/WXG
+2026-12-31T14:10:44.2856588Z [===========================            ] 69% Unzipping... android-7.0/skins/WQV
+2026-12-31T14:10:44.2870854Z [===========================            ] 69% Unzipping... android-7.0/skins/QVG
+2026-12-31T14:10:44.2900628Z [===========================            ] 69% Unzipping... android-7.0/skins/HVG
+2026-12-31T14:10:44.2930100Z [===========================            ] 69% Unzipping... android-7.0/skins/WXG
+2026-12-31T14:10:44.2960459Z [===========================            ] 69% Unzipping... android-7.0/skins/WQV
+2026-12-31T14:10:44.2990695Z [===========================            ] 69% Unzipping... android-7.0/skins/WVG
+2026-12-31T14:10:44.3015773Z [===========================            ] 69% Unzipping... android-7.0/optional/
+2026-12-31T14:10:44.3016730Z [===========================            ] 69% Unzipping... android-7.0/data/    
+2026-12-31T14:10:44.3053102Z [===========================            ] 69% Unzipping... android-7.0/data/NOTI
+2026-12-31T14:10:44.3054745Z [===========================            ] 69% Unzipping... android-7.0/data/serv
+2026-12-31T14:10:44.3057579Z [===========================            ] 69% Unzipping... android-7.0/data/widg
+2026-12-31T14:10:44.3061667Z [===========================            ] 69% Unzipping... android-7.0/data/broa
+2026-12-31T14:10:44.3362720Z [===========================            ] 69% Unzipping... android-7.0/data/font
+2026-12-31T14:10:44.3797134Z [===========================            ] 70% Unzipping... android-7.0/data/font
+2026-12-31T14:10:44.4143499Z [============================           ] 70% Unzipping... android-7.0/data/font
+2026-12-31T14:10:44.4792353Z [============================           ] 71% Unzipping... android-7.0/data/font
+2026-12-31T14:10:44.4813299Z [============================           ] 71% Unzipping... android-7.0/data/tzda
+2026-12-31T14:10:44.4814057Z [============================           ] 71% Unzipping... android-7.0/data/feat
+2026-12-31T14:10:44.4815442Z [============================           ] 71% Unzipping... android-7.0/data/cate
+2026-12-31T14:10:44.4817762Z [============================           ] 71% Unzipping... android-7.0/data/acti
+2026-12-31T14:10:44.7463705Z [============================           ] 71% Unzipping... android-7.0/data/res/
+2026-12-31T14:10:45.1408455Z [============================           ] 72% Unzipping... android-7.0/data/res/
+2026-12-31T14:10:45.6279028Z [=============================          ] 73% Unzipping... android-7.0/data/res/
+2026-12-31T14:10:45.7615010Z [=============================          ] 74% Unzipping... android-7.0/data/res/
+2026-12-31T14:10:45.7846523Z [=============================          ] 74% Unzipping... android-7.0/data/layo
+2026-12-31T14:10:45.8049432Z [=============================          ] 75% Unzipping... android-7.0/data/layo
+2026-12-31T14:10:45.8202849Z [==============================         ] 75% Unzipping... android-7.0/data/layo
+2026-12-31T14:10:45.8493732Z [==============================         ] 76% Unzipping... android-7.0/data/layo
+2026-12-31T14:10:45.8716571Z [==============================         ] 77% Unzipping... android-7.0/data/layo
+2026-12-31T14:10:45.8718595Z [==============================         ] 77% Unzipping... android-7.0/build.pro
+2026-12-31T14:10:45.8881274Z [==============================         ] 78% Unzipping... android-7.0/build.pro
+2026-12-31T14:10:45.8882113Z [=======================================] 100% Unzipping... android-7.0/build.pr
+2026-12-31T14:10:45.8931631Z 
+2026-12-31T14:10:45.9181904Z ##[group]Run mkdir -p build-artifacts/blood-logs build-artifacts/blood-cli app/src/main/jniLibs/arm64-v8a
+2026-12-31T14:10:45.9182691Z [36;1mmkdir -p build-artifacts/blood-logs build-artifacts/blood-cli app/src/main/jniLibs/arm64-v8a[0m
+2026-12-31T14:10:45.9183308Z [36;1mblood --version 2>&1 | tee build-artifacts/blood-logs/blood-version.log[0m
+2026-12-31T14:10:45.9183871Z [36;1mblood build --help 2>&1 | tee build-artifacts/blood-logs/blood-build-help.log || true[0m
+2026-12-31T14:10:45.9225773Z shell: /usr/bin/bash -e {0}
+2026-12-31T14:10:45.9226037Z env:
+2026-12-31T14:10:45.9226319Z   ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:45.9226768Z   ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:45.9227165Z   ANDROID_NDK: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:45.9227491Z ##[endgroup]
+2026-12-31T14:10:45.9342372Z blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)
+2026-12-31T14:10:45.9371441Z usage: blood build [ENTRY] [-o OUT] [--dev | --release] [--emit exe|dylib|cdylib|staticlib|ir | --export-rt] [--opt 0|1|2|3|s|z] [--lto off|thin|full] [--pgo off|generate[=DIR]|use=PATH] [--asan | --tsan | --ubsan] [--symbols] [--emit-header PATH] [--rt-prefix NAME] [--state-type TYPE] [--target TRIPLE] [--wasm-stack-size BYTES] [--offline]
+2026-12-31T14:10:45.9373204Z flags: --dev --release --emit=VAL --export-rt --opt=VAL --lto=VAL --pgo=VAL --asan --tsan --ubsan --symbols --emit-header=VAL --rt-prefix=VAL --state-type=VAL -o=VAL --target=VAL --wasm-stack-size=VAL --offline
+2026-12-31T14:10:45.9374489Z On ELF and Mach-O, --export-rt builds a host executable that exports the runtime for loading --emit dylib hot-reload images built by the same Blood version. It cannot combine with --emit.
+2026-12-31T14:10:45.9375605Z --emit ir requires -o OUT and writes a sharded LLVM IR directory, not a single file.
+2026-12-31T14:10:45.9378173Z On wasm32 targets, --wasm-stack-size BYTES sets the link-time shadow stack (default 1048576, 1 MiB; non-zero multiple of 16, max 4294901760). Function frames up to 16 MiB compile and need a large enough stack; functions with swap temporaries or widened C pointer arguments must still stay under the fixed 1 MiB emitter limit regardless of this flag.
+2026-12-31T14:10:45.9379896Z env: BLOOD_JOBS=N (parallel workers; default uses RAM/cgroup memory limit), BLOOD_CPU=native|generic|none|CPU (target CPU override; generic/none omits the CPU flag; see 'blood guide perf')
+2026-12-31T14:10:45.9381209Z global: --db DIR, --slot NAME, --store-branch NAME, --json, --color WHEN, --no-color, --format=tty|compact|json, --frozen, --read-only-store, --self-profile, --self-profile-json, --self-profile-trace FILE, --all-errors
+2026-12-31T14:10:45.9382178Z 
+2026-12-31T14:10:45.9417974Z ##[group]Run set -euo pipefail
+2026-12-31T14:10:45.9418310Z [36;1mset -euo pipefail[0m
+2026-12-31T14:10:45.9418685Z [36;1mblood check 2>&1 | tee ../build-artifacts/blood-logs/blood-check.log[0m
+2026-12-31T14:10:45.9419178Z [36;1mblood test 2>&1 | tee ../build-artifacts/blood-logs/blood-test.log[0m
+2026-12-31T14:10:45.9459757Z shell: /usr/bin/bash -e {0}
+2026-12-31T14:10:45.9460014Z env:
+2026-12-31T14:10:45.9460290Z   ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:45.9460702Z   ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:45.9461095Z   ANDROID_NDK: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:45.9461413Z ##[endgroup]
+2026-12-31T14:10:46.0396957Z ok: check
+2026-12-31T14:10:48.8561322Z note: test verdict cache disabled for .: native link inputs could not be resolved
+2026-12-31T14:10:48.8642714Z query-v2 test scope=workspace
+2026-12-31T14:10:48.8643832Z blood_ffi.blood_ffi classify_magic matches format codes (depth 0, Direct) native
+2026-12-31T14:10:48.8645076Z blood_ffi.blood_ffi scan_packed is deterministic (depth 0, Direct) native
+2026-12-31T14:10:48.8646524Z bytelab.classify_magic identifies expanded ByteLab formats (depth 0, Direct) native
+2026-12-31T14:10:48.8647762Z bytelab.run_synthetic_scan is deterministic (depth 0, Direct) native
+2026-12-31T14:10:48.8649197Z collab_patch.collab line-patch rebase shifts non-overlapping edits and flags overlaps (depth 0, Direct) native
+2026-12-31T14:10:48.8650547Z core_formats.core format parity helpers match ByteLab Rust core (depth 0, Direct) native
+2026-12-31T14:10:48.8651147Z deobf_entropy.deobfuscation transforms and heatmap bucketing (depth 0, Direct) native
+2026-12-31T14:10:48.8651792Z encrypted_export.BLENC1 header validation enforces magic, iterations, and length (depth 0, Direct) native
+2026-12-31T14:10:48.8652634Z ffi_bridge.C-ABI / JNI bridge lists all 36 Rust+Blood parity exports (depth 0, Direct) native
+2026-12-31T14:10:48.8653211Z godot_decomp.Godot PCK, GDC token, and TSCN/TRES headers (depth 0, Direct) native
+2026-12-31T14:10:48.8653879Z il2cpp.IL2CPP global-metadata.dat validation (depth 0, Direct) native
+2026-12-31T14:10:48.8654359Z lua_asar.Lua / Luau flavor and ASAR Pickle header checks (depth 0, Direct) native
+2026-12-31T14:10:48.8654877Z luau_decompiler.Luau bytecode header and opcode AUX parity (depth 0, Direct) native
+2026-12-31T14:10:48.8655721Z macho_ios.Mach-O 64 and bplist00 header checks (depth 0, Direct) native
+2026-12-31T14:10:48.8656573Z media_demux.Ogg page and GST2 media unwrapping checks (depth 0, Direct) native
+2026-12-31T14:10:48.8657366Z pe_dotnet.PE32+ and BSJB CLR metadata detection (depth 0, Direct) native
+2026-12-31T14:10:48.8658219Z rules_scanner.YARA-lite wildcard matcher and risk aggregation (depth 0, Direct) native
+2026-12-31T14:10:48.8659128Z sandbox.sandbox guards enforce bounds and expansion ratio (depth 0, Direct) native
+2026-12-31T14:10:48.8660041Z swf_hermes.Flash SWF and React Native Hermes HBC header parsing (depth 0, Direct) native
+2026-12-31T14:10:48.8660986Z tests_fuzz.property fuzz: XOR and ROT13 round-trip across 0..255 (depth 0, Direct) native
+2026-12-31T14:10:48.8662003Z tests_fuzz.property fuzz: bounded slice invariant holds over 1024 inputs (depth 0, Direct) native
+2026-12-31T14:10:48.8663030Z tests_fuzz.property fuzz: static rule risk score never exceeds 100 (depth 0, Direct) native
+2026-12-31T14:10:48.8663964Z wasm_lifter.WASM header, section mapping, and i32 folding (depth 0, Direct) native
+2026-12-31T14:10:48.8706076Z refused blood_ffi.blood_ffi classify_magic matches format codes: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8709249Z refused blood_ffi.blood_ffi scan_packed is deterministic: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8712234Z refused bytelab.classify_magic identifies expanded ByteLab formats: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8714998Z refused bytelab.run_synthetic_scan is deterministic: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8718157Z refused collab_patch.collab line-patch rebase shifts non-overlapping edits and flags overlaps: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8721103Z refused core_formats.core format parity helpers match ByteLab Rust core: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8723744Z refused deobf_entropy.deobfuscation transforms and heatmap bucketing: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8726837Z refused encrypted_export.BLENC1 header validation enforces magic, iterations, and length: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8729878Z refused ffi_bridge.C-ABI / JNI bridge lists all 36 Rust+Blood parity exports: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8732723Z refused godot_decomp.Godot PCK, GDC token, and TSCN/TRES headers: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8735609Z refused il2cpp.IL2CPP global-metadata.dat validation: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8738438Z refused lua_asar.Lua / Luau flavor and ASAR Pickle header checks: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8740630Z refused luau_decompiler.Luau bytecode header and opcode AUX parity: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8742199Z refused macho_ios.Mach-O 64 and bplist00 header checks: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8743770Z refused media_demux.Ogg page and GST2 media unwrapping checks: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8745657Z refused pe_dotnet.PE32+ and BSJB CLR metadata detection: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8748779Z refused rules_scanner.YARA-lite wildcard matcher and risk aggregation: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8751388Z refused sandbox.sandbox guards enforce bounds and expansion ratio: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8753031Z refused swf_hermes.Flash SWF and React Native Hermes HBC header parsing: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8754644Z refused tests_fuzz.property fuzz: XOR and ROT13 round-trip across 0..255: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8756526Z refused tests_fuzz.property fuzz: bounded slice invariant holds over 1024 inputs: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8758233Z refused tests_fuzz.property fuzz: static rule risk score never exceeds 100: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8759843Z refused wasm_lifter.WASM header, section mapping, and i32 folding: package.blood: a package that names C symbol bytelab_blood_abi_version (named in src/blood_ffi.blood) must declare the `ffi` it writes: `ffi: Ffi { symbols: ["bytelab_blood_abi_version"] }`
+2026-12-31T14:10:48.8760859Z listed=0 picked=23 executed=0 passed=0 failed=0 skipped=0 refused=23
+2026-12-31T14:10:48.8770317Z ##[error]Process completed with exit code 2.
+2026-12-31T14:10:48.8896384Z ##[group]Run actions/upload-artifact@v4
+2026-12-31T14:10:48.8896688Z with:
+2026-12-31T14:10:48.8896911Z   name: bytelab-blood-android-arm64-cli
+2026-12-31T14:10:48.8897203Z   path: build-artifacts/blood-cli/
+2026-12-31T14:10:48.8897464Z   if-no-files-found: ignore
+2026-12-31T14:10:48.8897699Z   retention-days: 14
+2026-12-31T14:10:48.8897915Z   compression-level: 6
+2026-12-31T14:10:48.8898128Z   overwrite: false
+2026-12-31T14:10:48.8898351Z   include-hidden-files: false
+2026-12-31T14:10:48.8898585Z env:
+2026-12-31T14:10:48.8898850Z   ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:48.8899256Z   ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:48.8899653Z   ANDROID_NDK: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:48.8899961Z ##[endgroup]
+2026-12-31T14:10:49.0575759Z (node:2840) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-31T14:10:49.0577019Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-31T14:10:49.0652119Z No files were found with the provided path: build-artifacts/blood-cli/. No artifacts will be uploaded.
+2026-12-31T14:10:49.0832913Z ##[group]Run actions/upload-artifact@v4
+2026-12-31T14:10:49.0833233Z with:
+2026-12-31T14:10:49.0833442Z   name: bytelab-blood-apk-logs
+2026-12-31T14:10:49.0833710Z   path: build-artifacts/blood-logs/
+2026-12-31T14:10:49.0833982Z   if-no-files-found: ignore
+2026-12-31T14:10:49.0834220Z   retention-days: 14
+2026-12-31T14:10:49.0834439Z   compression-level: 6
+2026-12-31T14:10:49.0834658Z   overwrite: false
+2026-12-31T14:10:49.0834874Z   include-hidden-files: false
+2026-12-31T14:10:49.0835107Z env:
+2026-12-31T14:10:49.0835856Z   ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:49.0836266Z   ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:49.0836649Z   ANDROID_NDK: /usr/local/lib/android/sdk/ndk/26.3.11579264
+2026-12-31T14:10:49.0836963Z ##[endgroup]
+2026-12-31T14:10:49.2603614Z (node:2852) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-31T14:10:49.2605082Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-31T14:10:49.2702943Z With the provided path, there will be 4 files uploaded
+2026-12-31T14:10:49.2708610Z Artifact name is valid!
+2026-12-31T14:10:49.2709333Z Root directory input is valid!
+2026-12-31T14:10:49.4602291Z Beginning upload of artifact content to blob storage
+2026-12-31T14:10:49.4863413Z (node:2852) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-12-31T14:10:49.5153821Z Uploaded bytes 2600
+2026-12-31T14:10:49.5329436Z Finished uploading artifact content to blob storage!
+2026-12-31T14:10:49.5330521Z SHA256 digest of uploaded artifact zip is 2c71c4fcfcfc23df77d1c0e0fc67f705ab3589d4bba5896ac8e3a6d0fb17b204
+2026-12-31T14:10:49.5332329Z Finalizing artifact upload
+2026-12-31T14:10:49.8388210Z Artifact bytelab-blood-apk-logs.zip successfully finalized. Artifact ID 18334214342
+2026-12-31T14:10:49.8389287Z Artifact bytelab-blood-apk-logs has been successfully uploaded! Final size is 2600 bytes. Artifact ID is 18334214342
+2026-12-31T14:10:49.8396126Z Artifact download URL: https://github.com/LoafyHehe/ByteLab-Decompiler/actions/runs/52979125942/artifacts/18334214342
+2026-12-31T14:10:49.8609278Z Post job cleanup.
+2026-12-31T14:10:49.9497171Z [command]/usr/bin/git version
+2026-12-31T14:10:49.9546860Z git version 2.56.1
+2026-12-31T14:10:49.9592140Z Temporarily overriding HOME='/home/runner/work/_temp/b2d89a78-56e4-4c5d-a1a0-f0f022d2fccf' before making global git config changes
+2026-12-31T14:10:49.9593711Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-31T14:10:49.9598023Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/ByteLab-Decompiler/ByteLab-Decompiler
+2026-12-31T14:10:49.9641115Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-31T14:10:49.9678768Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-31T14:10:50.0023951Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-31T14:10:50.0053805Z http.https://github.com/.extraheader
+2026-12-31T14:10:50.0077455Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-31T14:10:50.0119042Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-31T14:10:50.0538033Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-31T14:10:50.0578728Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-31T14:10:50.0999480Z Cleaning up orphan processes
+2026-12-31T14:10:50.1356641Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

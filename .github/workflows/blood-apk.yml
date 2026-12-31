@@ -79,10 +79,13 @@ jobs:
 
           BUILT=false
           for candidate in \
-            "blood build blood_ffi --target android-arm64 --emit cdylib --emit-header $OUT_HDR -o $OUT_SO" \
-            "blood build blood_ffi --target android-arm64 --emit cdylib -o $OUT_SO" \
-            "blood build src/blood_ffi.blood --target android-arm64 --emit cdylib --emit-header $OUT_HDR -o $OUT_SO" \
-            "blood build bytelab.main --target android-arm64 --emit cdylib --emit-header $OUT_HDR -o $OUT_SO"
+            "blood build blood_ffi --release --target android-arm64 --emit cdylib --emit-header $OUT_HDR -o $OUT_SO" \
+            "blood build blood_ffi.bytelab_blood_scan_packed --release --target android-arm64 --emit cdylib --emit-header $OUT_HDR -o $OUT_SO" \
+            "blood build bytelab.main --release --target android-arm64 --emit cdylib --emit-header $OUT_HDR -o $OUT_SO" \
+            "blood build blood_ffi --release --target aarch64-linux-android --emit cdylib --emit-header $OUT_HDR -o $OUT_SO" \
+            "blood build bytelab.main --release --target aarch64-linux-android --emit cdylib --emit-header $OUT_HDR -o $OUT_SO" \
+            "blood build blood_ffi --release --target android-arm64 --emit cdylib -o $OUT_SO" \
+            "blood build bytelab.main --release --target android-arm64 --emit cdylib -o $OUT_SO"
           do
             echo "=== Trying: $candidate ===" | tee -a "$LOG"
             rm -f "$OUT_SO"
@@ -104,7 +107,7 @@ jobs:
         working-directory: native-blood
         continue-on-error: true
         run: |
-          blood build bytelab.main --target android-arm64 -o ../build-artifacts/blood-cli/bytelab_blood_arm64 \
+          blood build bytelab.main --release --target android-arm64 -o ../build-artifacts/blood-cli/bytelab_blood_arm64 \
             2>&1 | tee ../build-artifacts/blood-logs/blood-cli-android.log
 
       - name: Compile C JNI shim & verify arm64 ELF symbols
