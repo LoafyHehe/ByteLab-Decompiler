@@ -1,0 +1,7 @@
+bytelab-blood v0.0.3 (full Rust+core parity rewrite)
+Modules      : 18 (items 1,2,3,4,5,6,7,9,11,13,14,16,17,18,19,20 + parity)
+JNI exports  : 36 (mirrors native-rust/src/jni_bridge.rs)
+Sample magic : GDPC
+Iterations   : 16000000
+Checksum     : 2039994562
+Magic hits   : 248
