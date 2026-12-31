@@ -126,9 +126,11 @@ import com.example.core.engine.MemorySnapshot
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.security.MalwareScanReport
 import com.example.core.security.ThreatSeverity
+import com.example.core.nativecore.BloodBridge
 import com.example.core.updater.GitHubReleaseInfo
 import com.example.core.updater.UpdateCheckState
 import com.example.data.ProjectEntity
+import com.example.ui.components.BloodBenchmarkCard
 import com.example.ui.components.ByteLabLogoMark
 import com.example.ui.components.DrawnSnowflakeIcon
 import com.example.ui.components.FestiveCandyCaneProgressBar
@@ -392,7 +394,12 @@ fun ExperimentalWorkbenchScreen(
                         }
                         Spacer(modifier = Modifier.height(1.dp))
                         Text(
-                            text = if (runtimeReport.nativeCoreLoaded) "Rust Core • Static Sandbox" else "JVM Engine • Static Sandbox",
+                            text = when {
+                                BloodBridge.isAvailable && runtimeReport.nativeCoreLoaded -> "Blood + Rust Core • Static Sandbox"
+                                BloodBridge.isAvailable -> "Blood Core • Experimental Sandbox"
+                                runtimeReport.nativeCoreLoaded -> "Rust Core • Static Sandbox"
+                                else -> "JVM Engine • Static Sandbox"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -984,6 +991,16 @@ fun ExperimentalWorkbenchScreen(
                             .testTag("exp_sandbox_card")
                     )
                 }
+            }
+
+            // Experimental Blood Native Benchmark Card (runs real libbytelab_blood.so when bundled)
+            item(key = "exp_blood_benchmark") {
+                BloodBenchmarkCard(
+                    cardColor = cardColor,
+                    border = subtleBorder,
+                    dark = dark,
+                    compact = compact
+                )
             }
 
             // Airy 3x3 Workbench & Tools Grid (no harsh borders, zero label truncation)
