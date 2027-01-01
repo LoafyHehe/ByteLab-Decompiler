@@ -98,6 +98,25 @@ class ReactNativeBackend(
             )
         }
 
+        if (com.example.core.engine.UnityScriptOrganizer.isUnityAssetBundleMagic(bytes)) {
+            val report = com.example.core.engine.UnityAssetBundleParser.parseAndFormat(rawPath, bytes, effectiveSize)
+            return ReconstructionOutput(
+                backend = BackendType.UNITY,
+                title = "${node.displayName}.unity.txt",
+                virtualPath = node.virtualPath,
+                content = report.formattedReport,
+                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                confidence = if (report.ok) 0.89f else 0.55f,
+                isTruncated = read.isTruncated,
+                metadataNotes = listOf(
+                    "Detected Unity AssetBundle (${report.signature}) and decoded via UnityAssetBundleParser instead of JS."
+                ),
+                availableBackends = listOf(BackendType.UNITY, BackendType.RAW_INFO),
+                durationMs = System.currentTimeMillis() - startMs,
+                peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
+            )
+        }
+
         val rawText = String(bytes, Charsets.UTF_8)
         val isMinified = detectMinified(rawText)
         val isObfuscated = detectObfuscatedJs(rawText)

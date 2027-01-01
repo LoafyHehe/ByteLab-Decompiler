@@ -160,6 +160,7 @@ class BackendManager(
         javaBackend.releaseDecompiler()
         dexParser.releaseCachedDex()
         DotNetBackend.clearAssemblyCache()
+        Il2CppMetadataRestorer.clearCache()
     }
 
     private fun renderRawOrMetadata(
@@ -443,12 +444,16 @@ class BackendManager(
         } else {
             SourceProvenance.RECONSTRUCTED_METADATA
         }
-        backend == BackendType.UNITY -> if (node.rawArchivePath?.endsWith(".cs") == true) {
-            SourceProvenance.ORIGINAL_SOURCE
-        } else if (node.rawArchivePath?.contains("global-metadata.dat") == true || node.rawArchivePath?.endsWith(".dll") == true) {
-            SourceProvenance.RECONSTRUCTED_METADATA
-        } else {
-            SourceProvenance.GENERATED_APPROXIMATION
+        backend == BackendType.UNITY -> when {
+            node.rawArchivePath?.endsWith(".cs", ignoreCase = true) == true && !node.virtualPath.startsWith("Unity Scripts/") ->
+                SourceProvenance.ORIGINAL_SOURCE
+            node.rawArchivePath?.contains("global-metadata.dat") == true ||
+                node.rawArchivePath?.endsWith(".dll", ignoreCase = true) == true ||
+                node.virtualPath.startsWith("Unity Scripts/") ||
+                node.virtualPath.startsWith("Unity Assets/AssetBundles/") ||
+                UnityScriptOrganizer.isUnityBundleOrAssetPath(node.rawArchivePath.orEmpty(), isUnityArchive = true) ->
+                SourceProvenance.RECONSTRUCTED_METADATA
+            else -> SourceProvenance.GENERATED_APPROXIMATION
         }
         backend == BackendType.REACT_NATIVE -> if (node.rawArchivePath?.endsWith(".ts") == true || node.rawArchivePath?.endsWith(".tsx") == true) {
             SourceProvenance.ORIGINAL_SOURCE

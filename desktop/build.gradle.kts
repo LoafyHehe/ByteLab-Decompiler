@@ -61,6 +61,9 @@ tasks.named<ProcessResources>("processResources") {
   from("../app/src/main/assets/reference-corpus/corpus-index.json") {
     into("reference-corpus")
   }
+  from("../app/src/main/assets/training_corpus") {
+    into("training_corpus")
+  }
   from("../app/src/main/assets/threat_database") {
     include("*.txt")
     into("threat_database")

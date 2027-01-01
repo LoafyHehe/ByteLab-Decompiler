@@ -6,6 +6,7 @@ import com.example.core.engine.CacheManager
 import com.example.core.engine.ReferenceCorpusManager
 import com.example.core.engine.ResourceManager
 import com.example.core.engine.SourceReconstructionEngine
+import com.example.core.engine.UnityTrainingCorpusClassifier
 import com.example.core.engine.WorkspacePaths
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.sandbox.SandboxManager
@@ -49,6 +50,9 @@ class ByteLabApp : Application() {
         cacheManager = CacheManager(spillDir = WorkspacePaths.spillCacheDir(cacheDir))
         resourceManager = ResourceManager(context = this, cacheManager = cacheManager)
         corpusManager = ReferenceCorpusManager(context = this)
+        UnityTrainingCorpusClassifier.registerAssetReader { relPath ->
+            assets.open(relPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }
         engine = SourceReconstructionEngine(
             context = this,
             cacheManager = cacheManager,

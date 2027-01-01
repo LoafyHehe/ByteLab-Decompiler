@@ -592,10 +592,21 @@ class StreamingProjectExporter(
                 (node.virtualPath.endsWith("project.godot", true) ||
                     node.virtualPath.endsWith("BYTELAB_GODOT_RECOVERY_REPORT.md", true))
             ) return 0
+            if (node.virtualPath.startsWith("Unity Scripts/") &&
+                (node.virtualPath.endsWith("MOVEMENT_INDEX.md", true) ||
+                    node.virtualPath.endsWith("NETWORK_P2P_INDEX.md", true) ||
+                    node.virtualPath.endsWith("UI_INDEX.md", true) ||
+                    node.virtualPath.endsWith("dump.cs", true))
+            ) return 0
             if (node.provenance == SourceProvenance.ORIGINAL_SOURCE) return 1
+            if (node.virtualPath.startsWith("Unity Scripts/Movement & Locomotion/") ||
+                node.virtualPath.startsWith("Unity Scripts/Networking & Multiplayer/") ||
+                node.virtualPath.startsWith("Unity Scripts/UI & Menus/")
+            ) return 1
             if (node.virtualPath.startsWith("Godot Project/") && !node.isFrameworkGenerated) return 1
             if (node.isFrameworkGenerated || node.virtualPath.startsWith("Android Wrapper (Java)/")) return 7
             if (isCodeNode(node)) {
+                if (node.virtualPath.startsWith("Unity Scripts/")) return 2
                 val pkg = extractPackageFromVirtualPath(node.virtualPath)
                 if (matchesAppPackage(pkg, appPkg, appRootPrefix)) return 2
                 return if (looksObfuscatedShortPackage(pkg)) 5 else 4
@@ -616,6 +627,7 @@ class StreamingProjectExporter(
             NodeKind.DOTNET_CLASS,
             NodeKind.DOTNET_FSHARP,
             NodeKind.DOTNET_VB,
+            NodeKind.UNITY_META,
             NodeKind.CPP_UNIT,
             NodeKind.GO_PACKAGE,
             NodeKind.RUST_CRATE,

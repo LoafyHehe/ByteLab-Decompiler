@@ -99,6 +99,7 @@ object ExplorerOrganizer {
 
     private val CODE_NODE_KINDS = setOf(
         NodeKind.DEX_CLASS, NodeKind.DOTNET_CLASS, NodeKind.DOTNET_FSHARP, NodeKind.DOTNET_VB,
+        NodeKind.UNITY_META,
         NodeKind.JVM_CLASS, NodeKind.PYTHON_MODULE, NodeKind.LUA_SCRIPT, NodeKind.ACTIONSCRIPT,
         NodeKind.CPP_UNIT, NodeKind.CPP_HEADER, NodeKind.GO_PACKAGE, NodeKind.RUST_CRATE,
         NodeKind.IOS_SYMBOL, NodeKind.SCRIPT_SOURCE, NodeKind.JS_BUNDLE

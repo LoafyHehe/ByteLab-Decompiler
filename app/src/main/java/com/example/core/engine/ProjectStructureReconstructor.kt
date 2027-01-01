@@ -57,6 +57,12 @@ class ProjectStructureReconstructor(
         val parseResult: TauriBundleParser.TauriInspectionResult
     )
 
+    data class UnityIl2CppTreeInput(
+        val metadataArchivePath: String,
+        val metadataSizeBytes: Long,
+        val report: Il2CppMetadataRestorer.Il2CppRestoreReport
+    )
+
     fun reconstruct(
         projectId: String,
         entries: List<ArchiveEntryMeta>,
@@ -69,7 +75,8 @@ class ProjectStructureReconstructor(
         nativePeInputs: List<NativePeTreeInput> = emptyList(),
         swfInputs: List<SwfTreeInput> = emptyList(),
         asarInput: AsarTreeInput? = null,
-        tauriInput: TauriTreeInput? = null
+        tauriInput: TauriTreeInput? = null,
+        unityIl2CppInput: UnityIl2CppTreeInput? = null
     ): List<ReconstructedNode> {
         val nodes = LinkedHashMap<String, ReconstructedNode>()
 
@@ -129,6 +136,7 @@ class ProjectStructureReconstructor(
                     if (swfInputs.isNotEmpty()) append(" • ${swfInputs.sumOf { it.parseResult.abcScripts.size + it.parseResult.as12Scripts.size }} Flash scripts")
                     if (asarInput != null) append(" • ${asarInput.parseResult.entries.size} ASAR entries")
                     if (tauriInput != null) append(" • ${tauriInput.parseResult.tauriVersionLabel} (${tauriInput.parseResult.entries.size} assets)")
+                    if (unityIl2CppInput != null && unityIl2CppInput.report.ok) append(" • ${unityIl2CppInput.report.typeCount} Unity IL2CPP types")
                     iosInput?.machO?.let { append(" • ${it.objcClasses.size + it.swiftSymbols.size} iOS symbols") }
                 }
             )
@@ -155,6 +163,15 @@ class ProjectStructureReconstructor(
 
         // 2. Archive entries (APK, AAB, IPA, ZIP, or standalone binary)
         val appPrefix = signals.ipaAppDir
+        val isUnityArchive = framework.primaryFramework.contains("Unity", ignoreCase = true) ||
+            signals.hasUnityIl2Cpp ||
+            signals.hasUnityMono ||
+            unityIl2CppInput != null ||
+            entries.any {
+                val p = it.path.lowercase()
+                p.contains("global-metadata.dat") || p.contains("assets/bin/data/") ||
+                    p.contains("libil2cpp.so") || p.contains("assets/aa/")
+            }
         val isGodotArchive = framework.primaryFramework.contains("Godot", ignoreCase = true) ||
             entries.any {
                 val p = it.path.lowercase()
@@ -482,6 +499,33 @@ class ProjectStructureReconstructor(
                     )
                 }
 
+                UnityScriptOrganizer.isUnityBundleOrAssetPath(entry.path, isUnityArchive) -> {
+                    val rel = entry.path
+                        .substringAfter("!/assets/")
+                        .substringAfter("/assets/")
+                        .removePrefix("assets/")
+                        .trimStart('/')
+                    val vPath = "Unity Assets/AssetBundles/$rel"
+                    val isBundle = entry.path.endsWith(".bundle", ignoreCase = true) ||
+                        entry.path.endsWith(".unity3d", ignoreCase = true)
+                    addFile(
+                        ReconstructedNode(
+                            projectId = projectId,
+                            virtualPath = vPath,
+                            rawArchivePath = entry.path,
+                            displayName = entry.path.substringAfterLast('/'),
+                            parentPath = vPath.substringBeforeLast('/'),
+                            kind = NodeKind.UNITY_META,
+                            provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                            recommendedBackend = BackendType.UNITY,
+                            sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
+                            confidence = 0.89f,
+                            isFrameworkGenerated = false,
+                            summary = if (isBundle) "UnityFS AssetBundle (LZ4/CAB decoded)" else "Unity serialized asset / scene"
+                        )
+                    )
+                }
+
                 entry.path.endsWith(".bundle", ignoreCase = true) ||
                     entry.path.endsWith(".jsbundle", ignoreCase = true) ||
                     entry.path.endsWith(".bundle.js", ignoreCase = true) ||
@@ -583,21 +627,22 @@ class ProjectStructureReconstructor(
                 }
 
                 entry.path.contains("global-metadata.dat") || entry.path.contains("Data/Managed/") -> {
-                    val vPath = "Unity Assets/${entry.path.substringAfterLast('/')}"
+                    val fileName = entry.path.substringAfterLast('/')
+                    val vPath = "Unity Assets/Managed Assemblies/$fileName"
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
                             virtualPath = vPath,
                             rawArchivePath = entry.path,
-                            displayName = entry.path.substringAfterLast('/'),
-                            parentPath = "Unity Assets",
+                            displayName = fileName,
+                            parentPath = "Unity Assets/Managed Assemblies",
                             kind = NodeKind.UNITY_META,
                             provenance = SourceProvenance.RECONSTRUCTED_METADATA,
                             recommendedBackend = if (entry.path.endsWith(".dll", ignoreCase = true)) BackendType.DOTNET else BackendType.UNITY,
                             sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
-                            confidence = 0.84f,
+                            confidence = 0.88f,
                             isFrameworkGenerated = false,
-                            summary = if (entry.path.endsWith(".dll", ignoreCase = true)) "Managed .NET Unity DLL" else "Unity metadata artifact"
+                            summary = if (entry.path.endsWith(".dll", ignoreCase = true)) "Managed .NET Unity DLL" else "Unity IL2CPP metadata (full dump.cs)"
                         )
                     )
                 }
@@ -805,24 +850,221 @@ class ProjectStructureReconstructor(
                     summary = "SDK-style MSBuild project (${if (ins.isDll) "Library" else "Exe"}) • ${genProj.assemblyName}"
                 )
             )
+            val isUnityManagedDll = isUnityArchive || asm.archivePath.contains("Data/Managed/", ignoreCase = true)
             for (t in ins.types.take(MAX_DOTNET_TYPES)) {
-                val nsPath = if (t.namespace.isBlank()) "Global" else t.namespace
-                val safeSimple = t.name.replace(DOTNET_BAD_CHARS_REGEX, "_")
-                val vPath = "$rootFolder/$nsPath/$safeSimple.${dialect.extension}"
+                val safeSimple = UnityScriptOrganizer.safeFileName(t.name)
+                val unityClass = if (isUnityManagedDll) {
+                    UnityScriptOrganizer.classifyWithDetails(
+                        namespace = t.namespace,
+                        name = t.name,
+                        assemblyName = asmName,
+                        methodNames = t.methods.map { it.name },
+                        fieldNames = t.fields.map { it.name }
+                    )
+                } else null
+                val cat = unityClass?.category
+                val nsSub = UnityScriptOrganizer.safeNamespacePath(t.namespace)
+                val vPath = if (cat != null) {
+                    if (nsSub.isNotEmpty()) "Unity Scripts/${cat.folderName}/$nsSub/$safeSimple.${dialect.extension}"
+                    else "Unity Scripts/${cat.folderName}/$safeSimple.${dialect.extension}"
+                } else {
+                    val nsPath = if (t.namespace.isBlank()) "Global" else t.namespace
+                    "$rootFolder/$nsPath/$safeSimple.${dialect.extension}"
+                }
+                val tagSuffix = unityClass?.subTags?.takeIf { it.isNotEmpty() }
+                    ?.joinToString(" ") { "[$it]" }
+                    ?.let { " • $it" } ?: ""
                 addFile(
                     ReconstructedNode(
                         projectId = projectId,
                         virtualPath = vPath,
                         rawArchivePath = asm.archivePath,
                         displayName = "$safeSimple.${dialect.extension}",
-                        parentPath = "$rootFolder/$nsPath",
+                        parentPath = vPath.substringBeforeLast('/'),
                         kind = typeKind,
                         provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
                         recommendedBackend = preferredBackend,
                         sizeBytes = (t.methods.size * 128L + t.fields.size * 32L).coerceAtLeast(128L),
-                        confidence = 0.88f,
+                        confidence = 0.90f,
+                        isFrameworkGenerated = cat == UnityScriptOrganizer.ScriptCategory.ENGINE_THIRD_PARTY,
+                        summary = "${t.fullName} • ${t.methods.size}m ${t.fields.size}f$tagSuffix"
+                    )
+                )
+            }
+        }
+
+        // 2b-unity-mono. Synthesized indexes for Mono Unity APKs (when IL2CPP metadata is absent)
+        if (unityIl2CppInput == null || !unityIl2CppInput.report.ok) {
+            val primaryUnityDll = dotNetAssemblies.firstOrNull { asm ->
+                asm.inspection.isManagedDotNet &&
+                    (asm.archivePath.endsWith("Assembly-CSharp.dll", ignoreCase = true) ||
+                        (isUnityArchive && asm.inspection.types.isNotEmpty()) ||
+                        asm.archivePath.contains("Data/Managed/", ignoreCase = true))
+            }
+            if (primaryUnityDll != null) {
+                val dllPath = primaryUnityDll.archivePath
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = "Unity Scripts/MOVEMENT_INDEX.md",
+                        rawArchivePath = dllPath,
+                        displayName = "MOVEMENT_INDEX.md",
+                        parentPath = "Unity Scripts",
+                        kind = NodeKind.UNITY_META,
+                        provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                        recommendedBackend = BackendType.DOTNET,
+                        sizeBytes = 0L,
+                        confidence = 0.95f,
                         isFrameworkGenerated = false,
-                        summary = "${t.fullName} • ${t.methods.size}m ${t.fields.size}f"
+                        summary = "VR/XR & WASD movement, locomotion, player rig & physics index"
+                    )
+                )
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = "Unity Scripts/NETWORK_P2P_INDEX.md",
+                        rawArchivePath = dllPath,
+                        displayName = "NETWORK_P2P_INDEX.md",
+                        parentPath = "Unity Scripts",
+                        kind = NodeKind.UNITY_META,
+                        provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                        recommendedBackend = BackendType.DOTNET,
+                        sizeBytes = 0L,
+                        confidence = 0.95f,
+                        isFrameworkGenerated = false,
+                        summary = "Peer-to-Peer (P2P), WebRTC, UDP/NAT, LAN & multiplayer UI index"
+                    )
+                )
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = "Unity Scripts/UI_INDEX.md",
+                        rawArchivePath = dllPath,
+                        displayName = "UI_INDEX.md",
+                        parentPath = "Unity Scripts",
+                        kind = NodeKind.UNITY_META,
+                        provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                        recommendedBackend = BackendType.DOTNET,
+                        sizeBytes = 0L,
+                        confidence = 0.95f,
+                        isFrameworkGenerated = false,
+                        summary = "uGUI, UI Toolkit, IMGUI, XR world-space & multiplayer UI index"
+                    )
+                )
+            }
+        }
+
+        // 2b-unity. Organized Unity IL2CPP C# scripts + indexes + prioritized dump.cs
+        if (unityIl2CppInput != null && unityIl2CppInput.report.ok) {
+            val report = unityIl2CppInput.report
+            val metaPath = unityIl2CppInput.metadataArchivePath
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = "Unity Scripts/MOVEMENT_INDEX.md",
+                    rawArchivePath = metaPath,
+                    displayName = "MOVEMENT_INDEX.md",
+                    parentPath = "Unity Scripts",
+                    kind = NodeKind.UNITY_META,
+                    provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                    recommendedBackend = BackendType.UNITY,
+                    sizeBytes = 0L,
+                    confidence = 0.95f,
+                    isFrameworkGenerated = false,
+                    summary = "VR/XR & WASD movement, locomotion, player rig & physics index"
+                )
+            )
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = "Unity Scripts/NETWORK_P2P_INDEX.md",
+                    rawArchivePath = metaPath,
+                    displayName = "NETWORK_P2P_INDEX.md",
+                    parentPath = "Unity Scripts",
+                    kind = NodeKind.UNITY_META,
+                    provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                    recommendedBackend = BackendType.UNITY,
+                    sizeBytes = 0L,
+                    confidence = 0.95f,
+                    isFrameworkGenerated = false,
+                    summary = "Peer-to-Peer (P2P), WebRTC, UDP/NAT, LAN & multiplayer UI index"
+                )
+            )
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = "Unity Scripts/UI_INDEX.md",
+                    rawArchivePath = metaPath,
+                    displayName = "UI_INDEX.md",
+                    parentPath = "Unity Scripts",
+                    kind = NodeKind.UNITY_META,
+                    provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                    recommendedBackend = BackendType.UNITY,
+                    sizeBytes = 0L,
+                    confidence = 0.95f,
+                    isFrameworkGenerated = false,
+                    summary = "uGUI, UI Toolkit, IMGUI, XR world-space & multiplayer UI index"
+                )
+            )
+            addFile(
+                ReconstructedNode(
+                    projectId = projectId,
+                    virtualPath = "Unity Scripts/dump.cs",
+                    rawArchivePath = metaPath,
+                    displayName = "dump.cs",
+                    parentPath = "Unity Scripts",
+                    kind = NodeKind.UNITY_META,
+                    provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                    recommendedBackend = BackendType.UNITY,
+                    sizeBytes = unityIl2CppInput.metadataSizeBytes,
+                    confidence = 0.92f,
+                    isFrameworkGenerated = false,
+                    summary = "Full IL2CPP v${report.version} dump • ${report.typeCount} types • ${report.methodCount} methods"
+                )
+            )
+            val classifiedTypes = report.restoredTypes.map { t ->
+                t to UnityScriptOrganizer.classifyWithDetails(
+                    t.namespace, t.name, t.assemblyName,
+                    t.methods.map { it.name }, t.fields.map { it.name }
+                )
+            }.sortedBy { it.second.category.priority }
+
+            var gameScriptCount = 0
+            var engineScriptCount = 0
+            for ((t, clsRes) in classifiedTypes) {
+                val cat = clsRes.category
+                val isEngine = cat == UnityScriptOrganizer.ScriptCategory.ENGINE_THIRD_PARTY
+                if (isEngine) {
+                    if (engineScriptCount >= MAX_UNITY_ENGINE_TYPES) continue
+                    engineScriptCount++
+                } else {
+                    if (gameScriptCount >= MAX_UNITY_GAME_TYPES) continue
+                    gameScriptCount++
+                }
+                val safeName = UnityScriptOrganizer.safeFileName(t.name)
+                val nsSub = UnityScriptOrganizer.safeNamespacePath(t.namespace)
+                val baseFolder = "Unity Scripts/${cat.folderName}"
+                val candidatePath = if (nsSub.isNotEmpty()) "$baseFolder/$nsSub/$safeName.cs" else "$baseFolder/$safeName.cs"
+                val finalPath = if (nodes.containsKey(candidatePath)) {
+                    candidatePath.removeSuffix(".cs") + "_${t.typeIndex}.cs"
+                } else candidatePath
+                val tagSuffix = clsRes.subTags.takeIf { it.isNotEmpty() }
+                    ?.joinToString(" ") { "[$it]" }
+                    ?.let { " • $it" } ?: ""
+                addFile(
+                    ReconstructedNode(
+                        projectId = projectId,
+                        virtualPath = finalPath,
+                        rawArchivePath = metaPath,
+                        displayName = finalPath.substringAfterLast('/'),
+                        parentPath = finalPath.substringBeforeLast('/'),
+                        kind = NodeKind.UNITY_META,
+                        provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                        recommendedBackend = BackendType.UNITY,
+                        sizeBytes = (t.methods.size * 120L + t.fields.size * 48L).coerceAtLeast(160L),
+                        confidence = clsRes.confidence,
+                        isFrameworkGenerated = isEngine,
+                        summary = "${if (t.assemblyName.isNotBlank()) "${t.assemblyName} • " else ""}${t.methods.size}m ${t.fields.size}f • TypeDef#${t.typeIndex}$tagSuffix"
                     )
                 )
             }
@@ -1383,6 +1625,8 @@ class ProjectStructureReconstructor(
     companion object {
         private const val MAX_TREE_CLASSES = 6_000
         private const val MAX_DOTNET_TYPES = 2_500
+        private const val MAX_UNITY_GAME_TYPES = 3_500
+        private const val MAX_UNITY_ENGINE_TYPES = 600
 
         private val DOTNET_BAD_CHARS_REGEX = Regex("""[<>`:/*?\\]""")
         private val SAFE_PATH_SEGMENT_REGEX = Regex("""[^A-Za-z0-9_./-]""")

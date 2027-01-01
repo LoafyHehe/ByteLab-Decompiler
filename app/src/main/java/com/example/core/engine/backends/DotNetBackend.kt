@@ -10,6 +10,7 @@ import com.example.core.engine.ReconstructionOutput
 import com.example.core.engine.ResourceManager
 import com.example.core.engine.SourceProvenance
 import com.example.core.engine.StreamingArchiveReader
+import com.example.core.engine.UnityScriptOrganizer
 import java.io.File
 
 /**
@@ -115,9 +116,33 @@ class DotNetBackend(
             )
         }
 
+        val upperName = node.displayName.uppercase()
+        if (node.virtualPath.startsWith("Unity Scripts/") &&
+            (upperName == "MOVEMENT_INDEX.MD" || upperName == "NETWORK_P2P_INDEX.MD" || upperName == "UI_INDEX.MD")
+        ) {
+            val pairs = parsed.types.map { rawPath to it }
+            val md = when (upperName) {
+                "NETWORK_P2P_INDEX.MD" -> UnityScriptOrganizer.buildNetworkAndP2pIndexMarkdown(dotNetTypes = pairs)
+                "UI_INDEX.MD" -> UnityScriptOrganizer.buildUiIndexMarkdown(dotNetTypes = pairs)
+                else -> UnityScriptOrganizer.buildMovementIndexMarkdown(dotNetTypes = pairs)
+            }
+            return ReconstructionOutput(
+                backend = type,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = md,
+                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                confidence = if (parsed.isManagedDotNet) 0.94f else 0.4f,
+                metadataNotes = listOf("Auto-ranked Mono Unity assembly index built using local Unity C# training corpus."),
+                availableBackends = listOf(BackendType.DOTNET, BackendType.UNITY, BackendType.RAW_INFO).distinct(),
+                durationMs = System.currentTimeMillis() - startMs,
+                peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L)
+            )
+        }
+
         if (node.kind == NodeKind.DOTNET_CLASS || node.kind == NodeKind.DOTNET_FSHARP || node.kind == NodeKind.DOTNET_VB) {
             val typeFullName = extractTypeFullName(node)
-            val content = when (effectiveBackend) {
+            val bodyContent = when (effectiveBackend) {
                 DotNetDialectReconstructor.DotNetLanguage.FSHARP ->
                     DotNetDialectReconstructor.renderTypeAsFSharp(peParser, prepared, typeFullName)
                 DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC ->
@@ -125,6 +150,28 @@ class DotNetBackend(
                 DotNetDialectReconstructor.DotNetLanguage.CSHARP ->
                     peParser.decompileTypeToCSharp(prepared, typeFullName)
             }
+            val banner = if (node.virtualPath.startsWith("Unity Scripts/")) {
+                val matchedType = parsed.types.firstOrNull {
+                    it.fullName.equals(typeFullName, ignoreCase = true) || it.name.equals(typeFullName.substringAfterLast('.'), ignoreCase = true)
+                }
+                if (matchedType != null) {
+                    val res = UnityScriptOrganizer.classifyWithDetails(
+                        namespace = matchedType.namespace,
+                        name = matchedType.name,
+                        assemblyName = rawPath.substringAfterLast('/'),
+                        methodNames = matchedType.methods.map { it.name },
+                        fieldNames = matchedType.fields.map { it.name }
+                    )
+                    buildString {
+                        appendLine("// ==========================================================================")
+                        appendLine("// ByteLab Unity Mono Decompiler • Assembly: ${rawPath.substringAfterLast('/')}")
+                        append(UnityScriptOrganizer.formatSubTagBanner(res))
+                        appendLine("// ==========================================================================")
+                        appendLine()
+                    }
+                } else ""
+            } else ""
+            val content = banner + bodyContent
             val missingClr = !parsed.isManagedDotNet
             val notes = if (missingClr && parsed.diagnostics.isNotEmpty()) {
                 parsed.diagnostics
@@ -227,10 +274,15 @@ class DotNetBackend(
     private fun extractTypeFullName(node: ReconstructedNode): String {
         val summaryHint = node.summary.substringBefore(" • ").trim()
         if (summaryHint.isNotEmpty() && !summaryHint.contains(' ')) return summaryHint
-        return node.virtualPath
-            .removePrefix("App Source (C#)/")
-            .removePrefix("App Source (F#)/")
-            .removePrefix("App Source (VB)/")
+        val stripped = if (node.virtualPath.startsWith("Unity Scripts/")) {
+            node.virtualPath.removePrefix("Unity Scripts/").substringAfter('/', node.virtualPath)
+        } else {
+            node.virtualPath
+                .removePrefix("App Source (C#)/")
+                .removePrefix("App Source (F#)/")
+                .removePrefix("App Source (VB)/")
+        }
+        return stripped
             .replace('/', '.')
             .removeSuffix(".cs")
             .removeSuffix(".fs")

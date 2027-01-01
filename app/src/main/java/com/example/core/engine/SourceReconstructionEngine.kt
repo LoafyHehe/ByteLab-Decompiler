@@ -608,15 +608,19 @@ class SourceReconstructionEngine(
                                     arr.copyOf(n)
                                 }
                             }.getOrDefault(ByteArray(0))
-                            val isHbc = com.example.core.engine.backends.HermesBytecodeParser.isHermesBytecode(head)
-                            if (isHbc || !signals.hasReactNative) {
+                            val isUnityBundle = UnityScriptOrganizer.isUnityAssetBundleMagic(head)
+                            val isHbc = !isUnityBundle && com.example.core.engine.backends.HermesBytecodeParser.isHermesBytecode(head)
+                            if (isUnityBundle) {
+                                signals = signals.copy(hasUnityIl2Cpp = true)
+                                diagnostics.add("Detected Unity AssetBundle (${localFile.name}) via magic header.")
+                            } else if (isHbc || !signals.hasReactNative) {
                                 signals = signals.copy(
                                     hasReactNative = true,
                                     hasHermes = signals.hasHermes || isHbc ||
                                         lowerName.endsWith(".hbc") || lowerName.endsWith(".hermes")
                                 )
                             }
-                            if (head.isNotEmpty() && !isHbc) {
+                            if (head.isNotEmpty() && !isHbc && !isUnityBundle) {
                                 val headText = String(head, Charsets.UTF_8)
                                 if (headText.contains("__d(") || headText.contains("react-native", ignoreCase = true)) {
                                     stringSamples.add("react-native metro bundle")
@@ -827,8 +831,17 @@ class SourceReconstructionEngine(
                     }.onFailure { err ->
                         diagnostics.add("PE read warning: ${err.message ?: err::class.simpleName}")
                     }
-                } else if (isZip && signals.peAssemblies.isNotEmpty() && signals.dexEntries.isEmpty()) {
-                    signals.peAssemblies.take(12).forEach { peEntry ->
+                } else if (isZip && signals.peAssemblies.isNotEmpty() && (signals.dexEntries.isEmpty() || signals.hasUnityMono)) {
+                    val orderedDlls = signals.peAssemblies.sortedBy { e ->
+                        val n = e.path.substringAfterLast('/').lowercase()
+                        when {
+                            n == "assembly-csharp.dll" -> 0
+                            n == "assembly-csharp-firstpass.dll" -> 1
+                            n.startsWith("unityengine") || n.startsWith("system") || n.startsWith("mscorlib") || n.startsWith("mono.") || n.startsWith("netstandard") -> 3
+                            else -> 2
+                        }
+                    }.take(16)
+                    orderedDlls.forEach { peEntry ->
                         runCatching {
                             val bytes = archiveReader.readEntryBounded(
                                 localFile,
@@ -930,15 +943,36 @@ class SourceReconstructionEngine(
                 // Index .NET (C#/F#/VB) classes & methods into searchable platform symbols
                 dotNetAssemblies.forEach { asm ->
                     val dialect = DotNetDialectReconstructor.detectLanguage(asm.inspection)
+                    val isUnityManagedDll = signals.hasUnityMono || signals.hasUnityIl2Cpp ||
+                        asm.archivePath.contains("Data/Managed/", ignoreCase = true) ||
+                        asm.archivePath.endsWith("Assembly-CSharp.dll", ignoreCase = true)
+                    val asmName = asm.archivePath.substringAfterLast('/')
                     val rootFolder = when (dialect) {
                         DotNetDialectReconstructor.DotNetLanguage.FSHARP -> "App Source (F#)"
                         DotNetDialectReconstructor.DotNetLanguage.VISUAL_BASIC -> "App Source (VB)"
                         DotNetDialectReconstructor.DotNetLanguage.CSHARP -> "App Source (C#)"
                     }
                     asm.inspection.types.take(500).forEach { t ->
-                        val nsPath = if (t.namespace.isBlank()) "Global" else t.namespace
-                        val safeSimple = t.name.replace(DOTNET_BAD_CHARS_REGEX, "_")
-                        val vPath = "$rootFolder/$nsPath/$safeSimple.${dialect.extension}"
+                        val unityClass = if (isUnityManagedDll) {
+                            UnityScriptOrganizer.classifyWithDetails(
+                                namespace = t.namespace,
+                                name = t.name,
+                                assemblyName = asmName,
+                                methodNames = t.methods.map { it.name },
+                                fieldNames = t.fields.map { it.name }
+                            )
+                        } else null
+                        val safeSimple = UnityScriptOrganizer.safeFileName(t.name)
+                        val nsSub = UnityScriptOrganizer.safeNamespacePath(t.namespace)
+                        val vPath = if (unityClass != null) {
+                            if (nsSub.isNotEmpty()) "Unity Scripts/${unityClass.category.folderName}/$nsSub/$safeSimple.${dialect.extension}"
+                            else "Unity Scripts/${unityClass.category.folderName}/$safeSimple.${dialect.extension}"
+                        } else {
+                            val nsPath = if (t.namespace.isBlank()) "Global" else t.namespace
+                            "$rootFolder/$nsPath/$safeSimple.${dialect.extension}"
+                        }
+                        val subTagStr = unityClass?.subTags?.joinToString(" ")?.lowercase().orEmpty()
+                        val catStr = unityClass?.category?.folderName?.lowercase().orEmpty()
                         platformSymbols.add(
                             PlatformSymbolHint(
                                 name = t.name,
@@ -947,7 +981,7 @@ class SourceReconstructionEngine(
                                 virtualPath = vPath,
                                 sourcePath = asm.archivePath,
                                 provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
-                                tags = "${dialect.label} dotnet class ${t.namespace} ${asm.archivePath}"
+                                tags = "${dialect.label} dotnet class $catStr $subTagStr ${t.namespace} ${asm.archivePath}".trim()
                             )
                         )
                         t.methods.take(16).forEach { m ->
@@ -960,10 +994,106 @@ class SourceReconstructionEngine(
                                         virtualPath = vPath,
                                         sourcePath = asm.archivePath,
                                         provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
-                                        tags = "${dialect.label} method ${t.name} ${m.returnType}"
+                                        tags = "${dialect.label} method $catStr $subTagStr ${t.name} ${m.returnType}".trim()
                                     )
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Parse Unity IL2CPP global-metadata.dat (up to 40 MB) to build categorized C# script tree & search symbols
+                var unityIl2CppInput: ProjectStructureReconstructor.UnityIl2CppTreeInput? = null
+                if (isZip) {
+                    val metaEntry = mutableEntries.firstOrNull {
+                        !it.isDirectory && it.path.endsWith("global-metadata.dat", ignoreCase = true)
+                    }
+                    if (metaEntry != null) {
+                        onProgress(AnalysisProgress.Working("Restoring Unity IL2CPP", "Organizing scripts & Movement Index…", 0.60f))
+                        runCatching {
+                            val metaBytes = archiveReader.readEntryBounded(
+                                localFile,
+                                metaEntry.path,
+                                com.example.core.engine.backends.UnityBackend.MAX_IL2CPP_METADATA_BYTES
+                            ).bytes
+                            val il2cppPath = mutableEntries.firstOrNull {
+                                !it.isDirectory && it.path.endsWith("libil2cpp.so", ignoreCase = true)
+                            }?.path
+                            val elfBytes = il2cppPath?.let {
+                                runCatching { archiveReader.readEntryBounded(localFile, it, 4 * 1024 * 1024).bytes }.getOrNull()
+                            }
+                            val report = Il2CppMetadataRestorer.restoreCached(
+                                metadataBytes = metaBytes,
+                                metadataPath = metaEntry.path,
+                                nativeElfBytes = elfBytes,
+                                maxTypesInDump = 600,
+                                maxRestoredTypes = 8_000
+                            )
+                            if (report.ok) {
+                                unityIl2CppInput = ProjectStructureReconstructor.UnityIl2CppTreeInput(
+                                    metadataArchivePath = metaEntry.path,
+                                    metadataSizeBytes = metaEntry.uncompressedSize.coerceAtLeast(metaBytes.size.toLong()),
+                                    report = report
+                                )
+                                val classifiedTypes = report.restoredTypes.map { t ->
+                                    t to UnityScriptOrganizer.classifyWithDetails(
+                                        t.namespace, t.name, t.assemblyName,
+                                        t.methods.map { it.name }, t.fields.map { it.name }
+                                    )
+                                }.sortedBy { it.second.category.priority }
+
+                                classifiedTypes.take(1500).forEach { (t, clsRes) ->
+                                    val cat = clsRes.category
+                                    val safeName = UnityScriptOrganizer.safeFileName(t.name)
+                                    val nsSub = UnityScriptOrganizer.safeNamespacePath(t.namespace)
+                                    val vPath = if (nsSub.isNotEmpty()) {
+                                        "Unity Scripts/${cat.folderName}/$nsSub/$safeName.cs"
+                                    } else {
+                                        "Unity Scripts/${cat.folderName}/$safeName.cs"
+                                    }
+                                    val subTagStr = clsRes.subTags.joinToString(" ").lowercase()
+                                    if (platformSymbols.size < 3500) {
+                                        platformSymbols.add(
+                                            PlatformSymbolHint(
+                                                name = t.name,
+                                                qualifiedName = if (t.namespace.isNotBlank()) "${t.namespace}.${t.name}" else t.name,
+                                                kind = "CLASS",
+                                                virtualPath = vPath,
+                                                sourcePath = metaEntry.path,
+                                                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                                                tags = "unity il2cpp ${cat.folderName.lowercase()} $subTagStr ${t.assemblyName} ${t.namespace}".trim()
+                                            )
+                                        )
+                                    }
+                                    if (cat == UnityScriptOrganizer.ScriptCategory.MOVEMENT ||
+                                        cat == UnityScriptOrganizer.ScriptCategory.NETWORKING ||
+                                        cat == UnityScriptOrganizer.ScriptCategory.UI_MENUS ||
+                                        cat == UnityScriptOrganizer.ScriptCategory.GAMEPLAY
+                                    ) {
+                                        t.methods.take(12).forEach { m ->
+                                            if (platformSymbols.size < 4000) {
+                                                platformSymbols.add(
+                                                    PlatformSymbolHint(
+                                                        name = m.name,
+                                                        qualifiedName = "${t.name}.${m.name}",
+                                                        kind = "METHOD",
+                                                        virtualPath = vPath,
+                                                        sourcePath = metaEntry.path,
+                                                        provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                                                        tags = "unity il2cpp method ${cat.folderName.lowercase()} $subTagStr ${t.name}".trim()
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                stringSamples.addAll(report.stringLiterals.take(120))
+                                diagnostics.add("Unity IL2CPP v${report.version}: indexed ${report.typeCount} types (${report.restoredTypes.size} organized into Unity Scripts/).")
+                            } else {
+                                diagnostics.add("Unity IL2CPP metadata warning: ${report.error ?: "Unparseable"}")
+                            }
+                        }.onFailure { err ->
+                            diagnostics.add("Unity IL2CPP parse warning: ${err.message ?: err::class.simpleName}")
                         }
                     }
                 }
@@ -1158,7 +1288,8 @@ class SourceReconstructionEngine(
                     nativePeInputs = nativePeInputs,
                     swfInputs = swfInputs,
                     asarInput = asarInput,
-                    tauriInput = tauriInput
+                    tauriInput = tauriInput,
+                    unityIl2CppInput = unityIl2CppInput
                 )
 
                 val confidence = confidenceAnalyzer.evaluate(signals, fwResult, dexSummaries, nodes)

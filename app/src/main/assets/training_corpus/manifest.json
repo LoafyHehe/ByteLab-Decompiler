@@ -1,0 +1,112 @@
+{
+  "corpusVersion": "1.0.0",
+  "engine": "ByteLab Unity Training Corpus",
+  "description": "Local reference Unity C# scripts used by UnityTrainingCorpusClassifier to learn weighted token, namespace, field, and method profiles for WASD movement, VR/XR locomotion, peer-to-peer multiplayer, UI frameworks, and multiplayer UI.",
+  "samples": [
+    {
+      "path": "movement_wasd/FirstPersonWasdController.cs",
+      "category": "MOVEMENT",
+      "subTags": ["WASD"]
+    },
+    {
+      "path": "movement_wasd/RigidbodyCharacterMotor.cs",
+      "category": "MOVEMENT",
+      "subTags": ["WASD"]
+    },
+    {
+      "path": "movement_wasd/NewInputSystemMover.cs",
+      "category": "MOVEMENT",
+      "subTags": ["WASD"]
+    },
+    {
+      "path": "movement_vr/XrLocomotionRig.cs",
+      "category": "MOVEMENT",
+      "subTags": ["VR/XR"]
+    },
+    {
+      "path": "movement_vr/HandClimbAndArmSwing.cs",
+      "category": "MOVEMENT",
+      "subTags": ["VR/XR"]
+    },
+    {
+      "path": "movement_vr/OvrSnapTurnTeleport.cs",
+      "category": "MOVEMENT",
+      "subTags": ["VR/XR"]
+    },
+    {
+      "path": "multiplayer_p2p/LiteNetLibP2pManager.cs",
+      "category": "NETWORKING",
+      "subTags": ["P2P", "MULTIPLAYER"]
+    },
+    {
+      "path": "multiplayer_p2p/WebRtcPeerTransport.cs",
+      "category": "NETWORKING",
+      "subTags": ["P2P", "MULTIPLAYER"]
+    },
+    {
+      "path": "multiplayer_p2p/UdpHolePunchAndLanDiscovery.cs",
+      "category": "NETWORKING",
+      "subTags": ["P2P", "MULTIPLAYER"]
+    },
+    {
+      "path": "multiplayer_p2p/SteamEosP2pLobby.cs",
+      "category": "NETWORKING",
+      "subTags": ["P2P", "MULTIPLAYER"]
+    },
+    {
+      "path": "multiplayer_p2p/HostMigrationRelay.cs",
+      "category": "NETWORKING",
+      "subTags": ["P2P", "MULTIPLAYER"]
+    },
+    {
+      "path": "multiplayer_ui/MultiplayerLobbyUi.cs",
+      "category": "UI_MENUS",
+      "subTags": ["UI", "uGUI", "MULTIPLAYER", "UI+MULTIPLAYER"]
+    },
+    {
+      "path": "multiplayer_ui/ScoreboardAndPlayerListUi.cs",
+      "category": "UI_MENUS",
+      "subTags": ["UI", "uGUI", "MULTIPLAYER", "UI+MULTIPLAYER"]
+    },
+    {
+      "path": "multiplayer_ui/RoomCodeJoinPanel.cs",
+      "category": "UI_MENUS",
+      "subTags": ["UI", "uGUI", "MULTIPLAYER", "UI+MULTIPLAYER", "P2P"]
+    },
+    {
+      "path": "ui_ugui_uitoolkit/MainMenuCanvasUi.cs",
+      "category": "UI_MENUS",
+      "subTags": ["UI", "uGUI"]
+    },
+    {
+      "path": "ui_ugui_uitoolkit/UiToolkitSettingsDocument.cs",
+      "category": "UI_MENUS",
+      "subTags": ["UI", "UI Toolkit"]
+    },
+    {
+      "path": "ui_ugui_uitoolkit/VrWorldSpaceHud.cs",
+      "category": "UI_MENUS",
+      "subTags": ["UI", "XR UI", "uGUI", "VR/XR"]
+    },
+    {
+      "path": "ui_ugui_uitoolkit/DebugImguiOverlay.cs",
+      "category": "UI_MENUS",
+      "subTags": ["UI", "IMGUI"]
+    },
+    {
+      "path": "gameplay_modes/TagGameModeManager.cs",
+      "category": "GAMEPLAY",
+      "subTags": []
+    },
+    {
+      "path": "camera_audio_vfx/CameraAudioVfxRig.cs",
+      "category": "CAMERA_AUDIO_VFX",
+      "subTags": []
+    },
+    {
+      "path": "core_utilities/SaveAndPoolUtilities.cs",
+      "category": "CORE_GAME",
+      "subTags": []
+    }
+  ]
+}
