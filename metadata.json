@@ -1,6 +1,6 @@
 {
   "name": "ByteLab",
-  "description": "On-device Android reverse-engineering workbench (v0.0.1) with contextual malware/data-flow analysis, isolated process inspection sandbox, multi-backend decompilation, custom Kotlin syntax editor, and GitHub release auto-updater.",
+  "description": "On-device Android reverse-engineering workbench (v0.0.4) with polyglot native engines (Rust core, C++20 SIMD scanner, Zig ARM64/binary kernel), contextual malware/data-flow analysis, isolated sandbox, and multi-backend decompilation.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

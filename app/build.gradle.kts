@@ -27,8 +27,8 @@ android {
     applicationId = "com.aistudio.bytelab.kqrmzx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 3
-    versionName = "0.0.3"
+    versionCode = 4
+    versionName = "0.0.4"
 
     buildConfigField("String", "RELEASE_CERT_SHA256", "\"$escapedReleaseCertSha256\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -2,7 +2,7 @@
 ; Uses PrivilegesRequired=lowest for clean installation on standard Windows accounts and Winlator/Wine.
 
 #ifndef AppVersion
-  #define AppVersion "0.0.1"
+  #define AppVersion "0.0.4"
 #endif
 
 #ifndef AppImageDir
@@ -17,7 +17,9 @@
 AppId={{9B7C5E4D-6F34-4D28-9B4E-31D8B647A5E1}
 AppName=ByteLab
 AppVersion={#AppVersion}
-AppPublisher=ByteLab Contributors
+AppPublisher=LoafyHehe / ByteLab Contributors
+AppCopyright=Copyright (C) 2027 LoafyHehe
+LicenseFile=..\..\LICENSE
 DefaultDirName={localappdata}\Programs\ByteLab
 DefaultGroupName=ByteLab
 AllowNoIcons=yes

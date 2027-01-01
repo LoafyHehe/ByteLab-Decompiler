@@ -946,6 +946,17 @@ object CppDeobfuscator {
                     }
                     val header = if (fn.name.contains('(')) fn.name else "int64_t ${fn.name}(int64_t arg1, int64_t arg2)"
                     add("$header {")
+                    val declaredLocals = LinkedHashSet<String>()
+                    for (line in bodyLines.take(180)) {
+                        for (m in STACK_LOCAL_IDENT_REGEX.findAll(line)) {
+                            declaredLocals += m.value
+                            if (declaredLocals.size >= 12) break
+                        }
+                        if (declaredLocals.size >= 12) break
+                    }
+                    if (declaredLocals.isNotEmpty()) {
+                        add("    int64_t ${declaredLocals.joinToString(", ")}; // stack locals")
+                    }
                     bodyLines.take(180).forEach { add(it) }
                     add("}")
                 }
@@ -1782,6 +1793,8 @@ object CppDeobfuscator {
         "shl", "shr", "sal", "sar", "rol", "ror", "imul", "xadd", "cmpxchg"
     )
     private val JUMP_TABLE_DISP_REGEX = Regex("""\*4\+0x([0-9a-fA-F]+)\]""")
+    private val STACK_LOCAL_IDENT_REGEX = Regex("""\b(?:local|stack)_[A-Za-z0-9_]+\b""")
+    private val VTABLE_MEM_CALL_REGEX = Regex("""\[([a-z0-9_]+)(?:\s*\+\s*(0x[0-9a-fA-F]+|\d+))?\]""")
 
     /**
      * Truncates embedded inline `.text` jump-table data bytes that sit inside a `.pdata`
@@ -1804,11 +1817,26 @@ object CppDeobfuscator {
         return insns.takeWhile { it.rva < cut }.ifEmpty { insns }
     }
 
+    private fun isIdentChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
+
+    private fun containsIdentifierToken(haystack: String, token: String): Boolean {
+        if (token.isEmpty()) return false
+        var idx = haystack.indexOf(token)
+        while (idx >= 0) {
+            val leftOk = idx == 0 || !isIdentChar(haystack[idx - 1])
+            val end = idx + token.length
+            val rightOk = end == haystack.length || !isIdentChar(haystack[end])
+            if (leftOk && rightOk) return true
+            idx = haystack.indexOf(token, idx + 1)
+        }
+        return false
+    }
+
     private fun exprMentionsVar(e: Expr, name: String): Boolean = when (e) {
         is Expr.Var -> if (e.name == name) {
             true
         } else if (e.name.contains('*') || e.name.contains('+') || e.name.contains('-')) {
-            Regex("""\b${Regex.escape(name)}\b""").containsMatchIn(e.name)
+            containsIdentifierToken(e.name, name)
         } else {
             false
         }
@@ -1841,6 +1869,26 @@ object CppDeobfuscator {
             val h = resolvedHashes[tracked.u32]
             if (h != null) return "resolved_api_${h.substringBefore(' ')}"
             symLookup[tracked.value]?.let { return it }
+        }
+        // Recover C++ vtable virtual slot dispatch ONLY on memory-indirect calls like `call [rax+0x18]`
+        if (operands.contains('[') && operands.contains(']')) {
+            val m = VTABLE_MEM_CALL_REGEX.find(operands.lowercase(Locale.US))
+            if (m != null) {
+                val baseReg = normalizeVar(m.groupValues[1])
+                if (baseReg != "rip" && baseReg != "rsp" && baseReg != "rbp" && baseReg != "esp" && baseReg != "ebp") {
+                    val offToken = m.groupValues[2]
+                    val byteOffset = if (offToken.isEmpty()) 0L else (parseImm(offToken) ?: 0L)
+                    if (byteOffset >= 0L && byteOffset % 4L == 0L) {
+                        val slotIdx = (byteOffset / 8L).toInt()
+                        val vptrSource = env[baseReg]
+                        if (vptrSource is Expr.Mem) {
+                            val objExpr = formatStackSlotInner(vptrSource.addr) ?: vptrSource.addr
+                            return "((VTable*)($objExpr)->vptr)->slot_$slotIdx"
+                        }
+                        return "((VTable*)$baseReg)->slot_$slotIdx"
+                    }
+                }
+            }
         }
         return formatOperandName(operands)
     }

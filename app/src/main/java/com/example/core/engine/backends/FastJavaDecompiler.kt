@@ -23,6 +23,7 @@ import com.android.tools.smali.dexlib2.iface.value.EncodedValue
 import com.android.tools.smali.dexlib2.iface.value.StringEncodedValue
 import com.example.core.engine.DexBinaryParser
 import java.lang.reflect.Modifier
+import java.util.EnumMap
 import java.util.TreeSet
 
 /**
@@ -271,7 +272,7 @@ object FastJavaDecompiler {
             val curOffset = offsets[i]
             val instr = instrs[i]
             val op = instr.opcode
-            val opName = op.name.uppercase().replace('-', '_').replace('/', '_')
+            val opName = OPCODE_NORMALIZED_NAMES[op] ?: op.name.uppercase().replace('-', '_').replace('/', '_')
 
             // Restore pre-branch register state when entering a branch target after return/throw/goto
             val snap = snapshots[curOffset]
@@ -1050,4 +1051,9 @@ object FastJavaDecompiler {
 
     private const val MAX_NESTED_BLOCKS = 6
     private val PRIMITIVE_NUM_TYPES = setOf("B", "S", "C", "I", "J", "F", "D")
+    private val OPCODE_NORMALIZED_NAMES: EnumMap<Opcode, String> = EnumMap<Opcode, String>(Opcode::class.java).apply {
+        for (op in Opcode.entries) {
+            put(op, op.name.uppercase().replace('-', '_').replace('/', '_'))
+        }
+    }
 }

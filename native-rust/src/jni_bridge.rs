@@ -660,3 +660,93 @@ pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeScanY
         .unwrap_or_default();
     env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
+
+fn rust_classify_magic(b0: u8, b1: u8, b2: u8, b3: u8) -> u32 {
+    match (b0, b1, b2, b3) {
+        (0x64, 0x65, 0x78, 0x0A) => 1,
+        (0x7F, 0x45, 0x4C, 0x46) => 2,
+        (0x4D, 0x5A, _, _) => 3,
+        (0xCF, 0xFA, 0xED, 0xFE) => 4,
+        (0x50, 0x4B, 0x03, 0x04) => 5,
+        (0x47, 0x44, 0x50, 0x43) => 6,
+        (0x47, 0x44, 0x53, 0x43) => 7,
+        (0x52, 0x53, 0x52, 0x43) => 8,
+        (0x47, 0x53, 0x54, 0x32) => 9,
+        (0x00, 0x61, 0x73, 0x6D) => 10,
+        (0x1B, 0x4C, 0x75, 0x61) => 11,
+        (0x43, 0x57, 0x53, _) => 12,
+        (0x89, 0x50, 0x4E, 0x47) => 13,
+        (0x4F, 0x67, 0x67, 0x53) => 14,
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_core_nativecore_NativeBridge_nativeBenchmarkScan(
+    env: JNIEnv,
+    _class: JClass,
+    iterations: jni::sys::jlong,
+) -> jstring {
+    let iters = if iterations > 0 {
+        (iterations as u64).min(200_000_000)
+    } else {
+        16_000_000
+    };
+    let start = std::time::Instant::now();
+    let mut state: u32 = 0x1AB0_0004;
+    let mut checksum: u32 = 0;
+    let mut hits: u64 = 0;
+    let mut b0: u8 = 0;
+    let mut b1: u8 = 0;
+    let mut b2: u8 = 0;
+    let mut b3: u8 = 0;
+
+    for _ in 0..iters {
+        state = ((state as u64).wrapping_mul(1664525).wrapping_add(1013904223) & 0xFFFF_FFFF) as u32;
+        let byte_val = ((state >> 16) & 0xFF) as u8;
+        b0 = b1;
+        b1 = b2;
+        b2 = b3;
+        b3 = byte_val;
+        checksum = checksum.wrapping_add(byte_val as u32);
+        if rust_classify_magic(b0, b1, b2, b3) != 0 {
+            hits += 1;
+        }
+    }
+
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let sample_code = rust_classify_magic(0x47, 0x44, 0x50, 0x43);
+    let json = format!(
+        "{{\"engine\":\"rust\",\"abiVersion\":1,\"iterations\":{},\"checksum\":{},\"hits\":{},\"sampleCode\":{},\"elapsedMs\":{:.2}}}",
+        iters, checksum, hits, sample_code, elapsed_ms
+    );
+    env.new_string(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(test)]
+mod benchmark_tests {
+    use super::rust_classify_magic;
+
+    #[test]
+    fn rust_benchmark_logic_matches_reference_checksum() {
+        let mut state: u32 = 0x1AB0_0004;
+        let mut checksum: u32 = 0;
+        let mut hits: u64 = 0;
+        let (mut b0, mut b1, mut b2, mut b3) = (0u8, 0u8, 0u8, 0u8);
+        for _ in 0..16_000_000u64 {
+            state = ((state as u64).wrapping_mul(1664525).wrapping_add(1013904223) & 0xFFFF_FFFF) as u32;
+            let byte_val = ((state >> 16) & 0xFF) as u8;
+            b0 = b1;
+            b1 = b2;
+            b2 = b3;
+            b3 = byte_val;
+            checksum = checksum.wrapping_add(byte_val as u32);
+            if rust_classify_magic(b0, b1, b2, b3) != 0 {
+                hits += 1;
+            }
+        }
+        assert_eq!(checksum, 2_039_994_562);
+        assert_eq!(hits, 248);
+    }
+}
+

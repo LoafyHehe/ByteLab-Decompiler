@@ -108,6 +108,7 @@ import com.example.ui.components.NewYearConfettiOverlay
 import com.example.ui.components.observeSnowInteractions
 import com.example.ui.components.rememberSnowInteractionState
 import com.example.ui.screens.AiVoiceChatScreen
+import com.example.ui.screens.ByteLabPreloadScreen
 import com.example.ui.screens.CallGraphAndXrefScreen
 import com.example.ui.screens.CodeConsoleScreen
 import com.example.ui.screens.CodeInspectorScreen
@@ -249,6 +250,7 @@ private fun ByteLabRoot(
     val runtimeReport by viewModel.runtimeState.collectAsStateWithLifecycle()
     val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
+    val startupPreloadState by viewModel.startupPreloadState.collectAsStateWithLifecycle()
     val currentFolderPath by viewModel.currentFolderPath.collectAsStateWithLifecycle()
     val explorerFilter by viewModel.explorerFilter.collectAsStateWithLifecycle()
     val explorerNodes by viewModel.explorerNodes.collectAsStateWithLifecycle()
@@ -556,6 +558,14 @@ private fun ByteLabRoot(
             )
         }
     ) { innerPadding ->
+        if (!startupPreloadState.isReady) {
+            ByteLabPreloadScreen(
+                state = startupPreloadState,
+                onSkipPreload = { viewModel.skipStartupPreload() }
+            )
+            return@Scaffold
+        }
+
         val snowEnabled = uiConfig.isChristmasActive() && uiConfig.christmasSnowEnabled
         val snowState = rememberSnowInteractionState()
         val hapticFeedback = LocalHapticFeedback.current
@@ -1527,8 +1537,13 @@ private fun RuntimeInfoDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val activeEngines = buildList {
+                    if (report.nativeCoreLoaded) add("Rust")
+                    if (report.cppFastLoaded) add("C++20 SIMD")
+                    if (report.zigKernelLoaded) add("Zig")
+                }
                 Text(
-                    text = "Build: ${if (report.isDebugBuild) "Debug" else "Release"} • Native core: ${if (report.nativeCoreLoaded) "Loaded (Rust)" else "Kotlin fallback"}",
+                    text = "Build: ${if (report.isDebugBuild) "Debug" else "Release"} • Engines: ${if (activeEngines.isEmpty()) "Kotlin JVM fallback" else activeEngines.joinToString(", ")}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -1549,7 +1564,7 @@ private fun RuntimeInfoDialog(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Open-source MIT build: self-decompilation and anti-RE checks are disabled in ByteLab. Reusable examples live under extras/anti-re-toolkit/.",
+                    text = "Open-source GNU GPL v3 (2027) build: self-decompilation and anti-RE checks are disabled in ByteLab. Reusable examples live under extras/anti-re-toolkit/.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                 )

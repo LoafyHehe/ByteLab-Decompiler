@@ -70,7 +70,7 @@ fun DesktopProjectToolsAndRepackScreen(
     var regexIgnoreCase by remember { mutableStateOf(true) }
 
     var patchPath by remember { mutableStateOf("assets/bytelab_patch.txt") }
-    var patchContent by remember { mutableStateOf("patched_by=ByteLab_0.0.2") }
+    var patchContent by remember { mutableStateOf("patched_by=ByteLab_0.0.4") }
 
     LaunchedEffect(tabIndex, activeProjectName) {
         if (activeProjectName != null) {

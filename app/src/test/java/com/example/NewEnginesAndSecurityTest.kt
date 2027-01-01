@@ -485,8 +485,8 @@ class NewEnginesAndSecurityTest {
                 activeProjectName = "TestApp.apk",
                 activeScanRisk = "LOW (0 findings)",
                 privacyGrade = "Grade B (22/100)",
-                updateStatusSummary = "Up-to-date (v0.0.3)",
-                updateHistoryLines = listOf("v0.0.3 | Up to Date | verified=true"),
+                updateStatusSummary = "Up-to-date (v0.0.4)",
+                updateHistoryLines = listOf("v0.0.4 | Up to Date | verified=true"),
                 crashLogText = "Sample crash trace"
             ),
             context = ctx

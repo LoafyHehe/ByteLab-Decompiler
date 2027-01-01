@@ -59,7 +59,7 @@ object AndroidPdfReportWriter {
                 y += lineHeight
                 lineIdx++
             }
-            canvas.drawText("ByteLab v0.0.3 Report  •  Page $pageNum", marginX, pageH - 22f, footerPaint)
+            canvas.drawText("ByteLab v0.0.4 Report  •  Page $pageNum", marginX, pageH - 22f, footerPaint)
             doc.finishPage(page)
             pageNum++
             if (lineIdx >= wrapped.size) break

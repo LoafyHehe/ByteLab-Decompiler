@@ -2,6 +2,7 @@ package com.example.core.engine.backends
 
 import com.example.core.engine.BackendType
 import com.example.core.engine.DexClassSummary
+import com.example.core.engine.ElfCppLifter
 import com.example.core.engine.ElfInspection
 import com.example.core.engine.NodeKind
 import com.example.core.engine.ReconstructedNode
@@ -51,12 +52,12 @@ class NativeCppBackend(
         }
 
         val info = inspectElf(bytes)
+        val elfLift = if (info != null) ElfCppLifter.analyzeAndLift(bytes, maxFunctionsToLift = 18) else null
         val text = if (info == null) {
             "// Not a valid ELF binary or truncated before ELF header.\n// Path: ${node.rawArchivePath ?: node.virtualPath}"
         } else {
             buildString {
-                appendLine("// ByteLab NativeCppBackend — STRUCTURED ELF METADATA & SYMBOL REPORT")
-                appendLine("// Original C/C++ source bodies are NOT recoverable from stripped machine code.")
+                appendLine("// ByteLab NativeCppBackend — STRUCTURED ELF & C++ RECONSTRUCTION REPORT")
                 appendLine("// Library       : ${node.displayName}")
                 appendLine("// Archive Path  : ${node.rawArchivePath ?: node.virtualPath}")
                 appendLine("// Format        : ${info.elfClass} (${info.endianness}), ${info.fileType}")
@@ -83,14 +84,27 @@ class NativeCppBackend(
                 }
                 appendLine()
                 appendLine("// --- Exported Symbols (${info.exportedSymbols.size}) ---")
-                info.exportedSymbols.take(100).forEach { appendLine("//   EXP: $it") }
+                info.exportedSymbols.take(100).forEach { sym ->
+                    val dem = com.example.core.engine.pe.CppSymbolDemangler.demangle(sym)
+                    val note = if (dem.displayName != sym) "  -> ${dem.displayName}" else ""
+                    appendLine("//   EXP: $sym$note")
+                }
                 appendLine()
                 appendLine("// --- Imported Symbols (${info.importedSymbols.size}) ---")
-                info.importedSymbols.take(80).forEach { appendLine("//   IMP: $it") }
+                info.importedSymbols.take(80).forEach { sym ->
+                    val dem = com.example.core.engine.pe.CppSymbolDemangler.demangle(sym)
+                    val note = if (dem.displayName != sym) "  -> ${dem.displayName}" else ""
+                    appendLine("//   IMP: $sym$note")
+                }
                 if (info.sections.isNotEmpty()) {
                     appendLine()
                     appendLine("// --- Section Headers (${info.sections.size}) ---")
                     appendLine("//   ${info.sections.joinToString(", ")}")
+                }
+                if (elfLift != null && elfLift.ok && (elfLift.recoveredClasses.isNotEmpty() || elfLift.recoveredFunctions.isNotEmpty())) {
+                    appendLine()
+                    append(elfLift.renderCppSection(maxFunctions = 18).trimEnd())
+                    appendLine()
                 }
                 val disasm = com.example.core.engine.ElfDisassembler.disassembleBytes(bytes, maxInstructions = 220)
                 if (disasm.ok && disasm.listing.isNotBlank()) {
@@ -101,25 +115,29 @@ class NativeCppBackend(
             }
         }
 
+        val hasLiftedCpp = elfLift?.ok == true && (elfLift.recoveredFunctions.isNotEmpty() || elfLift.recoveredClasses.isNotEmpty())
         return ReconstructionOutput(
             backend = type,
-            title = "${node.displayName}.elf.h",
+            title = "${node.displayName}.elf.cpp",
             virtualPath = node.virtualPath,
             content = text,
-            provenance = SourceProvenance.GENERATED_APPROXIMATION,
+            provenance = if (hasLiftedCpp) SourceProvenance.DECOMPILED_REPRESENTATION else SourceProvenance.GENERATED_APPROXIMATION,
             confidence = when {
                 info == null -> 0.25f
-                info.isStructuredParse -> 0.94f
+                hasLiftedCpp && info.isStructuredParse -> 0.94f
+                info.isStructuredParse -> 0.90f
                 else -> 0.78f
             },
-            metadataNotes = listOf(
+            metadataNotes = buildList {
                 if (info?.isStructuredParse == true) {
-                    "Parsed ELF headers, section table, DT_NEEDED dynamic entries, and .dynsym symbols."
+                    add("Parsed ELF headers, section table, DT_NEEDED dynamic entries, and .dynsym symbols.")
                 } else {
-                    "Section table unavailable/truncated; fell back to bounds-checked header & token scan."
-                },
-                "Original C/C++ implementation bodies are not fabricated from native machine code."
-            ),
+                    add("Section table unavailable/truncated; fell back to bounds-checked header & token scan.")
+                }
+                if (elfLift?.ok == true) {
+                    add("Lifted ${elfLift.recoveredFunctions.size} native functions (${elfLift.recoveredClasses.size} RTTI vtable classes, ${elfLift.rodataStringCount} .rodata strings).")
+                }
+            },
             availableBackends = listOf(BackendType.NATIVE_CPP, BackendType.RAW_INFO),
             durationMs = System.currentTimeMillis() - startMs,
             peakDeltaKb = (ResourceManager.measureUsedHeapKb() - beforeKb).coerceAtLeast(0L),
@@ -279,7 +297,7 @@ class NativeCppBackend(
 
         // Bounded fallback when section table lies beyond the 2 MB slice or is stripped
         val tokens = extractPrintableStrings(bytes, minLen = 5, maxTokens = 4000)
-        val needed = tokens.filter { it.matches(Regex("""[A-Za-z0-9._+-]+\.so(\.\d+)*""")) }.distinct().take(40)
+        val needed = tokens.filter { it.matches(SO_LIB_NAME_REGEX) }.distinct().take(40)
         val jni = tokens.filter { it == "JNI_OnLoad" || it == "JNI_OnUnload" || it.startsWith("Java_") }.distinct().take(80)
         val exported = tokens.filter { it.startsWith("_Z") || it.startsWith("Java_") || it.contains("JNI_") || it.startsWith("il2cpp_") || it.startsWith("Dart_") }.distinct().take(150)
         val knownSec = tokens.filter { it in setOf(".text", ".rodata", ".data", ".bss", ".dynsym", ".dynstr", ".dynamic", ".debug_info", ".symtab") }.distinct()
@@ -345,5 +363,6 @@ class NativeCppBackend(
         private const val SHT_DYNAMIC = 6
         private const val SHT_DYNSYM = 11
         private const val MAX_ELF_READ_BYTES = 2 * 1024 * 1024 // 2 MB cap keeps low-memory safety while fitting full section tables
+        private val SO_LIB_NAME_REGEX = Regex("""[A-Za-z0-9._+-]+\.so(\.\d+)*""")
     }
 }

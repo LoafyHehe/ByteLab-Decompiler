@@ -777,7 +777,7 @@ class ProjectStructureReconstructor(
             )
             for (t in ins.types.take(MAX_DOTNET_TYPES)) {
                 val nsPath = if (t.namespace.isBlank()) "Global" else t.namespace
-                val safeSimple = t.name.replace(Regex("""[<>`:/*?\\]"""), "_")
+                val safeSimple = t.name.replace(DOTNET_BAD_CHARS_REGEX, "_")
                 val vPath = "$rootFolder/$nsPath/$safeSimple.${dialect.extension}"
                 addFile(
                     ReconstructedNode(
@@ -844,7 +844,7 @@ class ProjectStructureReconstructor(
                         .distinct()
                         .take(80)
                         .forEach { pkg ->
-                            val cleanPkg = pkg.replace(Regex("""[^A-Za-z0-9_./-]"""), "_")
+                            val cleanPkg = pkg.replace(SAFE_PATH_SEGMENT_REGEX, "_")
                             val vPath = "Go Packages/$cleanPkg/package.go"
                             addFile(
                                 ReconstructedNode(
@@ -882,7 +882,7 @@ class ProjectStructureReconstructor(
                         )
                     )
                     peIn.rustAnalysis.crates.take(80).forEach { crateName ->
-                        val safe = crateName.replace(Regex("""[^A-Za-z0-9_.-]"""), "_")
+                        val safe = crateName.replace(SAFE_DOT_IDENT_REGEX, "_")
                         val vPath = "Rust Crates/$safe/lib.rs"
                         addFile(
                             ReconstructedNode(
@@ -937,7 +937,7 @@ class ProjectStructureReconstructor(
                         )
                     )
                     peIn.rttiClasses.take(60).forEach { rtti ->
-                        val safe = rtti.className.replace("::", "/").replace(Regex("""[^A-Za-z0-9_./-]"""), "_")
+                        val safe = rtti.className.replace("::", "/").replace(SAFE_PATH_SEGMENT_REGEX, "_")
                         val vPath = "C_C++ Recovered/Classes/$safe.hpp"
                         addFile(
                             ReconstructedNode(
@@ -985,7 +985,7 @@ class ProjectStructureReconstructor(
             res.abcScripts.forEach { abc ->
                 val fq = if (abc.packageName.isBlank()) abc.className else "${abc.packageName}.${abc.className}"
                 val safePkg = abc.packageName.replace('.', '/').ifBlank { "default" }
-                val safeCls = abc.className.replace(Regex("""[^A-Za-z0-9_$-]"""), "_")
+                val safeCls = abc.className.replace(SAFE_SYMBOL_CHARS_REGEX, "_")
                 val vPath = "Flash (SWF)/Scripts/$safePkg/$safeCls.as"
                 addFile(
                     ReconstructedNode(
@@ -1005,7 +1005,7 @@ class ProjectStructureReconstructor(
                 )
             }
             res.as12Scripts.forEach { (name, code) ->
-                val safeName = name.replace(Regex("""[^A-Za-z0-9_.-]"""), "_")
+                val safeName = name.replace(SAFE_DOT_IDENT_REGEX, "_")
                 val vPath = "Flash (SWF)/Scripts/$safeName.as"
                 addFile(
                     ReconstructedNode(
@@ -1171,7 +1171,7 @@ class ProjectStructureReconstructor(
                 )
             }
             for (objcCls in machO.objcClasses.take(250)) {
-                val safeName = objcCls.replace(Regex("""[^A-Za-z0-9_.$]"""), "_")
+                val safeName = objcCls.replace(IOS_SAFE_CHARS_REGEX, "_")
                 val vPath = "iOS Classes (ObjC)/$safeName.h"
                 addFile(
                     ReconstructedNode(
@@ -1195,7 +1195,7 @@ class ProjectStructureReconstructor(
                 .distinct()
                 .take(200)
             for (swiftCls in swiftTypeNames) {
-                val safeName = swiftCls.replace(Regex("""[^A-Za-z0-9_.$]"""), "_")
+                val safeName = swiftCls.replace(IOS_SAFE_CHARS_REGEX, "_")
                 val vPath = "iOS Modules (Swift)/$safeName.swift"
                 addFile(
                     ReconstructedNode(
@@ -1353,6 +1353,12 @@ class ProjectStructureReconstructor(
     companion object {
         private const val MAX_TREE_CLASSES = 6_000
         private const val MAX_DOTNET_TYPES = 2_500
+
+        private val DOTNET_BAD_CHARS_REGEX = Regex("""[<>`:/*?\\]""")
+        private val SAFE_PATH_SEGMENT_REGEX = Regex("""[^A-Za-z0-9_./-]""")
+        private val SAFE_DOT_IDENT_REGEX = Regex("""[^A-Za-z0-9_.-]""")
+        private val SAFE_SYMBOL_CHARS_REGEX = Regex("""[^A-Za-z0-9_$-]""")
+        private val IOS_SAFE_CHARS_REGEX = Regex("""[^A-Za-z0-9_.$]""")
 
         /**
          * Returns true when every package segment is 1-2 characters (e.g., `a`, `ax.bd`, `k9`),

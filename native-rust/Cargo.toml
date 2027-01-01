@@ -1,6 +1,6 @@
 [package]
 name = "bytelab_core"
-version = "1.0.0"
+version = "0.0.4"
 edition = "2021"
 description = "Bounded-memory native Rust binary inspection, integrity, and sentinel core for ByteLab."
 

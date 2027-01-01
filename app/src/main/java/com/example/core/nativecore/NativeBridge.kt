@@ -130,6 +130,9 @@ object NativeBridge {
     @JvmStatic
     external fun nativeScanYaraLite(path: String, hexPattern: String): String?
 
+    @JvmStatic
+    external fun nativeBenchmarkScan(iterations: Long): String?
+
     fun scanFileForSentinel(path: String, marker: String): Boolean? = invokeNative("sentinel") {
         nativeScanFileForSentinel(path, marker)
     }
@@ -292,6 +295,16 @@ object NativeBridge {
         invokeNative("yara_lite") {
             nativeScanYaraLite(path, hexPattern)?.takeIf { it.isNotBlank() }
         }
+
+    fun runScanBenchmark(iterations: Long = 16_000_000L): NativeScanBenchResult? {
+        val raw = invokeNative("bench_scan") {
+            nativeBenchmarkScan(iterations)?.takeIf { it.isNotBlank() }
+        } ?: return null
+        return runCatching {
+            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                .decodeFromString<NativeScanBenchResult>(raw)
+        }.getOrNull()
+    }
 
     /**
      * Returns names of operations that genuinely executed through JNI in this session.

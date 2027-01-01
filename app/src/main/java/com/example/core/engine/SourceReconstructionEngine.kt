@@ -4,6 +4,9 @@ import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -95,7 +98,7 @@ class SourceReconstructionEngine(
         val ctx = requireNotNull(context) { "Android context required for URI streaming." }
         val projectId = UUID.randomUUID().toString().take(12)
         val projectDir = File(workspaceRoot, projectId).apply { mkdirs() }
-        val safeName = displayName.replace(Regex("""[^A-Za-z0-9._-]"""), "_").ifBlank { "archive.apk" }
+        val safeName = displayName.replace(SAFE_FILE_NAME_REGEX, "_").ifBlank { "archive.apk" }
         val targetFile = File(projectDir, safeName)
         val jobContext = currentCoroutineContext()
 
@@ -309,7 +312,7 @@ class SourceReconstructionEngine(
                                 val mfRead = archiveReader.readEntryBounded(nestedApk, "AndroidManifest.xml", 128 * 1024)
                                 manifestInfo = AxmlDecoder.extractManifestSummary(AxmlDecoder.decode(mfRead.bytes))
                             }
-                            subEntries.filter { !it.isDirectory && it.path.matches(Regex("""^classes\d*\.dex$""")) }
+                            subEntries.filter { !it.isDirectory && it.path.matches(CLASSES_DEX_REGEX) }
                                 .take(8)
                                 .forEach { subDex ->
                                     val dexKey = "${nestedApk.name}_${subDex.path}"
@@ -383,35 +386,46 @@ class SourceReconstructionEngine(
                             writer.write("// ByteLab Pre-Loaded Java Sources\n")
                             writer.write("// Project: $displayName ($projectId)\n\n")
 
-                            fun emitClass(classDef: com.android.tools.smali.dexlib2.iface.ClassDef) {
-                                val clsSummary = pendingByDesc.remove(classDef.type) ?: return
-                                val javaSource = com.example.core.engine.backends.FastJavaDecompiler.decompileClass(classDef, clsSummary.binaryName)
-                                writer.write("// ======================================================================\n")
-                                writer.write("// CLASS: ${clsSummary.binaryName}\n")
-                                writer.write("// ======================================================================\n")
-                                writer.write(javaSource)
-                                writer.write("\n\n")
+                            val pendingChunk = ArrayList<Pair<com.android.tools.smali.dexlib2.iface.ClassDef, DexClassSummary>>(24)
 
-                                val cleanPkg = if (clsSummary.packageName == "(default)") "" else clsSummary.packageName.replace('.', '/')
-                                val pkgDir = if (cleanPkg.isEmpty()) {
-                                    sourcesDir
-                                } else {
-                                    val dir = File(sourcesDir, cleanPkg)
-                                    if (createdDirs.add(cleanPkg)) dir.mkdirs()
-                                    dir
-                                }
-                                val sourceFile = File(pkgDir, "${clsSummary.simpleName}.java")
-                                java.io.FileOutputStream(sourceFile).use { fos ->
-                                    fos.write(javaSource.toByteArray(Charsets.UTF_8))
-                                }
+                            fun flushPreloadChunk() {
+                                if (pendingChunk.isEmpty()) return
+                                val batch = pendingChunk.toList()
+                                pendingChunk.clear()
+                                val rendered = batch.parallelStream().map { (classDef, clsSummary) ->
+                                    clsSummary to com.example.core.engine.backends.FastJavaDecompiler.decompileClass(
+                                        classDef,
+                                        clsSummary.binaryName
+                                    )
+                                }.collect(java.util.stream.Collectors.toList())
+                                for ((clsSummary, javaSource) in rendered) {
+                                    writer.write("// ======================================================================\n")
+                                    writer.write("// CLASS: ${clsSummary.binaryName}\n")
+                                    writer.write("// ======================================================================\n")
+                                    writer.write(javaSource)
+                                    writer.write("\n\n")
 
-                                streamedCount++
-                                if (streamedCount % 250 == 0 || streamedCount == totalToStream) {
-                                    val now = System.currentTimeMillis()
-                                    if (now - lastProgressMs >= 150L || streamedCount == totalToStream) {
-                                        lastProgressMs = now
-                                        val pct = 0.52f + 0.08f * (streamedCount.toFloat() / totalToStream.coerceAtLeast(1))
-                                        onProgress(AnalysisProgress.Working("Pre-loading Sources", "Streamed $streamedCount/$totalToStream Java classes…", pct.coerceAtMost(0.60f)))
+                                    val cleanPkg = if (clsSummary.packageName == "(default)") "" else clsSummary.packageName.replace('.', '/')
+                                    val pkgDir = if (cleanPkg.isEmpty()) {
+                                        sourcesDir
+                                    } else {
+                                        val dir = File(sourcesDir, cleanPkg)
+                                        if (createdDirs.add(cleanPkg)) dir.mkdirs()
+                                        dir
+                                    }
+                                    val sourceFile = File(pkgDir, "${clsSummary.simpleName}.java")
+                                    java.io.BufferedOutputStream(java.io.FileOutputStream(sourceFile), 16 * 1024).use { bos ->
+                                        bos.write(javaSource.toByteArray(Charsets.UTF_8))
+                                    }
+
+                                    streamedCount++
+                                    if (streamedCount % 250 == 0 || streamedCount == totalToStream) {
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastProgressMs >= 150L || streamedCount == totalToStream) {
+                                            lastProgressMs = now
+                                            val pct = 0.52f + 0.08f * (streamedCount.toFloat() / totalToStream.coerceAtLeast(1))
+                                            onProgress(AnalysisProgress.Working("Pre-loading Sources", "Streamed $streamedCount/$totalToStream Java classes…", pct.coerceAtMost(0.60f)))
+                                        }
                                     }
                                 }
                             }
@@ -421,7 +435,11 @@ class SourceReconstructionEngine(
                                 jobContext.ensureActive()
                                 dexParser.forEachMatchingClass(dexFile, descSet) { classDef ->
                                     jobContext.ensureActive()
-                                    emitClass(classDef)
+                                    val clsSummary = pendingByDesc.remove(classDef.type) ?: return@forEachMatchingClass
+                                    pendingChunk.add(classDef to clsSummary)
+                                    if (pendingChunk.size >= 24) {
+                                        flushPreloadChunk()
+                                    }
                                 }
                             }
 
@@ -433,10 +451,15 @@ class SourceReconstructionEngine(
                                     val remaining = pendingByDesc.keys.toHashSet()
                                     dexParser.forEachMatchingClass(dexFile, remaining) { classDef ->
                                         jobContext.ensureActive()
-                                        emitClass(classDef)
+                                        val clsSummary = pendingByDesc.remove(classDef.type) ?: return@forEachMatchingClass
+                                        pendingChunk.add(classDef to clsSummary)
+                                        if (pendingChunk.size >= 24) {
+                                            flushPreloadChunk()
+                                        }
                                     }
                                 }
                             }
+                            flushPreloadChunk()
                         }
                     }.onFailure { err ->
                         diagnostics.add("Source pre-load warning: ${err.message ?: err::class.simpleName}")
@@ -651,6 +674,77 @@ class SourceReconstructionEngine(
                     }
                 }
 
+                // Index native ELF (.so) C++ RTTI classes & lifted functions via ElfCppLifter
+                val elfCandidates: List<String> = when {
+                    !isZip && (lowerName.endsWith(".so") || lowerName.endsWith(".elf") ||
+                        runCatching {
+                            localFile.inputStream().use { inp ->
+                                val hdr = ByteArray(4)
+                                inp.read(hdr) == 4 && hdr[0] == 0x7F.toByte() &&
+                                    hdr[1] == 'E'.code.toByte() && hdr[2] == 'L'.code.toByte() && hdr[3] == 'F'.code.toByte()
+                            }
+                        }.getOrDefault(false)) -> listOf(localFile.name)
+                    isZip && signals.nativeLibs.isNotEmpty() ->
+                        signals.nativeLibs
+                            .filterNot { p ->
+                                val low = p.path.lowercase()
+                                low.contains("libflutter.so") || low.contains("libunity.so") ||
+                                    low.contains("libhermes.so") || low.contains("libjsc.so")
+                            }
+                            .take(6)
+                            .map { it.path }
+                    else -> emptyList()
+                }
+                for (elfPath in elfCandidates) {
+                    runCatching {
+                        val elfBytes = if (isZip) {
+                            archiveReader.readEntryBounded(localFile, elfPath, 2 * 1024 * 1024).bytes
+                        } else {
+                            localFile.inputStream().use { it.readNBytes(2 * 1024 * 1024) }
+                        }
+                        val lift = ElfCppLifter.analyzeAndLift(elfBytes, maxFunctionsToLift = 36)
+                        if (lift.ok) {
+                            val rel = elfPath.removePrefix("lib/")
+                            val vPath = if (isZip) "Native Libraries/$rel" else elfPath
+                            lift.recoveredClasses.take(60).forEach { cls ->
+                                if (platformSymbols.size < 2500) {
+                                    platformSymbols.add(
+                                        PlatformSymbolHint(
+                                            name = cls.className.substringAfterLast("::"),
+                                            qualifiedName = cls.className,
+                                            kind = "CPP_CLASS",
+                                            virtualPath = vPath,
+                                            sourcePath = elfPath,
+                                            provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                                            tags = "elf cpp rtti vtable ${lift.arch} $elfPath"
+                                        )
+                                    )
+                                }
+                            }
+                            lift.recoveredFunctions.take(80).forEach { fn ->
+                                if (platformSymbols.size < 2500) {
+                                    val shortName = fn.displayName.substringBefore('(').substringAfterLast("::")
+                                    platformSymbols.add(
+                                        PlatformSymbolHint(
+                                            name = shortName,
+                                            qualifiedName = fn.displayName,
+                                            kind = "CPP_FUNC",
+                                            virtualPath = vPath,
+                                            sourcePath = elfPath,
+                                            provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
+                                            tags = "elf cpp native ${lift.arch} $elfPath"
+                                        )
+                                    )
+                                }
+                                for (s in fn.resolvedStrings) {
+                                    if (stringSamples.size >= 450) break
+                                    if (s !in stringSamples) stringSamples.add(s)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Inspect .NET (C#/F#/VB) DLL/EXE & Native Windows PE (Go/Rust/C++) binaries
                 val dotNetAssemblies = ArrayList<ProjectStructureReconstructor.DotNetAssemblyTreeInput>()
                 val nativePeInputs = ArrayList<ProjectStructureReconstructor.NativePeTreeInput>()
@@ -787,7 +881,7 @@ class SourceReconstructionEngine(
                     }
                     asm.inspection.types.take(500).forEach { t ->
                         val nsPath = if (t.namespace.isBlank()) "Global" else t.namespace
-                        val safeSimple = t.name.replace(Regex("""[<>`:/*?\\]"""), "_")
+                        val safeSimple = t.name.replace(DOTNET_BAD_CHARS_REGEX, "_")
                         val vPath = "$rootFolder/$nsPath/$safeSimple.${dialect.extension}"
                         platformSymbols.add(
                             PlatformSymbolHint(
@@ -822,7 +916,7 @@ class SourceReconstructionEngine(
                 swfInputs.forEach { swf ->
                     swf.parseResult.abcScripts.take(250).forEach { abc ->
                         val safePkg = abc.packageName.replace('.', '/').ifBlank { "default" }
-                        val safeCls = abc.className.replace(Regex("""[^A-Za-z0-9_$-]"""), "_")
+                        val safeCls = abc.className.replace(SAFE_SYMBOL_CHARS_REGEX, "_")
                         platformSymbols.add(
                             PlatformSymbolHint(
                                 name = abc.className,
@@ -899,7 +993,7 @@ class SourceReconstructionEngine(
                 // Index iOS ObjC & Swift symbols into FTS4 hints
                 iosInput?.machO?.let { m ->
                     m.objcClasses.take(250).forEach { cls ->
-                        val safeName = cls.replace(Regex("""[^A-Za-z0-9_.$]"""), "_")
+                        val safeName = cls.replace(IOS_SAFE_CHARS_REGEX, "_")
                         platformSymbols.add(
                             PlatformSymbolHint(
                                 name = cls,
@@ -914,7 +1008,7 @@ class SourceReconstructionEngine(
                     }
                     m.swiftSymbols.take(250).forEach { sym ->
                         val short = sym.substringBefore("  [").substringAfterLast('.').ifBlank { sym }
-                        val mod = sym.substringBefore("  [").substringBefore('.').replace(Regex("""[^A-Za-z0-9_.$]"""), "_")
+                        val mod = sym.substringBefore("  [").substringBefore('.').replace(IOS_SAFE_CHARS_REGEX, "_")
                         platformSymbols.add(
                             PlatformSymbolHint(
                                 name = short,
@@ -1229,5 +1323,11 @@ class SourceReconstructionEngine(
         private const val MAX_FW_CLASSES_RETAINED = 300
         private const val MAX_MEMBER_HINTS_PER_DEX = 700
         private const val MAX_TOTAL_MEMBER_HINTS = 3_500
+
+        private val SAFE_FILE_NAME_REGEX = Regex("""[^A-Za-z0-9._-]""")
+        private val CLASSES_DEX_REGEX = Regex("""^classes\d*\.dex$""")
+        private val DOTNET_BAD_CHARS_REGEX = Regex("""[<>`:/*?\\]""")
+        private val SAFE_SYMBOL_CHARS_REGEX = Regex("""[^A-Za-z0-9_$-]""")
+        private val IOS_SAFE_CHARS_REGEX = Regex("""[^A-Za-z0-9_.$]""")
     }
 }

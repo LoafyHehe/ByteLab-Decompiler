@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Code
@@ -531,78 +532,172 @@ fun ExplorerScreen(
             return
         }
 
-        // CX Breadcrumb strip + confidence pill
+        // Project Archive Overview & Confidence Strip
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = activeProject.primaryLanguage.ifBlank { "Archive" },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Text(
+                    text = buildString {
+                        append(formatBytes(activeProject.fileSizeBytes, fileSizeUnit))
+                        append(" • ")
+                        append("${activeProject.classCount} cls")
+                        if (activeProject.nativeLibCount > 0) {
+                            append(" • ${activeProject.nativeLibCount} native")
+                        }
+                        append(" • ${visibleNodes.size} shown")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = "${(activeProject.overallConfidence * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // Modern M3 Pill Breadcrumb Strip + Quick Parent Up Button
+        val canGoUp = viewingObfuscatedGroup || (currentFolderPath.isNotEmpty() && activeFilter == ExplorerFilter.ALL)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (canGoUp) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onNavigateUp() }
+                        .testTag("explorer_up_button")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowUpward,
+                            contentDescription = "Parent folder",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Home,
+                ExplorerCrumbChip(
+                    label = null,
+                    icon = Icons.Rounded.Home,
                     contentDescription = "Home",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(20.dp)
-                        .clickable { onBackHome() }
+                    highlighted = false,
+                    onClick = { onBackHome() }
                 )
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
-                Icon(
-                    imageVector = Icons.Rounded.Memory,
+                ExplorerCrumbChip(
+                    label = "Root",
+                    icon = Icons.Rounded.Memory,
                     contentDescription = "Root",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(18.dp)
-                        .clickable { onFilterSelected(ExplorerFilter.ALL) }
+                    highlighted = activeFilter == ExplorerFilter.ALL && currentFolderPath.isEmpty() && !viewingObfuscatedGroup,
+                    onClick = { onFilterSelected(ExplorerFilter.ALL) }
                 )
                 if (activeFilter != ExplorerFilter.ALL) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Text(
-                        text = activeFilter.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary
+                    ExplorerCrumbChip(
+                        label = activeFilter.label,
+                        highlighted = true,
+                        onClick = {}
                     )
                 } else if (currentFolderPath.isNotEmpty()) {
                     val parts = currentFolderPath.split('/').filter { it.isNotEmpty() }
+                    val showCollapsed = parts.size > 3
                     var acc = ""
-                    parts.forEach { part ->
+                    parts.forEachIndexed { idx, part ->
                         acc = if (acc.isEmpty()) part else "$acc/$part"
                         val target = acc
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = part,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clickable { onFolderClick(target) }
-                        )
+                        val visiblePart = !showCollapsed || idx == 0 || idx >= parts.size - 2
+                        if (showCollapsed && idx == 1) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                        if (visiblePart) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            ExplorerCrumbChip(
+                                label = part,
+                                highlighted = !viewingObfuscatedGroup && idx == parts.lastIndex,
+                                onClick = { onFolderClick(target) }
+                            )
+                        }
                     }
                 }
                 if (viewingObfuscatedGroup) {
@@ -610,43 +705,18 @@ fun ExplorerScreen(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Text(
-                        text = "Obfuscated",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SignalAmber
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = MaterialTheme.colorScheme.background,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.onSurfaceVariant)
-                    )
-                    Text(
-                        text = "${(activeProject.overallConfidence * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                    ExplorerCrumbChip(
+                        label = "Obfuscated",
+                        highlighted = true,
+                        highlightColor = SignalAmber,
+                        onClick = {}
                     )
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         // Inline quick filter bar + 1-tap Deep Search jump
         Row(
@@ -860,9 +930,9 @@ fun ExplorerScreen(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(10.dp),
+                        contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(visibleNodes, key = { it.virtualPath }) { node ->
                             ExplorerGridTile(
@@ -878,7 +948,11 @@ fun ExplorerScreen(
                     }
                 }
                 else -> {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         items(visibleNodes, key = { it.virtualPath }) { node ->
                             val ts = remember(node.virtualPath, entryTimestampsMs) {
                                 ExplorerOrganizer.timestampFor(node, entryTimestampsMs)
@@ -897,6 +971,53 @@ fun ExplorerScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExplorerCrumbChip(
+    label: String?,
+    icon: ImageVector? = null,
+    contentDescription: String? = null,
+    highlighted: Boolean,
+    highlightColor: Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (highlighted) highlightColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            0.6.dp,
+            if (highlighted) highlightColor.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = if (highlighted) highlightColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            if (label != null) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+                    color = if (highlighted) highlightColor else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
             }
         }
     }
@@ -986,16 +1107,20 @@ private fun ExplorerNodeRow(
         if (entryTimestampMs > 0L) SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(entryTimestampMs)) else null
     }
 
-    Column(
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .fillMaxWidth()
             .testTag(if (isObfGroup) "node_row_obfuscated_group" else "node_row_${node.displayName}")
-            .bounceClick(pressedScale = 0.96f, onClick = onClick)
+            .clip(RoundedCornerShape(12.dp))
+            .bounceClick(pressedScale = 0.97f, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (node.kind == NodeKind.FOLDER) {
@@ -1023,15 +1148,19 @@ private fun ExplorerNodeRow(
                 }
             } else {
                 val (icon, rawTint) = nodeIconAndTint(node)
+                val badgeTint = rawTint ?: MaterialTheme.colorScheme.onSurfaceVariant
                 Box(
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(badgeTint.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = node.kind.label,
-                        tint = rawTint ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(30.dp)
+                        tint = badgeTint,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
@@ -1041,12 +1170,12 @@ private fun ExplorerNodeRow(
                     text = node.displayName,
                     style = MaterialTheme.typography.titleMedium,
                     fontSize = 15.sp,
-                    fontWeight = if (isObfGroup) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = if (isObfGroup || node.kind == NodeKind.FOLDER) FontWeight.SemiBold else FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(1.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 val subtitle = if (node.kind == NodeKind.FOLDER) {
                     node.summary.ifBlank { "Directory" }
                 } else {
@@ -1071,26 +1200,39 @@ private fun ExplorerNodeRow(
                     Text(
                         text = node.parentPath,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
             if (node.kind != NodeKind.FOLDER) {
-                Box(
-                    modifier = Modifier
-                        .padding(end = 8.dp)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(provColor)
-                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = provColor.copy(alpha = 0.14f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(provColor)
+                        )
+                        Text(
+                            text = node.provenance.shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = provColor
+                        )
+                    }
+                }
             }
         }
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant,
-            modifier = Modifier.padding(start = 68.dp)
-        )
     }
 }
 
@@ -1102,66 +1244,79 @@ private fun ExplorerGridTile(
     modifier: Modifier = Modifier
 ) {
     val isObfGroup = ExplorerOrganizer.isObfuscatedGroupVirtualPath(node.virtualPath)
-    Column(
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .testTag(if (isObfGroup) "node_grid_obfuscated_group" else "node_grid_${node.displayName}")
-            .bounceClick(pressedScale = 0.92f, onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .bounceClick(pressedScale = 0.93f, onClick = onClick)
     ) {
-        if (node.kind == NodeKind.FOLDER) {
-            if (isObfGroup) {
-                Surface(
-                    modifier = Modifier.size(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = SignalAmber.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.4f))
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.FolderZip,
-                            contentDescription = "Obfuscated packages group",
-                            tint = SignalAmber,
-                            modifier = Modifier.size(28.dp)
-                        )
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (node.kind == NodeKind.FOLDER) {
+                if (isObfGroup) {
+                    Surface(
+                        modifier = Modifier.size(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = SignalAmber.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, SignalAmber.copy(alpha = 0.4f))
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderZip,
+                                contentDescription = "Obfuscated packages group",
+                                tint = SignalAmber,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                     }
+                } else {
+                    CxFolderIcon(
+                        glyph = folderGlyphFor(node.displayName),
+                        iconSize = 48.dp
+                    )
                 }
             } else {
-                CxFolderIcon(
-                    glyph = folderGlyphFor(node.displayName),
-                    iconSize = 48.dp
-                )
+                val (icon, rawTint) = nodeIconAndTint(node)
+                val badgeTint = rawTint ?: CxTileCobalt
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(badgeTint.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = node.kind.label,
+                        tint = badgeTint,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
-        } else {
-            val (icon, rawTint) = nodeIconAndTint(node)
-            Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = node.kind.label,
-                    tint = rawTint ?: CxTileCobalt,
-                    modifier = Modifier.size(34.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = node.displayName,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-        if (node.kind != NodeKind.FOLDER) {
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = formatBytes(node.sizeBytes, fileSizeUnit),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                text = node.displayName,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
             )
+            if (node.kind != NodeKind.FOLDER) {
+                Text(
+                    text = formatBytes(node.sizeBytes, fileSizeUnit),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

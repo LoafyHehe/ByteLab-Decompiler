@@ -136,7 +136,7 @@ fun DesktopSettingsScreen(
             title = { Text("Credits & Open-Source Licenses") },
             text = {
                 Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("ByteLab Desktop Workbench — MIT License", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                    Text("ByteLab Desktop Workbench — GNU GPL v3 (2027)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                     Text("Repository: ${DesktopGitHubUpdater.REPO_URL}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     Text(
                         "• JetBrains Compose Multiplatform & Material 3 (Apache 2.0)\n" +

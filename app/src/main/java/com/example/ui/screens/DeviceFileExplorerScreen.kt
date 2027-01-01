@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -406,7 +407,8 @@ fun DeviceFileExplorerScreen(
     ) {
         if (isSelecting) {
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                tonalElevation = 4.dp,
                 modifier = Modifier.fillMaxWidth().height(56.dp)
             ) {
                 Row(
@@ -414,12 +416,17 @@ fun DeviceFileExplorerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { onClearSelection?.invoke() }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel selection")
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Cancel selection",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
                     }
                     Text(
                         text = "${state.selectedIds.size} selected",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = { onSelectAll?.invoke() }) {
@@ -798,79 +805,165 @@ fun DeviceFileExplorerScreen(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        // Breadcrumb bar
+        // Modern M3 Pill Breadcrumb Bar + Parent Up Action + Item Count Pill
+        val crumbs = state.listing.breadcrumbs
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (crumbs.size > 1) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onNavigateUp() }
+                        .testTag("device_up_button")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowUpward,
+                            contentDescription = "Parent folder",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Home,
+                DeviceCrumbChip(
+                    label = null,
+                    icon = Icons.Rounded.Home,
                     contentDescription = "Home",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(20.dp)
-                        .clickable { onBackHome() }
+                    highlighted = crumbs.isEmpty(),
+                    onClick = { onBackHome() }
                 )
-                state.listing.breadcrumbs.forEach { (label, key) ->
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clickable { onBreadcrumbClick(key) }
-                    )
+                val collapseCrumbs = crumbs.size > 3
+                crumbs.forEachIndexed { idx, (label, key) ->
+                    val visibleCrumb = !collapseCrumbs || idx == 0 || idx >= crumbs.size - 2
+                    if (collapseCrumbs && idx == 1) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                    if (visibleCrumb) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        DeviceCrumbChip(
+                            label = label,
+                            highlighted = idx == crumbs.lastIndex,
+                            onClick = { onBreadcrumbClick(key) }
+                        )
+                    }
                 }
             }
-            Text(
-                text = "${state.listing.entries.size} items",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Text(
+                    text = "${state.listing.entries.size} items",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
         }
 
-        // Compact Storage Capacity Strip for local folders
+        // Compact M3 Storage Capacity Card for local folders
         if (state.mode == DeviceBrowseMode.LOCAL_DIR && state.storageUsedTotal != null) {
             val (used, total) = state.storageUsedTotal
             val frac = if (total > 0L) (used.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-            Row(
+            val pct = (frac * 100f).toInt()
+            val barColor = if (frac > 0.9f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    0.7.dp,
+                    if (frac > 0.9f) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .testTag("device_storage_capacity_bar"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .testTag("device_storage_capacity_bar")
             ) {
-                LinearProgressIndicator(
-                    progress = { frac },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = if (frac > 0.9f) AlertRose else MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "${formatBytes(used, fileSizeUnit)} / ${formatBytes(total, fileSizeUnit)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Device Storage",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${formatBytes(used, fileSizeUnit)} / ${formatBytes(total, fileSizeUnit)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = barColor.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "$pct%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = barColor,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = barColor
+                    )
+                }
             }
         }
 
@@ -1012,9 +1105,9 @@ fun DeviceFileExplorerScreen(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(10.dp),
+                        contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(state.listing.entries, key = { it.id }) { entry ->
                             val selected = entry.id in state.selectedIds
@@ -1036,7 +1129,9 @@ fun DeviceFileExplorerScreen(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
-                            .testTag("device_file_list")
+                            .testTag("device_file_list"),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(state.listing.entries, key = { it.id }) { entry ->
                             val selected = entry.id in state.selectedIds
@@ -1203,17 +1298,23 @@ private fun DeviceFileListRow(
         if (entry.archiveInternalPath != null) null else entry.localPath ?: entry.documentUri
     }
 
-    Column(
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            if (selected) 1.dp else 0.6.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = modifier
             .fillMaxWidth()
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
+            .clip(RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("device_entry_${entry.name}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (selected) {
@@ -1415,10 +1516,52 @@ private fun DeviceFileListRow(
                 }
             }
         }
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant,
-            modifier = Modifier.padding(start = 70.dp)
-        )
+    }
+}
+
+@Composable
+private fun DeviceCrumbChip(
+    label: String?,
+    icon: ImageVector? = null,
+    contentDescription: String? = null,
+    highlighted: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            0.6.dp,
+            if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            if (label != null) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+                    color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
@@ -1436,15 +1579,24 @@ private fun DeviceFileGridTile(
     val thumbModel = remember(entry.localPath, entry.documentUri, entry.archiveInternalPath) {
         if (entry.archiveInternalPath != null) null else entry.localPath ?: entry.documentUri
     }
-    Column(
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            if (selected) 1.dp else 0.6.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
+            .clip(RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 6.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
         if (selected) {
             Box(
                 modifier = Modifier
@@ -1522,14 +1674,15 @@ private fun DeviceFileGridTile(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
-        if (!entry.isDirectory) {
-            Text(
-                text = entry.categoryBadge ?: formatBytes(entry.sizeBytes, fileSizeUnit),
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                color = if (entry.isInspectable || DeviceFileTools.isMediaFile(entry.name)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+            if (!entry.isDirectory) {
+                Text(
+                    text = entry.categoryBadge ?: formatBytes(entry.sizeBytes, fileSizeUnit),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    color = if (entry.isInspectable || DeviceFileTools.isMediaFile(entry.name)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

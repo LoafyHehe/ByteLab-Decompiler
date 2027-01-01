@@ -32,12 +32,10 @@
     <string name="memory_budget_title">Adaptive Memory Budget (~2 GB target)</string>
     <string name="corpus_title">Reference Corpus</string>
     <string name="backends_title">Reconstruction Backends</string>
-    <string name="blood_bench_title">Blood Native Benchmark</string>
-    <string name="blood_bench_subtitle">16M magic-scan iterations in libbytelab_blood.so</string>
-    <string name="blood_bench_status_loaded">Loaded</string>
-    <string name="blood_bench_status_missing">Not bundled</string>
-    <string name="blood_bench_run_button">Run Blood 16M Test</string>
-    <string name="blood_bench_running">Running Blood…</string>
-    <string name="blood_bench_missing_note">Install the experimental Blood arm64 APK from GitHub Actions to run native Blood timing on this device.</string>
-    <string name="blood_bench_error_prefix">Native call failed:</string>
+    <string name="polyglot_bench_title">Polyglot Native Benchmark</string>
+    <string name="polyglot_bench_subtitle">16M binary magic-scan across Rust, C++20, Zig &amp; JVM</string>
+    <string name="polyglot_bench_run_button">Benchmark Native Engines</string>
+    <string name="polyglot_bench_running">Benchmarking…</string>
+    <string name="polyglot_bench_ready">Ready</string>
+    <string name="polyglot_bench_fallback">JVM only</string>
 </resources>

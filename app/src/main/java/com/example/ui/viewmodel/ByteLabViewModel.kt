@@ -168,6 +168,33 @@ data class DeviceBrowserUiState(
     val storageUsedTotal: Pair<Long, Long>? = null
 )
 
+data class PreloadStepStatus(
+    val id: String,
+    val label: String,
+    val detail: String,
+    val completed: Boolean = false,
+    val active: Boolean = false
+)
+
+data class StartupPreloadState(
+    val isReady: Boolean = false,
+    val progress: Float = 0f,
+    val currentStepTitle: String = "Initializing ByteLab v0.0.4…",
+    val currentStepDetail: String = "Warming up polyglot engines and caches",
+    val steps: List<PreloadStepStatus> = listOf(
+        PreloadStepStatus("native", "Polyglot Native Cores", "Rust, C++20 NEON, Zig 0.14", active = true),
+        PreloadStepStatus("threat_db", "Threat Indicator Index", "Modular signature catalog"),
+        PreloadStepStatus("corpus", "Reference Corpus & Rules", "Framework & decompiler templates"),
+        PreloadStepStatus("lifters", "C++ / ELF / Java Warmup", "Symbol demangler & syntax themes")
+    ),
+    val rustLoaded: Boolean = false,
+    val cppLoaded: Boolean = false,
+    val zigLoaded: Boolean = false,
+    val threatRuleCount: Int = 0,
+    val corpusTemplateCount: Int = 0,
+    val elapsedMs: Long = 0L
+)
+
 class ByteLabViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ByteLabApp
     private val engine = app.engine
@@ -197,6 +224,10 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
 
     private val _progress = MutableStateFlow<AnalysisProgress>(AnalysisProgress.Idle)
     val progress: StateFlow<AnalysisProgress> = _progress.asStateFlow()
+
+    private val _startupPreloadState = MutableStateFlow(StartupPreloadState())
+    val startupPreloadState: StateFlow<StartupPreloadState> = _startupPreloadState.asStateFlow()
+    private var preloadJob: Job? = null
 
     private val _activeProjectId = MutableStateFlow<String?>(null)
     val activeProjectId: StateFlow<String?> = _activeProjectId.asStateFlow()
@@ -523,13 +554,147 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     }
 
     init {
-        resourceManager.refreshMemoryState()
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                threatDb.ensureIndexed()
-                _threatDbModules.value = threatDb.getModuleStats()
-                _threatDbSummaries.value = threatDb.getIndexedSummaries()
+        runStartupPreload()
+    }
+
+    fun skipStartupPreload() {
+        _startupPreloadState.value = _startupPreloadState.value.copy(
+            isReady = true,
+            progress = 1f,
+            currentStepTitle = "Workbench Ready",
+            currentStepDetail = "Preload bypassed or completed"
+        )
+    }
+
+    fun runStartupPreload(forceReplay: Boolean = false) {
+        if (!forceReplay && _startupPreloadState.value.isReady) return
+        preloadJob?.cancel()
+        preloadJob = viewModelScope.launch {
+            val startedMs = System.currentTimeMillis()
+            var steps = listOf(
+                PreloadStepStatus("native", "Polyglot Native Cores", "Probing Rust, C++20 NEON & Zig JNI...", active = true),
+                PreloadStepStatus("threat_db", "Threat Indicator Index", "Pending"),
+                PreloadStepStatus("corpus", "Reference Corpus & Rules", "Pending"),
+                PreloadStepStatus("lifters", "C++ / ELF / Java Warmup", "Pending")
+            )
+            _startupPreloadState.value = StartupPreloadState(
+                isReady = false,
+                progress = 0.08f,
+                currentStepTitle = "Probing Polyglot Native Cores…",
+                currentStepDetail = "Checking Rust Core, C++20 NEON SIMD, and Zig 0.14 ABI",
+                steps = steps
+            )
+
+            // 1. Warm up native JNI bridges + Runtime diagnostics
+            val (rustOk, cppOk, zigOk) = withContext(Dispatchers.IO) {
+                resourceManager.refreshMemoryState()
+                val snap = RuntimeStatus.snapshot(app)
+                _runtimeState.value = snap
+                val r = com.example.core.nativecore.NativeBridge.isAvailable
+                if (r) runCatching { com.example.core.nativecore.NativeBridge.diagnosticsJson() }
+                val c = com.example.core.nativecore.FastCppBridge.isAvailable
+                if (c) runCatching { com.example.core.nativecore.FastCppBridge.abiVersion() }
+                val z = com.example.core.nativecore.ZigBridge.isAvailable
+                if (z) runCatching { com.example.core.nativecore.ZigBridge.abiVersion() }
+                Triple(r, c, z)
             }
+            steps = steps.map {
+                when (it.id) {
+                    "native" -> it.copy(
+                        completed = true,
+                        active = false,
+                        detail = listOfNotNull(
+                            if (rustOk) "Rust OK" else "Rust (JVM fallback)",
+                            if (cppOk) "C++20 OK" else null,
+                            if (zigOk) "Zig OK" else null
+                        ).joinToString(" • ")
+                    )
+                    "threat_db" -> it.copy(active = true, detail = "Indexing modular threat database…")
+                    else -> it
+                }
+            }
+            _startupPreloadState.value = _startupPreloadState.value.copy(
+                progress = 0.35f,
+                currentStepTitle = "Indexing Threat Database…",
+                currentStepDetail = "Scanning 11 modular indicator definitions",
+                steps = steps,
+                rustLoaded = rustOk,
+                cppLoaded = cppOk,
+                zigLoaded = zigOk,
+                elapsedMs = System.currentTimeMillis() - startedMs
+            )
+
+            // 2. Index Threat Database
+            val ruleCount = withContext(Dispatchers.IO) {
+                threatDb.ensureIndexed()
+                val modules = threatDb.getModuleStats()
+                val summaries = threatDb.getIndexedSummaries()
+                _threatDbModules.value = modules
+                _threatDbSummaries.value = summaries
+                summaries.size
+            }
+            steps = steps.map {
+                when (it.id) {
+                    "threat_db" -> it.copy(completed = true, active = false, detail = "$ruleCount indicator rules indexed")
+                    "corpus" -> it.copy(active = true, detail = "Loading framework & library fingerprints…")
+                    else -> it
+                }
+            }
+            _startupPreloadState.value = _startupPreloadState.value.copy(
+                progress = 0.62f,
+                currentStepTitle = "Loading Reference Corpus…",
+                currentStepDetail = "Warming framework detection templates",
+                steps = steps,
+                threatRuleCount = ruleCount,
+                elapsedMs = System.currentTimeMillis() - startedMs
+            )
+
+            // 3. Load Reference Corpus
+            val templateCount = withContext(Dispatchers.IO) {
+                val corpus = corpusManager.loadCorpusIfNeeded()
+                _corpusIndex.value = corpus
+                corpus.templates.size
+            }
+            steps = steps.map {
+                when (it.id) {
+                    "corpus" -> it.copy(completed = true, active = false, detail = "$templateCount framework templates cached")
+                    "lifters" -> it.copy(active = true, detail = "Warming syntax themes & C++ demangler…")
+                    else -> it
+                }
+            }
+            _startupPreloadState.value = _startupPreloadState.value.copy(
+                progress = 0.85f,
+                currentStepTitle = "Warming Decompilers & Palettes…",
+                currentStepDetail = "Pre-initializing C++ Itanium/MSVC demangler and syntax palettes",
+                steps = steps,
+                corpusTemplateCount = templateCount,
+                elapsedMs = System.currentTimeMillis() - startedMs
+            )
+
+            // 4. Warm up SyntaxHighlighter palettes & C++ symbol demangler
+            withContext(Dispatchers.Default) {
+                CodeSyntaxTheme.entries.forEach { theme ->
+                    com.example.ui.components.SyntaxHighlighter.paletteFor(theme, darkTheme = true)
+                    com.example.ui.components.SyntaxHighlighter.paletteFor(theme, darkTheme = false)
+                }
+                com.example.core.engine.pe.CppSymbolDemangler.demangle("_ZN7ByteLab4Core10DecompilerEv")
+                com.example.core.engine.pe.CppSymbolDemangler.demangle("??0Engine@ByteLab@@QEAA@XZ")
+            }
+
+            val finalElapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+            steps = steps.map {
+                if (it.id == "lifters") it.copy(completed = true, active = false, detail = "Palettes & C++/ELF lifters warmed")
+                else it
+            }
+            _startupPreloadState.value = _startupPreloadState.value.copy(
+                isReady = true,
+                progress = 1f,
+                currentStepTitle = "Workbench Ready",
+                currentStepDetail = "All ByteLab v0.0.4 subsystems preloaded in $finalElapsed ms",
+                steps = steps,
+                elapsedMs = finalElapsed
+            )
+
             if (updateManager.settings.value.autoCheckOnLaunch) {
                 updateManager.checkForUpdates(manual = false)
             }
@@ -1410,7 +1575,7 @@ class ByteLabViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Inspects ByteLab's own installed APK (open-source MIT build allows self-inspection).
+     * Inspects ByteLab's own installed APK (open-source GNU GPL v3 build allows self-inspection).
      */
     fun inspectSelfApk() {
         viewModelScope.launch {

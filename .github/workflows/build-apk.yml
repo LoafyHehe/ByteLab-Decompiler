@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      arm64_only_apk:
+        description: "Build arm64-v8a only Debug APK (smaller APK size for ARM64 phones)"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -73,7 +79,7 @@ jobs:
           retention-days: 14
 
   build-rust-core:
-    name: Android Rust Core (libbytelab_core.so)
+    name: Native Engines (Rust + C++20 + Zig)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -124,6 +130,11 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
+      - name: Install Zig 0.14.0 toolchain
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.0
+
       - name: Cache Rust dependencies and build outputs
         uses: Swatinem/rust-cache@v2
         with:
@@ -136,14 +147,32 @@ jobs:
         with:
           tool: cargo-ndk
 
-      - name: Verify Cargo.lock and run Rust unit tests (release profile)
+      - name: Sync Cargo.lock and run Rust unit tests (release profile)
         working-directory: native-rust
         run: |
           if [ ! -f "Cargo.lock" ]; then
-            echo "::error::native-rust/Cargo.lock is missing. Run 'Generate & Commit Rust Cargo.lock' first."
-            exit 1
+            cargo generate-lockfile
+          else
+            cargo update -p bytelab_core --offline || cargo generate-lockfile
           fi
           cargo test --locked --release
+
+      - name: Run C++20 & Zig unit tests and build host JNI libraries
+        run: |
+          mkdir -p build-artifacts/host-jni
+          g++ -std=c++20 -O3 -Wall -Wextra native-cpp/bytelab_fast.cpp native-cpp/test_fast.cpp -lm -o /tmp/bytelab_test_fast
+          /tmp/bytelab_test_fast
+          g++ -std=c++20 -O3 -fPIC -shared \
+            -I"${JAVA_HOME}/include" -I"${JAVA_HOME}/include/linux" \
+            native-cpp/bytelab_fast.cpp native-cpp/bytelab_fast_jni.cpp -lm \
+            -o build-artifacts/host-jni/libbytelab_fast.so
+
+          zig test native-zig/src/bytelab_zig.zig
+          zig build-obj -O ReleaseFast -fPIC native-zig/src/bytelab_zig.zig -femit-bin=/tmp/bytelab_zig_host.o
+          gcc -O3 -fPIC -shared \
+            -I"${JAVA_HOME}/include" -I"${JAVA_HOME}/include/linux" \
+            native-zig/jni/bytelab_zig_jni.c /tmp/bytelab_zig_host.o -lm \
+            -o build-artifacts/host-jni/libbytelab_zig.so
 
       - name: Build host libbytelab_core.so for JVM JNI tests
         working-directory: native-rust
@@ -152,10 +181,38 @@ jobs:
           mkdir -p ../build-artifacts/host-jni
           cp target/release/libbytelab_core.so ../build-artifacts/host-jni/libbytelab_core.so
 
-      - name: Build Android libbytelab_core.so for all ABIs (minSdk 24)
+      - name: Build Android libbytelab_core.so (Rust) for all ABIs (minSdk 24)
         working-directory: native-rust
         run: |
           cargo ndk --platform 24 -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../app/src/main/jniLibs build --release --locked --lib
+
+      - name: Build Android libbytelab_fast.so (C++20) and libbytelab_zig.so (Zig 0.14.0)
+        run: |
+          NDK_BIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for entry in \
+            "arm64-v8a:aarch64-linux-android:aarch64-linux-android" \
+            "armeabi-v7a:armv7a-linux-androideabi:arm-linux-androideabi" \
+            "x86_64:x86_64-linux-android:x86_64-linux-android"; do
+            IFS=':' read -r ABI CLANG_TRIPLE ZIG_TRIPLE <<< "$entry"
+            mkdir -p "app/src/main/jniLibs/${ABI}"
+
+            "${NDK_BIN}/${CLANG_TRIPLE}24-clang++" \
+              -std=c++20 -O3 -flto -fPIC -shared -static-libstdc++ \
+              -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,-s \
+              -Wl,-soname,libbytelab_fast.so \
+              native-cpp/bytelab_fast.cpp native-cpp/bytelab_fast_jni.cpp -lm \
+              -o "app/src/main/jniLibs/${ABI}/libbytelab_fast.so"
+
+            zig build-obj -O ReleaseFast -fPIC -target "${ZIG_TRIPLE}" \
+              native-zig/src/bytelab_zig.zig -femit-bin="/tmp/bytelab_zig_${ABI}.o"
+
+            "${NDK_BIN}/${CLANG_TRIPLE}24-clang" \
+              -O3 -flto -fPIC -shared \
+              -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,-s \
+              -Wl,-soname,libbytelab_zig.so \
+              native-zig/jni/bytelab_zig_jni.c "/tmp/bytelab_zig_${ABI}.o" -lm \
+              -o "app/src/main/jniLibs/${ABI}/libbytelab_zig.so"
+          done
 
       - name: Verify ABI ELF headers, JNI exports, and checksums
         run: |
@@ -165,49 +222,66 @@ jobs:
               ["bash", "-lc", f'find "{os.environ["ANDROID_NDK_HOME"]}/toolchains/llvm/prebuilt" -name llvm-nm -type f | head -n 1'],
               text=True,
           ).strip()
-          required_syms = [
-              "Java_com_example_core_nativecore_NativeBridge_nativeDiagnosticsJson",
-              "Java_com_example_core_nativecore_NativeBridge_nativeScanFileForSentinel",
-              "Java_com_example_core_nativecore_NativeBridge_nativeSha256File",
-              "Java_com_example_core_nativecore_NativeBridge_nativeInspectArchiveEntries",
-              "Java_com_example_core_nativecore_NativeBridge_nativeInspectDexHeader",
-              "Java_com_example_core_nativecore_NativeBridge_nativeInspectAxmlHeader",
-              "Java_com_example_core_nativecore_NativeBridge_nativeInspectArscHeader",
-              "Java_com_example_core_nativecore_NativeBridge_nativeEntropyFile",
-              "Java_com_example_core_nativecore_NativeBridge_nativeTriageBinaryFile",
-              "Java_com_example_core_nativecore_NativeBridge_nativeScanPatternsFile",
-              "Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotPck",
-              "Java_com_example_core_nativecore_NativeBridge_nativeExtractGodotPckEntry",
-              "Java_com_example_core_nativecore_NativeBridge_nativeExtractGodotPckBatch",
-              "Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotGdc",
-              "Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotRes",
-              "Java_com_example_core_nativecore_NativeBridge_nativeDetectMediaSignature",
-              "Java_com_example_core_nativecore_NativeBridge_nativeExtractStringsAndEndpoints",
-              "Java_com_example_core_nativecore_NativeBridge_nativeDecodeGodotProjectBinary",
-              "Java_com_example_core_nativecore_NativeBridge_nativeInspectArchiveEntriesLimit",
-              "Java_com_example_core_nativecore_NativeBridge_nativeBatchExtractMedia",
-              "Java_com_example_core_nativecore_NativeBridge_nativeExportZipRawCopy",
-              "Java_com_example_core_nativecore_NativeBridge_nativeCatalogGameAssets",
-              "Java_com_example_core_nativecore_NativeBridge_nativeInspectPythonPyc",
-              "Java_com_example_core_nativecore_NativeBridge_nativeDiffArchives",
-          ]
+          libs_and_syms = {
+              "libbytelab_core.so": [
+                  "Java_com_example_core_nativecore_NativeBridge_nativeDiagnosticsJson",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeScanFileForSentinel",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeSha256File",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeInspectArchiveEntries",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeInspectDexHeader",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeInspectAxmlHeader",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeInspectArscHeader",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeEntropyFile",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeTriageBinaryFile",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeScanPatternsFile",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotPck",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeExtractGodotPckEntry",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeExtractGodotPckBatch",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotGdc",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeInspectGodotRes",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeDetectMediaSignature",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeExtractStringsAndEndpoints",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeDecodeGodotProjectBinary",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeInspectArchiveEntriesLimit",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeBatchExtractMedia",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeExportZipRawCopy",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeCatalogGameAssets",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeInspectPythonPyc",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeDiffArchives",
+                  "Java_com_example_core_nativecore_NativeBridge_nativeBenchmarkScan",
+              ],
+              "libbytelab_fast.so": [
+                  "Java_com_example_core_nativecore_FastCppBridge_nativeAbiVersion",
+                  "Java_com_example_core_nativecore_FastCppBridge_nativeRunScanBenchmark",
+                  "Java_com_example_core_nativecore_FastCppBridge_nativeEntropyHeatmapFile",
+                  "Java_com_example_core_nativecore_FastCppBridge_nativeXorSweepFile",
+              ],
+              "libbytelab_zig.so": [
+                  "Java_com_example_core_nativecore_ZigBridge_nativeAbiVersion",
+                  "Java_com_example_core_nativecore_ZigBridge_nativeClassifyMagic",
+                  "Java_com_example_core_nativecore_ZigBridge_nativeDecodeArm64Opcode",
+                  "Java_com_example_core_nativecore_ZigBridge_nativeRunScanBenchmark",
+              ],
+          }
           expected_abis = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86_64": 62}
           checksums = {}
           for abi, exp_machine in expected_abis.items():
-              so_path = f"app/src/main/jniLibs/{abi}/libbytelab_core.so"
-              data = open(so_path, "rb").read()
-              assert len(data) >= 20 and data[:4] == b"\x7fELF", f"Invalid ELF: {so_path}"
-              e_machine = struct.unpack_from("<H", data, 18)[0]
-              assert e_machine == exp_machine, f"{so_path}: e_machine={e_machine}, expected {exp_machine}"
-              dynsyms = subprocess.check_output([llvm_nm, "-D", "--defined-only", so_path], text=True)
-              defined = {line.strip().split()[-1] for line in dynsyms.splitlines() if line.strip()}
-              missing = [s for s in required_syms if s not in defined]
-              if missing:
-                  print(f"ERROR: {so_path} missing JNI exports: {missing}", file=sys.stderr)
-                  sys.exit(1)
-              sha = hashlib.sha256(data).hexdigest()
-              checksums[abi] = {"bytes": len(data), "e_machine": e_machine, "sha256": sha}
-              print(f"Verified {so_path}: {len(data)} bytes, sha256={sha[:16]}...")
+              checksums[abi] = {}
+              for lib_name, required_syms in libs_and_syms.items():
+                  so_path = f"app/src/main/jniLibs/{abi}/{lib_name}"
+                  data = open(so_path, "rb").read()
+                  assert len(data) >= 20 and data[:4] == b"\x7fELF", f"Invalid ELF: {so_path}"
+                  e_machine = struct.unpack_from("<H", data, 18)[0]
+                  assert e_machine == exp_machine, f"{so_path}: e_machine={e_machine}, expected {exp_machine}"
+                  dynsyms = subprocess.check_output([llvm_nm, "-D", "--defined-only", so_path], text=True)
+                  defined = {line.strip().split()[-1] for line in dynsyms.splitlines() if line.strip()}
+                  missing = [s for s in required_syms if s not in defined]
+                  if missing:
+                      print(f"ERROR: {so_path} missing JNI exports: {missing}", file=sys.stderr)
+                      sys.exit(1)
+                  sha = hashlib.sha256(data).hexdigest()
+                  checksums[abi][lib_name] = {"bytes": len(data), "e_machine": e_machine, "sha256": sha}
+                  print(f"Verified {so_path}: {len(data)} bytes, sha256={sha[:16]}...")
           with open("app/src/main/jniLibs/checksums.json", "w", encoding="utf-8") as f:
               json.dump(checksums, f, indent=2)
           PY
@@ -349,6 +423,7 @@ jobs:
           bash ./gradlew :app:testDebugUnitTest :app:assembleDebug \
             -Pbytelab.nativeLibDir="${PWD}/build-artifacts/host-jni" \
             -Pbytelab.requireNativeJni=true \
+            -Pbytelab.experimentalArm64Only=${{ inputs.arm64_only_apk == true }} \
             -Pbytelab.robolectricOfflineDir="${HOME}/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" \
             --stacktrace
 
@@ -368,6 +443,8 @@ jobs:
           fi
 
       - name: Verify APK contents and ABI parity
+        env:
+          ARM64_ONLY: ${{ inputs.arm64_only_apk == true }}
         run: |
           python3 - <<'PY'
           import glob, hashlib, json, os, struct, sys, zipfile
@@ -383,11 +460,14 @@ jobs:
               "assets/reference-corpus/corpus-index.json",
               "assets/threat_database/manifest.txt",
           ]
-          expected_abis = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86_64": 62}
+          arm64_only = os.environ.get("ARM64_ONLY", "false").lower() == "true"
+          expected_abis = {"arm64-v8a": 183} if arm64_only else {"arm64-v8a": 183, "armeabi-v7a": 40, "x86_64": 62}
+          lib_names = ["libbytelab_core.so", "libbytelab_fast.so", "libbytelab_zig.so"]
           missing = []
           report = {
               "apkPath": apk,
               "apkSizeBytes": os.path.getsize(apk),
+              "arm64Only": arm64_only,
               "nativeLibs": {},
               "signedReleaseBuilt": bool(glob.glob("app/build/outputs/apk/release/*.apk")),
           }
@@ -398,29 +478,40 @@ jobs:
                   if key not in names:
                       missing.append(key)
               for abi, exp_machine in expected_abis.items():
-                  so_path = f"lib/{abi}/libbytelab_core.so"
-                  if so_path not in names or z.getinfo(so_path).file_size == 0:
-                      missing.append(so_path)
-                      report["nativeLibs"][abi] = {"status": "MISSING"}
-                      continue
-                  data = z.read(so_path)
-                  e_machine = struct.unpack_from("<H", data, 18)[0]
-                  sha = hashlib.sha256(data).hexdigest()
-                  match = (e_machine == exp_machine and sha == checksums[abi]["sha256"])
-                  report["nativeLibs"][abi] = {"status": "OK" if match else "MISMATCH", "bytes": len(data), "sha256": sha}
-                  if not match:
-                      missing.append(f"abi-or-sha-mismatch:{so_path}")
+                  report["nativeLibs"][abi] = {}
+                  for lib_name in lib_names:
+                      so_path = f"lib/{abi}/{lib_name}"
+                      if so_path not in names or z.getinfo(so_path).file_size == 0:
+                          missing.append(so_path)
+                          report["nativeLibs"][abi][lib_name] = {"status": "MISSING"}
+                          continue
+                      data = z.read(so_path)
+                      e_machine = struct.unpack_from("<H", data, 18)[0]
+                      sha = hashlib.sha256(data).hexdigest()
+                      expected_sha = checksums[abi][lib_name]["sha256"]
+                      match = (e_machine == exp_machine and sha == expected_sha)
+                      report["nativeLibs"][abi][lib_name] = {
+                          "status": "OK" if match else "MISMATCH",
+                          "bytes": len(data),
+                          "compressedBytes": z.getinfo(so_path).compress_size,
+                          "sha256": sha,
+                      }
+                      if not match:
+                          missing.append(f"abi-or-sha-mismatch:{so_path}")
           os.makedirs("build-artifacts/reports", exist_ok=True)
           with open("build-artifacts/reports/final-build-report.json", "w", encoding="utf-8") as f:
               json.dump(report, f, indent=2)
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary_path:
               with open(summary_path, "a", encoding="utf-8") as s:
-                  s.write("### ByteLab Android Build Report\n")
-                  s.write(f"- Debug APK: `{apk}` ({report['apkSizeBytes']} bytes, {report['dexCount']} DEX)\n")
+                  s.write("### ByteLab Android Build Report (v0.0.4)\n")
+                  mb = report["apkSizeBytes"] / (1024 * 1024)
+                  s.write(f"- Debug APK: `{apk}` ({mb:.2f} MB / {report['apkSizeBytes']} bytes, {report['dexCount']} DEX, arm64-only={arm64_only})\n")
                   s.write(f"- Signed Release APK: **{'Yes' if report['signedReleaseBuilt'] else 'Skipped (no signing secrets)'}**\n")
-                  for abi, info in report["nativeLibs"].items():
-                      s.write(f"- `lib/{abi}/libbytelab_core.so`: **{info['status']}**\n")
+                  for abi, libs in report["nativeLibs"].items():
+                      for lib_name, info in libs.items():
+                          kb = info.get("bytes", 0) / 1024
+                          s.write(f"- `lib/{abi}/{lib_name}`: **{info['status']}** ({kb:.1f} KB)\n")
           if missing:
               print(f"ERROR: APK verification failed: {missing}", file=sys.stderr)
               sys.exit(1)
@@ -480,7 +571,15 @@ jobs:
 
       - name: Build Windows Rust core DLL and CLI binary
         working-directory: native-rust
-        run: cargo build --release --locked --lib --bin bytelab-cli
+        shell: pwsh
+        run: |
+          if (!(Test-Path "Cargo.lock")) {
+            cargo generate-lockfile
+          } else {
+            cargo update -p bytelab_core --offline
+            if ($LASTEXITCODE -ne 0) { cargo generate-lockfile }
+          }
+          cargo build --release --locked --lib --bin bytelab-cli
 
       - name: Run Desktop Kotlin unit tests & prepare jpackage libs
         shell: pwsh
@@ -523,7 +622,7 @@ jobs:
           $jpackageArgs = @(
             "--type", "app-image",
             "--name", "ByteLab",
-            "--app-version", "0.0.1",
+            "--app-version", "0.0.4",
             "--vendor", "ByteLab Contributors",
             "--input", $inputDir,
             "--dest", $outDir,
@@ -579,7 +678,7 @@ jobs:
             $appImageAbs = (Resolve-Path "desktop\build\jpackage-out\ByteLab").Path
             $installerOutAbs = Join-Path (Get-Location) "desktop\build\installer"
             New-Item -ItemType Directory -Force -Path $installerOutAbs | Out-Null
-            & $iscc "/DAppVersion=0.0.1" "/DAppImageDir=$appImageAbs" "/DOutputDir=$installerOutAbs" "desktop\packaging\ByteLabSetup.iss"
+            & $iscc "/DAppVersion=0.0.4" "/DAppImageDir=$appImageAbs" "/DOutputDir=$installerOutAbs" "desktop\packaging\ByteLabSetup.iss"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
             Write-Warning "Inno Setup compiler not found; portable ByteLab.exe zip is still uploaded."

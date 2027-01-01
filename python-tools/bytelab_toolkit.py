@@ -537,7 +537,8 @@ def cmd_fast_export(source_zip: str, out_dir: str, media_only: bool) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="ByteLab Python Companion Toolkit")
+    parser = argparse.ArgumentParser(description="ByteLab Python Companion Toolkit v0.0.4")
+    parser.add_argument("--version", action="version", version="ByteLab Python Toolkit v0.0.4")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_godot = sub.add_parser("godot-report", help="Decode project.binary (ECFG) and audit Godot exports")

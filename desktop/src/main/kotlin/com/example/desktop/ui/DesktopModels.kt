@@ -7,7 +7,7 @@ import com.example.core.engine.HolidayThemePolicy
 import com.example.core.security.ScanSensitivity
 import kotlinx.serialization.Serializable
 
-const val DESKTOP_APP_VERSION = "0.0.3"
+const val DESKTOP_APP_VERSION = "0.0.4"
 
 enum class DesktopScreen {
     WORKBENCH,

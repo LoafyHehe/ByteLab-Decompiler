@@ -180,7 +180,7 @@ fun SettingsScreen(
                     modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("ByteLab Reverse-Engineering Workbench — MIT License", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                    Text("ByteLab Reverse-Engineering Workbench — GNU GPL v3 (2027)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                     Text("Repository: ${GitHubUpdateManager.REPO_URL}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     Text(
                         "• Android Jetpack Compose & Material 3 (Apache 2.0)\n" +
@@ -891,7 +891,7 @@ fun SettingsScreen(
                     )
                     SettingsClickableRow(
                         title = "Credits & Open-Source Licenses",
-                        subtitle = "MIT License • Jetpack Compose, Rust Core, Shizuku, Room",
+                        subtitle = "GNU GPL v3 (2027) • Jetpack Compose, Rust Core, C++20, Zig, Room",
                         onClick = { showLicensesDialog = true },
                         testTag = "settings_licenses_row"
                     )

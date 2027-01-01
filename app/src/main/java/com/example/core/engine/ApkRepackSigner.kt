@@ -80,7 +80,7 @@ object ApkRepackSigner {
         // Build MANIFEST.MF + BYTELAB.SF
         val manifest = Manifest()
         manifest.mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
-        manifest.mainAttributes[Attributes.Name("Created-By")] = "ByteLab 0.0.2 Debug Signer"
+        manifest.mainAttributes[Attributes.Name("Created-By")] = "ByteLab 0.0.4 Debug Signer"
 
         val md = MessageDigest.getInstance("SHA-256")
         for ((path, pair) in entriesData) {
@@ -94,7 +94,7 @@ object ApkRepackSigner {
         val manifestDigestB64 = Base64.getEncoder().encodeToString(md.digest(manifestBytes))
         val sfText = buildString {
             append("Signature-Version: 1.0\r\n")
-            append("Created-By: ByteLab 0.0.2 Debug Signer\r\n")
+            append("Created-By: ByteLab 0.0.4 Debug Signer\r\n")
             append("SHA-256-Digest-Manifest: $manifestDigestB64\r\n\r\n")
             for ((path, attrs) in manifest.entries) {
                 val entryHeader = "Name: $path\r\nSHA-256-Digest: ${attrs.getValue("SHA-256-Digest")}\r\n\r\n"

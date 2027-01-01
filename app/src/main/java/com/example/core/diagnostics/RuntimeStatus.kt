@@ -3,11 +3,15 @@ package com.example.core.diagnostics
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import com.example.core.nativecore.FastCppBridge
 import com.example.core.nativecore.NativeBridge
+import com.example.core.nativecore.ZigBridge
 
 data class RuntimeStatusReport(
     val isDebugBuild: Boolean = false,
     val nativeCoreLoaded: Boolean = false,
+    val cppFastLoaded: Boolean = false,
+    val zigKernelLoaded: Boolean = false,
     val executedNativeOps: Set<String> = emptySet(),
     val supportedAbis: List<String> = emptyList(),
     val packageName: String = "",
@@ -27,6 +31,8 @@ object RuntimeStatus {
         return RuntimeStatusReport(
             isDebugBuild = isDebug,
             nativeCoreLoaded = NativeBridge.isAvailable,
+            cppFastLoaded = FastCppBridge.isAvailable,
+            zigKernelLoaded = ZigBridge.isAvailable,
             executedNativeOps = NativeBridge.executedNativeOperations(),
             supportedAbis = Build.SUPPORTED_ABIS?.toList().orEmpty(),
             packageName = context.packageName,

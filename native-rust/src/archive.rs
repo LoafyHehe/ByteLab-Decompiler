@@ -8,7 +8,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 const MAX_ENTRIES: usize = 20_000;
-const IO_BUF_SIZE: usize = 128 * 1024;
+const IO_BUF_SIZE: usize = 512 * 1024;
 const HEADER_PROBE_BYTES: usize = 65_536;
 const MAX_EXTRACT_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_EXPANSION_RATIO: u64 = 200;

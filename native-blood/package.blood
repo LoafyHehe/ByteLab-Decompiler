@@ -1,6 +1,0 @@
-Package {
-    name: "bytelab"
-    version: "0.0.3"
-    entry: "bytelab.main"
-    ffi: Ffi { symbols: ["bytelab_blood_abi_version", "bytelab_blood_classify_magic", "bytelab_blood_scan_packed"] }
-}

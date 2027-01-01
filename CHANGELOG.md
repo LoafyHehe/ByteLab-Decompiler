@@ -2,6 +2,27 @@
 
 All notable changes to **ByteLab** are documented in this file.
 
+## [0.0.4] - 2027 Polyglot Native Architecture, C++ Lifter & Preload
+
+### Added
+- **Custom Startup Preload Screen (`ByteLabPreloadScreen`)**:
+  - Warms up Rust, C++20 NEON, and Zig JNI engines, Threat DB index, Reference Corpus fingerprints, syntax palettes, and C++/ELF lifters upfront with live step progress and elapsed timing.
+- **ELF C++ Pseudocode & RTTI Lifter (`ElfCppLifter`)**:
+  - Resolves AArch64 `ADRP + ADD / LDR` string & GOT xrefs against `.rodata`, recovers Itanium RTTI classes and vtable slot tables (`_ZTV*` / `_ZTI*` / `_ZTS*`), and lifts ARM64 / x86-64 ELF functions into structured C++ pseudocode in `NativeCppBackend` and SQLite FTS4 search.
+- **C++20 + ARM64 NEON Module (`native-cpp/` -> `libbytelab_fast.so`)**:
+  - NEON-accelerated single-byte XOR key sweep across 255 keys, block-parallel Shannon entropy heatmaps, and deterministic 16M scan benchmark JNI bridge (`FastCppBridge`).
+- **Zig 0.14.0 Zero-Allocation Kernel (`native-zig/` -> `libbytelab_zig.so`)**:
+  - Ultra-compact native magic-byte triage, AArch64 opcode classifier, and deterministic benchmark JNI bridge (`ZigBridge`).
+- **Polyglot Benchmark Card (`PolyglotBenchmarkCard`)**:
+  - Side-by-side 16M scan benchmark comparing **Rust Core**, **C++20 NEON**, **Zig Kernel**, and **Kotlin JVM** with checksum verification (`2039994562`, `248` hits).
+- **Python Companion CLI `--version`**:
+  - Added `--version` reporting (`ByteLab Python Toolkit v0.0.4`) and companion unit tests.
+
+### Changed
+- **Retired Blood Native Rewrite**: Removed `native-blood/` and dedicated Blood workflows in favor of specialized Rust, C++20, Zig, Python, and Kotlin modules.
+- **ZIP Export Throughput**: `StreamingProjectExporter` and `ByteLabViewModel` now reuse existing extraction caches, parallelize non-raw formatting across CPU cores, stream through 256 KB buffers, skip recompression on compressed media formats, and prefer Rust `nativeExportZipRawCopy` when `NativeBridge` is available.
+- **Version Sync**: Standardized version to `0.0.4` (`versionCode = 4`) across Android, Windows Desktop GUI/CLI, Inno Setup installer, PDF/HTML/JSON reports, Rust crate, and Python CLI.
+
 ## [0.0.1] - First Official Release
 
 ### Added

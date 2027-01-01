@@ -10,14 +10,18 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.OutputStream
+import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * High-throughput streaming project ZIP exporter.
@@ -89,62 +93,91 @@ class StreamingProjectExporter(
                 exportedFiles += 2
 
                 var lastProgressMs = 0L
-                val parallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-                val renderBatchSize = parallelism * 4
-                val pendingNonRaw = ArrayList<Triple<ReconstructedNode, String, Int>>(renderBatchSize)
+                val rawQueue = ArrayList<Pair<ReconstructedNode, String>>()
+                val nonRawQueue = ArrayList<Pair<ReconstructedNode, String>>()
 
-                suspend fun flushPendingBatch() {
-                    if (pendingNonRaw.isEmpty()) return
-                    val batch = pendingNonRaw.toList()
-                    pendingNonRaw.clear()
-                    val renderedBatch = coroutineScope {
-                        batch.map { (node, safePath, step) ->
-                            async(Dispatchers.Default) {
-                                Triple(safePath, step, runCatching { renderNodeContent(node) })
-                            }
-                        }.awaitAll()
-                    }
-                    zipOut.setLevel(Deflater.BEST_SPEED)
-                    for ((safePath, _, renderedResult) in renderedBatch) {
-                        renderedResult.onSuccess { rendered ->
-                            runCatching {
-                                val resolvedPath = resolveExportPath(safePath, rendered)
-                                val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
-                                totalBytesOut += writeTextEntry(zipOut, uniquePath, rendered.content)
-                                exportedFiles++
-                            }.onFailure {
-                                skippedFiles++
-                            }
-                        }.onFailure {
-                            skippedFiles++
-                        }
-                    }
-                }
-
-                for ((index, node) in exportable.withIndex()) {
+                for (node in exportable) {
                     val safePath = archiveReader.sanitizeZipPath(node.virtualPath) ?: continue
-                    val step = index + 1
-                    val nowMs = System.currentTimeMillis()
-                    if (index == 0 || step == total || step % PROGRESS_INTERVAL_COUNT == 0 || nowMs - lastProgressMs >= PROGRESS_INTERVAL_MS) {
-                        lastProgressMs = nowMs
-                        onProgress(step, total, node.displayName)
-                    }
-
                     val canStreamRaw = zipSession != null &&
                         node.rawArchivePath != null &&
                         isRawStreamKind(node.kind) &&
                         node.sizeBytes <= MAX_STREAM_ASSET_BYTES
-
                     if (canStreamRaw) {
-                        flushPendingBatch()
+                        rawQueue.add(node to safePath)
+                    } else {
+                        nonRawQueue.add(node to safePath)
+                    }
+                }
+
+                // Write raw compressed assets sequentially in archive order with zero barriers while
+                // worker coroutines render source files concurrently in a bounded Channel pipeline.
+                data class RenderedExportItem(
+                    val safePath: String,
+                    val displayName: String,
+                    val output: Result<ReconstructionOutput>
+                )
+
+                val parallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+                coroutineScope {
+                    val renderedChannel = Channel<RenderedExportItem>(capacity = 32)
+                    val producer = launch(Dispatchers.Default) {
+                        try {
+                            nonRawQueue.chunked(parallelism * 3).forEach { chunk ->
+                                val renderedChunk = chunk.map { (node, safePath) ->
+                                    async {
+                                        RenderedExportItem(
+                                            safePath = safePath,
+                                            displayName = node.displayName,
+                                            output = runCatching { renderNodeContent(node) }
+                                        )
+                                    }
+                                }.awaitAll()
+                                for (item in renderedChunk) {
+                                    renderedChannel.send(item)
+                                }
+                            }
+                        } finally {
+                            renderedChannel.close()
+                        }
+                    }
+
+                    var processed = 0
+                    fun reportStep(label: String) {
+                        processed++
+                        val step = processed.coerceAtMost(total)
+                        val nowMs = System.currentTimeMillis()
+                        if (processed == 1 || step == total || step % PROGRESS_INTERVAL_COUNT == 0 || nowMs - lastProgressMs >= PROGRESS_INTERVAL_MS) {
+                            lastProgressMs = nowMs
+                            onProgress(step, total, label)
+                        }
+                    }
+
+                    for ((node, safePath) in rawQueue) {
+                        reportStep(node.displayName)
+                        // Opportunistically drain any already-rendered source items without stalling
+                        while (true) {
+                            val ready = renderedChannel.tryReceive().getOrNull() ?: break
+                            reportStep(ready.displayName)
+                            ready.output.onSuccess { rendered ->
+                                runCatching {
+                                    val resolvedPath = resolveExportPath(ready.safePath, rendered)
+                                    val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
+                                    zipOut.setLevel(Deflater.BEST_SPEED)
+                                    totalBytesOut += writeTextEntry(zipOut, uniquePath, rendered.content)
+                                    exportedFiles++
+                                }.onFailure { skippedFiles++ }
+                            }.onFailure { skippedFiles++ }
+                        }
+
                         runCatching {
+                            val rawPath = node.rawArchivePath ?: return@runCatching
                             val uniquePath = deduplicateZipPath(safePath, usedPaths)
                             val entry = ZipEntry(uniquePath)
                             val skipCompress = isAlreadyCompressedPath(uniquePath)
                             zipOut.setLevel(if (skipCompress) Deflater.NO_COMPRESSION else Deflater.BEST_SPEED)
                             zipOut.putNextEntry(entry)
-                            val copied = zipSession.copyEntryToStreamBounded(
-                                node.rawArchivePath,
+                            val copied = zipSession!!.copyEntryToStreamBounded(
+                                rawPath,
                                 zipOut,
                                 MAX_STREAM_ASSET_BYTES
                             )
@@ -154,14 +187,22 @@ class StreamingProjectExporter(
                         }.onFailure {
                             skippedFiles++
                         }
-                    } else {
-                        pendingNonRaw.add(Triple(node, safePath, step))
-                        if (pendingNonRaw.size >= renderBatchSize) {
-                            flushPendingBatch()
-                        }
                     }
+
+                    zipOut.setLevel(Deflater.BEST_SPEED)
+                    for (ready in renderedChannel) {
+                        reportStep(ready.displayName)
+                        ready.output.onSuccess { rendered ->
+                            runCatching {
+                                val resolvedPath = resolveExportPath(ready.safePath, rendered)
+                                val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
+                                totalBytesOut += writeTextEntry(zipOut, uniquePath, rendered.content)
+                                exportedFiles++
+                            }.onFailure { skippedFiles++ }
+                        }.onFailure { skippedFiles++ }
+                    }
+                    producer.join()
                 }
-                flushPendingBatch()
             }
         } finally {
             zipSession?.close()
@@ -234,31 +275,64 @@ class StreamingProjectExporter(
             extraFiles.add(NativeExtraFile("bytelab_metadata.json", metaFile.absolutePath))
 
             var lastProgressMs = 0L
-            for ((index, node) in exportable.withIndex()) {
-                val safePath = archiveReader.sanitizeZipPath(node.virtualPath) ?: continue
-                val step = index + 1
+            val nonRawWork = ArrayList<Triple<ReconstructedNode, String, Int>>()
+            var completed = 0
+            fun reportFastStep(label: String) {
+                completed++
+                val step = completed.coerceAtMost(total)
                 val nowMs = System.currentTimeMillis()
-                if (index == 0 || step == total || step % PROGRESS_INTERVAL_COUNT == 0 || nowMs - lastProgressMs >= PROGRESS_INTERVAL_MS) {
+                if (completed == 1 || step == total || step % PROGRESS_INTERVAL_COUNT == 0 || nowMs - lastProgressMs >= PROGRESS_INTERVAL_MS) {
                     lastProgressMs = nowMs
-                    onProgress(step, total, node.displayName)
+                    onProgress(step, total, label)
                 }
+            }
 
+            for (node in exportable) {
+                val safePath = archiveReader.sanitizeZipPath(node.virtualPath) ?: continue
                 if (node.rawArchivePath != null &&
                     isRawStreamKind(node.kind) &&
                     node.sizeBytes <= MAX_STREAM_ASSET_BYTES
                 ) {
                     val uniquePath = deduplicateZipPath(safePath, usedPaths)
                     rawCopies.add(NativeRawCopy(src = node.rawArchivePath, dst = uniquePath))
+                    reportFastStep(node.displayName)
                 } else {
-                    runCatching {
-                        val rendered = renderNodeContent(node)
-                        val resolvedPath = resolveExportPath(safePath, rendered)
-                        val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
-                        val tmp = File(stageDir, "f_${stageIndex++}.tmp")
-                        tmp.writeText(rendered.content, Charsets.UTF_8)
-                        extraFiles.add(NativeExtraFile(uniquePath, tmp.absolutePath))
-                    }.onFailure {
-                        skipped++
+                    nonRawWork.add(Triple(node, safePath, stageIndex++))
+                }
+            }
+
+            // Render & write non-raw files in parallel across worker cores using buffered I/O
+            val parallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+            coroutineScope {
+                nonRawWork.chunked(parallelism * 4).forEach { chunk ->
+                    val results = chunk.map { (node, safePath, tmpIdx) ->
+                        async(Dispatchers.Default) {
+                            runCatching {
+                                val rendered = renderNodeContent(node)
+                                val resolvedPath = resolveExportPath(safePath, rendered)
+                                val tmp = File(stageDir, "f_$tmpIdx.tmp")
+                                BufferedOutputStream(FileOutputStream(tmp), 32 * 1024).use { bos ->
+                                    bos.write(rendered.content.toByteArray(Charsets.UTF_8))
+                                }
+                                Triple(node.displayName, resolvedPath, tmp.absolutePath)
+                            }
+                        }
+                    }.awaitAll()
+                    for (res in results) {
+                        res.onSuccess { (displayName, resolvedPath, tmpPath) ->
+                            val uniquePath = deduplicateZipPath(resolvedPath, usedPaths)
+                            extraFiles.add(
+                                NativeExtraFile(
+                                    dst = uniquePath,
+                                    file_path = tmpPath,
+                                    store = isAlreadyCompressedPath(uniquePath)
+                                )
+                            )
+                            reportFastStep(displayName)
+                        }.onFailure {
+                            skipped++
+                            reportFastStep("Skipped entry")
+                        }
                     }
                 }
             }
@@ -310,9 +384,17 @@ class StreamingProjectExporter(
     }
 
     private fun writeTextEntry(zipOut: ZipOutputStream, path: String, content: String): Long {
-        val entry = ZipEntry(path)
-        zipOut.putNextEntry(entry)
         val bytes = content.toByteArray(Charsets.UTF_8)
+        val entry = ZipEntry(path)
+        if (isAlreadyCompressedPath(path)) {
+            val crc = CRC32()
+            crc.update(bytes)
+            entry.method = ZipEntry.STORED
+            entry.size = bytes.size.toLong()
+            entry.compressedSize = bytes.size.toLong()
+            entry.crc = crc.value
+        }
+        zipOut.putNextEntry(entry)
         zipOut.write(bytes)
         zipOut.closeEntry()
         return bytes.size.toLong()
@@ -375,7 +457,7 @@ class StreamingProjectExporter(
     )
 
     companion object {
-        private const val STREAM_BUF = 256 * 1024
+        private const val STREAM_BUF = 512 * 1024
         private const val PROGRESS_INTERVAL_COUNT = 25
         private const val PROGRESS_INTERVAL_MS = 120L
         const val MAX_EXPORT_ENTRIES = 3000

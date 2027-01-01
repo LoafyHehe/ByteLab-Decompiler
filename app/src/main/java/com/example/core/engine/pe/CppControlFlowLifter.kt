@@ -263,14 +263,27 @@ object CppControlFlowLifter {
 
     fun buildSymbolLookup(
         pe: PeBinaryAnalyzer.PeBinaryInfo,
-        functions: List<DiscoveredFunction>
+        functions: List<DiscoveredFunction>,
+        rttiClasses: List<CppSymbolDemangler.RttiClassInfo> = emptyList()
     ): Map<Long, String> {
-        val map = HashMap<Long, String>(pe.imports.size + pe.exports.size + functions.size + 16)
+        val map = HashMap<Long, String>(
+            pe.imports.size + pe.exports.size + functions.size + rttiClasses.size * 4 + 16
+        )
         pe.imports.forEach { imp ->
             map[imp.iatSlotRva] = "${imp.dllName}!${imp.functionName}"
         }
         pe.exports.forEach { exp ->
             if (exp.rva > 0L) map.putIfAbsent(exp.rva, exp.name)
+        }
+        rttiClasses.forEach { cls ->
+            cls.vtableRva?.let { vtRva ->
+                if (vtRva > 0L) map.putIfAbsent(vtRva, "${cls.className}::vftable")
+            }
+            cls.slotRvas.forEachIndexed { idx, slotRva ->
+                if (slotRva > 0L) {
+                    map.putIfAbsent(slotRva, "${cls.className}::vfunc_$idx")
+                }
+            }
         }
         functions.forEach { fn ->
             map[fn.rva] = fn.name
@@ -304,8 +317,25 @@ object CppControlFlowLifter {
         if (rttiClasses.isNotEmpty()) {
             appendLine("// --- Polymorphic Classes Recovered from RTTI / VTables ---")
             rttiClasses.take(60).forEach { cls ->
-                val vt = cls.vtableRva?.let { " // vtable @ RVA 0x${it.toString(16)}" } ?: ""
-                appendLine("class ${cls.className} { public: virtual ~${cls.className.substringAfterLast("::")}(); };$vt")
+                val vt = cls.vtableRva?.let { " // vtable @ RVA 0x${it.toString(16)} (${cls.slotCount} slots)" } ?: ""
+                val inherit = if (cls.baseClasses.isNotEmpty()) {
+                    " : public ${cls.baseClasses.joinToString(", public ")}"
+                } else ""
+                val dtorName = cls.className.substringAfterLast("::")
+                if (cls.slotRvas.isNotEmpty()) {
+                    appendLine("class ${cls.className}$inherit {$vt")
+                    appendLine("public:")
+                    appendLine("    virtual ~$dtorName();")
+                    cls.slotRvas.take(16).forEachIndexed { idx, slotRva ->
+                        appendLine("    virtual void* slot_$idx(); // RVA 0x${slotRva.toString(16)}")
+                    }
+                    if (cls.slotRvas.size > 16) {
+                        appendLine("    // ... +${cls.slotRvas.size - 16} more virtual slots")
+                    }
+                    appendLine("};")
+                } else {
+                    appendLine("class ${cls.className}$inherit { public: virtual ~$dtorName(); };$vt")
+                }
             }
             appendLine()
         }
@@ -330,7 +360,7 @@ object CppControlFlowLifter {
         deobfuscate: Boolean = true
     ): String {
         val functions = discoverFunctions(bytes, pe, pdb, go)
-        val symLookup = buildSymbolLookup(pe, functions)
+        val symLookup = buildSymbolLookup(pe, functions, rttiClasses)
         val deobfReport = if (deobfuscate) {
             CppDeobfuscator.deobfuscateBinary(
                 bytes = bytes,

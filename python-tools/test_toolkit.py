@@ -91,6 +91,10 @@ class ByteLabToolkitTests(unittest.TestCase):
             self.assertEqual(info["header_size"], 16)
             self.assertEqual(info["payload_bytes"], 16)
 
+    def test_version_flag_reports_0_0_4(self):
+        res = run_cli("--version")
+        self.assertIn("0.0.4", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

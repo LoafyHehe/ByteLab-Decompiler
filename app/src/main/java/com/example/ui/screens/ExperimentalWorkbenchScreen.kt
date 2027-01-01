@@ -77,6 +77,8 @@ import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -126,12 +128,13 @@ import com.example.core.engine.MemorySnapshot
 import com.example.core.integration.ShizukuAccessManager
 import com.example.core.security.MalwareScanReport
 import com.example.core.security.ThreatSeverity
-import com.example.core.nativecore.BloodBridge
+import com.example.core.nativecore.FastCppBridge
+import com.example.core.nativecore.ZigBridge
 import com.example.core.updater.GitHubReleaseInfo
 import com.example.core.updater.UpdateCheckState
 import com.example.data.ProjectEntity
-import com.example.ui.components.BloodBenchmarkCard
 import com.example.ui.components.ByteLabLogoMark
+import com.example.ui.components.PolyglotBenchmarkCard
 import com.example.ui.components.DrawnSnowflakeIcon
 import com.example.ui.components.FestiveCandyCaneProgressBar
 import com.example.ui.components.FestiveRiskBadge
@@ -394,11 +397,18 @@ fun ExperimentalWorkbenchScreen(
                         }
                         Spacer(modifier = Modifier.height(1.dp))
                         Text(
-                            text = when {
-                                BloodBridge.isAvailable && runtimeReport.nativeCoreLoaded -> "Blood + Rust Core • Static Sandbox"
-                                BloodBridge.isAvailable -> "Blood Core • Experimental Sandbox"
-                                runtimeReport.nativeCoreLoaded -> "Rust Core • Static Sandbox"
-                                else -> "JVM Engine • Static Sandbox"
+                            text = buildString {
+                                val engines = buildList {
+                                    if (runtimeReport.nativeCoreLoaded) add("Rust")
+                                    if (FastCppBridge.isAvailable) add("C++20")
+                                    if (ZigBridge.isAvailable) add("Zig")
+                                }
+                                if (engines.isNotEmpty()) {
+                                    append(engines.joinToString(" + "))
+                                    append(" Core • Static Sandbox")
+                                } else {
+                                    append("JVM Engine • Static Sandbox")
+                                }
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -993,9 +1003,9 @@ fun ExperimentalWorkbenchScreen(
                 }
             }
 
-            // Experimental Blood Native Benchmark Card (runs real libbytelab_blood.so when bundled)
-            item(key = "exp_blood_benchmark") {
-                BloodBenchmarkCard(
+            // Polyglot Native Benchmark Card (side-by-side Rust, C++20 NEON, Zig & Kotlin JVM)
+            item(key = "exp_polyglot_benchmark") {
+                PolyglotBenchmarkCard(
                     cardColor = cardColor,
                     border = subtleBorder,
                     dark = dark,
@@ -1003,21 +1013,81 @@ fun ExperimentalWorkbenchScreen(
                 )
             }
 
-            // Airy 3x3 Workbench & Tools Grid (no harsh borders, zero label truncation)
+            // Categorized & Filterable Workbench & Tools Grid (Material 3 tonal sections, zero label truncation)
             item(key = "exp_squircle_grid") {
                 val gridGap = if (compact) 8.dp else 11.dp
+                var selectedToolCategory by remember { mutableStateOf(WorkbenchToolCategory.ALL) }
+                val allTools = remember(
+                    onOpenDeviceExplorer,
+                    onOpenInstalledApps,
+                    onOpenExplorer,
+                    onOpenDeviceCategory,
+                    onOpenStorageAnalyzer,
+                    onOpenDiffViewer,
+                    onOpenCallGraph,
+                    onOpenGameAssets,
+                    onOpenBatchQueue,
+                    onOpenProjectTools,
+                    onInspectSelfClick,
+                    onClearCaches,
+                    onCheckUpdates,
+                    onOpenPromptCompactor,
+                    onOpenAiVoiceChat,
+                    onOpenCodeConsole,
+                    onOpenDevToolsInspector,
+                    onOpenVmManager,
+                    onOpenThemeStudio
+                ) {
+                    listOf(
+                        WorkbenchToolSpec("Files", Icons.Rounded.FolderOpen, CxTileOrange, WorkbenchToolCategory.INSPECT, "open_device_files_button", onOpenDeviceExplorer),
+                        WorkbenchToolSpec("Apps", Icons.Rounded.Apps, CxTileAmber, WorkbenchToolCategory.INSPECT, "open_installed_apps_button", onOpenInstalledApps),
+                        WorkbenchToolSpec("Explorer", Icons.Rounded.Memory, primaryColor, WorkbenchToolCategory.INSPECT, "nav_explorer") { onOpenExplorer(ExplorerFilter.ALL) },
+                        WorkbenchToolSpec("DLL / EXE", Icons.Rounded.Code, CxTileCobalt, WorkbenchToolCategory.INSPECT, null) { onOpenDeviceCategory(DeviceCategoryFilter.DOTNET_PE) },
+                        WorkbenchToolSpec("iOS IPA", Icons.Rounded.PhoneIphone, CxTilePurple, WorkbenchToolCategory.INSPECT, null) { onOpenDeviceCategory(DeviceCategoryFilter.IOS_IPA) },
+                        WorkbenchToolSpec("Diff / APK", Icons.Rounded.CompareArrows, CxTileIndigo, WorkbenchToolCategory.INSPECT, "exp_diff_tile", onOpenDiffViewer),
+                        WorkbenchToolSpec("Call Graph", Icons.Rounded.AccountTree, CxTileSkyBlue, WorkbenchToolCategory.INSPECT, "exp_call_graph_tile", onOpenCallGraph),
+                        WorkbenchToolSpec("Game Assets", Icons.Rounded.SportsEsports, CxTileEmerald, WorkbenchToolCategory.INSPECT, "exp_game_assets_tile", onOpenGameAssets),
+                        WorkbenchToolSpec("Batch Queue", Icons.Rounded.Layers, CxTileAmber, WorkbenchToolCategory.INSPECT, "exp_batch_queue_tile", onOpenBatchQueue),
+
+                        WorkbenchToolSpec("Tools/Keys", Icons.Rounded.VpnKey, CxTileCrimson, WorkbenchToolCategory.SECURITY, "exp_project_tools_tile") { onOpenProjectTools(0) },
+                        WorkbenchToolSpec("APK Signer", Icons.Rounded.Build, CxTileTeal, WorkbenchToolCategory.SECURITY, "exp_apk_signer_tile") { onOpenProjectTools(3) },
+                        WorkbenchToolSpec("Self APK", Icons.Rounded.VerifiedUser, CxTileEmerald, WorkbenchToolCategory.SECURITY, "inspect_self_button", onInspectSelfClick),
+                        WorkbenchToolSpec("Storage", Icons.Rounded.PieChart, CxTileTeal, WorkbenchToolCategory.SECURITY, null, onOpenStorageAnalyzer),
+                        WorkbenchToolSpec("Prompt AI", Icons.Rounded.Compress, CxTileIndigo, WorkbenchToolCategory.SECURITY, "exp_prompt_compactor_tile", onOpenPromptCompactor),
+                        WorkbenchToolSpec("Voice Chat", Icons.Rounded.GraphicEq, CxTileSkyBlue, WorkbenchToolCategory.SECURITY, "exp_voice_chat_tile", onOpenAiVoiceChat),
+
+                        WorkbenchToolSpec("Console", Icons.Rounded.Terminal, CxTileTeal, WorkbenchToolCategory.SYSTEM, "exp_code_console_tile", onOpenCodeConsole),
+                        WorkbenchToolSpec("DevTools", Icons.Rounded.DeveloperMode, CxTilePurple, WorkbenchToolCategory.SYSTEM, "exp_devtools_tile", onOpenDevToolsInspector),
+                        WorkbenchToolSpec("VM Lab", Icons.Rounded.Computer, CxTileSlate, WorkbenchToolCategory.SYSTEM, "exp_vm_lab_tile", onOpenVmManager),
+                        WorkbenchToolSpec("Themes", Icons.Rounded.Palette, CxTileOrange, WorkbenchToolCategory.SYSTEM, "exp_theme_studio_tile", onOpenThemeStudio),
+                        WorkbenchToolSpec("Cache", Icons.Rounded.CleaningServices, CxTileCrimson, WorkbenchToolCategory.SYSTEM, null, onClearCaches),
+                        WorkbenchToolSpec("Updates", Icons.Rounded.SystemUpdate, primaryColor, WorkbenchToolCategory.SYSTEM, "exp_check_updates_tile", onCheckUpdates)
+                    )
+                }
+                val visibleTools = remember(allTools, selectedToolCategory) {
+                    if (selectedToolCategory == WorkbenchToolCategory.ALL) allTools
+                    else allTools.filter { it.category == selectedToolCategory }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Workbench & Tools",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "Workbench & Tools",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "${visibleTools.size} of ${allTools.size} utilities ready",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1037,7 +1107,7 @@ fun ExperimentalWorkbenchScreen(
                                         .testTag("exp_density_toggle")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -1045,7 +1115,7 @@ fun ExperimentalWorkbenchScreen(
                                             imageVector = if (compact) Icons.Rounded.ViewCompact else Icons.Rounded.ViewAgenda,
                                             contentDescription = "Toggle layout density",
                                             tint = if (compact) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(13.dp)
+                                            modifier = Modifier.size(14.dp)
                                         )
                                         Text(
                                             text = if (compact) "Compact" else "Spacious",
@@ -1056,48 +1126,108 @@ fun ExperimentalWorkbenchScreen(
                                     }
                                 }
                             }
-                            Text(
-                                text = "21 tools",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WorkbenchToolCategory.entries.forEach { category ->
+                            val selected = selectedToolCategory == category
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    tickHaptic()
+                                    selectedToolCategory = category
+                                },
+                                label = {
+                                    Text(
+                                        text = category.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("workbench_cat_${category.name.lowercase()}")
                             )
                         }
                     }
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
-                        SquircleToolCard("Files", Icons.Rounded.FolderOpen, CxTileOrange, cardColor, dark, subtleBorder, onOpenDeviceExplorer, Modifier.weight(1f).testTag("open_device_files_button"), compact = compact)
-                        SquircleToolCard("Apps", Icons.Rounded.Apps, CxTileAmber, cardColor, dark, subtleBorder, onOpenInstalledApps, Modifier.weight(1f).testTag("open_installed_apps_button"), compact = compact)
-                        SquircleToolCard("Explorer", Icons.Rounded.Memory, MaterialTheme.colorScheme.primary, cardColor, dark, subtleBorder, { onOpenExplorer(ExplorerFilter.ALL) }, Modifier.weight(1f).testTag("nav_explorer"), compact = compact)
+                    val sections = if (selectedToolCategory == WorkbenchToolCategory.ALL) {
+                        listOf(
+                            WorkbenchToolCategory.INSPECT,
+                            WorkbenchToolCategory.SECURITY,
+                            WorkbenchToolCategory.SYSTEM
+                        )
+                    } else {
+                        listOf(selectedToolCategory)
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
-                        SquircleToolCard("DLL / EXE", Icons.Rounded.Code, CxTileCobalt, cardColor, dark, subtleBorder, { onOpenDeviceCategory(DeviceCategoryFilter.DOTNET_PE) }, Modifier.weight(1f), compact = compact)
-                        SquircleToolCard("iOS IPA", Icons.Rounded.PhoneIphone, CxTilePurple, cardColor, dark, subtleBorder, { onOpenDeviceCategory(DeviceCategoryFilter.IOS_IPA) }, Modifier.weight(1f), compact = compact)
-                        SquircleToolCard("Storage", Icons.Rounded.PieChart, CxTileTeal, cardColor, dark, subtleBorder, onOpenStorageAnalyzer, Modifier.weight(1f), compact = compact)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
-                        SquircleToolCard("Diff / APK", Icons.Rounded.CompareArrows, CxTileIndigo, cardColor, dark, subtleBorder, onOpenDiffViewer, Modifier.weight(1f).testTag("exp_diff_tile"), compact = compact)
-                        SquircleToolCard("Call Graph", Icons.Rounded.AccountTree, CxTileSkyBlue, cardColor, dark, subtleBorder, onOpenCallGraph, Modifier.weight(1f).testTag("exp_call_graph_tile"), compact = compact)
-                        SquircleToolCard("Game Assets", Icons.Rounded.SportsEsports, CxTileEmerald, cardColor, dark, subtleBorder, onOpenGameAssets, Modifier.weight(1f).testTag("exp_game_assets_tile"), compact = compact)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
-                        SquircleToolCard("Batch Queue", Icons.Rounded.Layers, CxTileAmber, cardColor, dark, subtleBorder, onOpenBatchQueue, Modifier.weight(1f).testTag("exp_batch_queue_tile"), compact = compact)
-                        SquircleToolCard("Tools/Keys", Icons.Rounded.VpnKey, CxTileCrimson, cardColor, dark, subtleBorder, { onOpenProjectTools(0) }, Modifier.weight(1f).testTag("exp_project_tools_tile"), compact = compact)
-                        SquircleToolCard("APK Signer", Icons.Rounded.Build, CxTileTeal, cardColor, dark, subtleBorder, { onOpenProjectTools(3) }, Modifier.weight(1f).testTag("exp_apk_signer_tile"), compact = compact)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
-                        SquircleToolCard("Self APK", Icons.Rounded.VerifiedUser, CxTileEmerald, cardColor, dark, subtleBorder, onInspectSelfClick, Modifier.weight(1f).testTag("inspect_self_button"), compact = compact)
-                        SquircleToolCard("Cache", Icons.Rounded.CleaningServices, CxTileCrimson, cardColor, dark, subtleBorder, onClearCaches, Modifier.weight(1f), compact = compact)
-                        SquircleToolCard("Updates", Icons.Rounded.SystemUpdate, MaterialTheme.colorScheme.primary, cardColor, dark, subtleBorder, onCheckUpdates, Modifier.weight(1f).testTag("exp_check_updates_tile"), compact = compact)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
-                        SquircleToolCard("Prompt AI", Icons.Rounded.Compress, CxTileIndigo, cardColor, dark, subtleBorder, onOpenPromptCompactor, Modifier.weight(1f).testTag("exp_prompt_compactor_tile"), compact = compact)
-                        SquircleToolCard("Voice Chat", Icons.Rounded.GraphicEq, CxTileSkyBlue, cardColor, dark, subtleBorder, onOpenAiVoiceChat, Modifier.weight(1f).testTag("exp_voice_chat_tile"), compact = compact)
-                        SquircleToolCard("Console", Icons.Rounded.Terminal, CxTileTeal, cardColor, dark, subtleBorder, onOpenCodeConsole, Modifier.weight(1f).testTag("exp_code_console_tile"), compact = compact)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gridGap)) {
-                        SquircleToolCard("DevTools", Icons.Rounded.DeveloperMode, CxTilePurple, cardColor, dark, subtleBorder, onOpenDevToolsInspector, Modifier.weight(1f).testTag("exp_devtools_tile"), compact = compact)
-                        SquircleToolCard("VM Lab", Icons.Rounded.Computer, CxTileSlate, cardColor, dark, subtleBorder, onOpenVmManager, Modifier.weight(1f).testTag("exp_vm_lab_tile"), compact = compact)
-                        SquircleToolCard("Themes", Icons.Rounded.Palette, CxTileOrange, cardColor, dark, subtleBorder, onOpenThemeStudio, Modifier.weight(1f).testTag("exp_theme_studio_tile"), compact = compact)
+
+                    sections.forEach { section ->
+                        val sectionTools = allTools.filter { it.category == section }
+                        Surface(
+                            shape = FeatureCardShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = subtleBorder,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(if (compact) 10.dp else 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(gridGap)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = section.sectionTitle,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${sectionTools.size} tools",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                sectionTools.chunked(3).forEach { rowTools ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(gridGap)
+                                    ) {
+                                        rowTools.forEach { tool ->
+                                            val tileMod = Modifier.weight(1f).let { base ->
+                                                if (tool.testTag != null) base.testTag(tool.testTag) else base
+                                            }
+                                            SquircleToolCard(
+                                                label = tool.label,
+                                                icon = tool.icon,
+                                                tint = tool.tint,
+                                                cardColor = cardColor,
+                                                dark = dark,
+                                                border = subtleBorder,
+                                                onClick = tool.onClick,
+                                                modifier = tileMod,
+                                                compact = compact
+                                            )
+                                        }
+                                        repeat((3 - rowTools.size).coerceAtLeast(0)) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1941,3 +2071,22 @@ private fun PeekStatChip(label: String, value: String) {
         }
     }
 }
+
+private enum class WorkbenchToolCategory(
+    val label: String,
+    val sectionTitle: String
+) {
+    ALL("All", "All Utilities"),
+    INSPECT("Inspect", "Inspect & Reconstruct"),
+    SECURITY("Security", "Security, Keys & AI"),
+    SYSTEM("System", "System & Studio")
+}
+
+private data class WorkbenchToolSpec(
+    val label: String,
+    val icon: ImageVector,
+    val tint: Color,
+    val category: WorkbenchToolCategory,
+    val testTag: String?,
+    val onClick: () -> Unit
+)
