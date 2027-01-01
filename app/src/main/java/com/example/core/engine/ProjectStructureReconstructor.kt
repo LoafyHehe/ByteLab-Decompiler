@@ -166,8 +166,12 @@ class ProjectStructureReconstructor(
         for (entry in entries) {
             if (entry.isDirectory) continue
             when {
-                entry.path == "AndroidManifest.xml" || entry.path == "base/manifest/AndroidManifest.xml" -> {
-                    val vName = if (entry.path == "AndroidManifest.xml") "AndroidManifest.xml" else "base/AndroidManifest.xml"
+                entry.path == "AndroidManifest.xml" || entry.path == "base/manifest/AndroidManifest.xml" || entry.path.endsWith("!/AndroidManifest.xml") -> {
+                    val vName = when {
+                        entry.path == "AndroidManifest.xml" -> "AndroidManifest.xml"
+                        entry.path.contains("!/") -> "${entry.path.substringBefore("!/").substringAfterLast('/')}/AndroidManifest.xml"
+                        else -> "base/AndroidManifest.xml"
+                    }
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
@@ -181,7 +185,7 @@ class ProjectStructureReconstructor(
                             sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
                             confidence = 0.94f,
                             isFrameworkGenerated = false,
-                            summary = "Decoded from binary AXML"
+                            summary = "Decoded AndroidManifest XML"
                         )
                     )
                 }
@@ -309,8 +313,8 @@ class ProjectStructureReconstructor(
                     )
                 }
 
-                (entry.path.startsWith("res/") || entry.path.startsWith("base/res/")) && entry.path.endsWith(".xml") -> {
-                    val rel = entry.path.removePrefix("base/").removePrefix("res/")
+                (entry.path.startsWith("res/") || entry.path.contains("/res/") || entry.path.contains("!/res/")) && entry.path.endsWith(".xml") -> {
+                    val rel = entry.path.substringAfter("!/res/").substringAfter("/res/").removePrefix("res/")
                     val vPath = "Resources/$rel"
                     addFile(
                         ReconstructedNode(
@@ -447,7 +451,10 @@ class ProjectStructureReconstructor(
                 }
 
                 entry.path.endsWith(".so") -> {
-                    val rel = entry.path.removePrefix("lib/")
+                    val rel = entry.path
+                        .substringAfter("!/lib/")
+                        .substringAfter("/lib/")
+                        .removePrefix("lib/")
                     val vPath = "Native Libraries/$rel"
                     val backend = when {
                         entry.path.contains("libflutter.so") || entry.path.contains("libapp.so") -> BackendType.FLUTTER
@@ -475,9 +482,22 @@ class ProjectStructureReconstructor(
                     )
                 }
 
-                entry.path.endsWith(".bundle") || entry.path.endsWith("index.android.bundle") || entry.path.endsWith("main.jsbundle") -> {
-                    val rel = entry.path.removePrefix("assets/").let { if (appPrefix != null) it.removePrefix(appPrefix) else it }
-                    val vPath = "Assets/$rel"
+                entry.path.endsWith(".bundle", ignoreCase = true) ||
+                    entry.path.endsWith(".jsbundle", ignoreCase = true) ||
+                    entry.path.endsWith(".bundle.js", ignoreCase = true) ||
+                    entry.path.endsWith(".hbc", ignoreCase = true) ||
+                    entry.path.endsWith(".hermes", ignoreCase = true) ||
+                    entry.path.endsWith("index.android.bundle", ignoreCase = true) ||
+                    entry.path.endsWith("main.jsbundle", ignoreCase = true) ||
+                    entry.path.endsWith(".min.js", ignoreCase = true) -> {
+                    val rel = entry.path
+                        .substringAfter("!/assets/")
+                        .substringAfter("/assets/")
+                        .removePrefix("assets/")
+                        .let { if (appPrefix != null) it.removePrefix(appPrefix) else it }
+                        .trimStart('/')
+                    val vPath = "App Source (JS)/$rel"
+                    val isHermesExt = entry.path.endsWith(".hbc", ignoreCase = true) || entry.path.endsWith(".hermes", ignoreCase = true)
                     addFile(
                         ReconstructedNode(
                             projectId = projectId,
@@ -489,9 +509,9 @@ class ProjectStructureReconstructor(
                             provenance = SourceProvenance.DECOMPILED_REPRESENTATION,
                             recommendedBackend = BackendType.REACT_NATIVE,
                             sizeBytes = entry.uncompressedSize.coerceAtLeast(0L),
-                            confidence = 0.74f,
+                            confidence = 0.86f,
                             isFrameworkGenerated = false,
-                            summary = "React Native JS / Hermes bundle"
+                            summary = if (isHermesExt) "Hermes compiled JS bytecode (.hbc)" else "JS / Metro / Hermes bundle (decompiled)"
                         )
                     )
                 }
@@ -616,9 +636,19 @@ class ProjectStructureReconstructor(
                     )
                 }
 
-                entry.path.startsWith("assets/") || (appPrefix != null && entry.path.startsWith(appPrefix)) -> {
+                entry.path.startsWith("assets/") ||
+                    entry.path.contains("/assets/") ||
+                    entry.path.contains("!/assets/") ||
+                    (appPrefix != null && entry.path.startsWith(appPrefix)) -> {
                     val isFlutterAsset = entry.path.contains("flutter_assets/")
-                    val rel = if (appPrefix != null) entry.path.removePrefix(appPrefix) else entry.path.removePrefix("assets/")
+                    val rel = if (appPrefix != null) {
+                        entry.path.removePrefix(appPrefix)
+                    } else {
+                        entry.path
+                            .substringAfter("!/assets/")
+                            .substringAfter("/assets/")
+                            .removePrefix("assets/")
+                    }
                     val vPath = when {
                         isFlutterAsset -> "App Source (Flutter)/$rel"
                         appPrefix != null -> "iOS Bundle Assets/$rel"

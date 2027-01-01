@@ -38,6 +38,13 @@ object AxmlDecoder {
 
     fun decode(bytes: ByteArray, maxOutputChars: Int = 180_000): String {
         if (bytes.size < 8) return "<!-- Empty or malformed AXML -->"
+        if (!isBinaryXml(bytes)) {
+            if (isPlainTextXml(bytes)) {
+                return String(bytes, Charsets.UTF_8)
+            }
+            decodeProtoXml(bytes, maxOutputChars)?.let { return it }
+            return String(bytes, Charsets.UTF_8)
+        }
         if (NativeBridge.isAvailable) {
             val rawHeader = NativeBridge.inspectAxmlHeaderJson(bytes)
             if (rawHeader != null) {
@@ -45,12 +52,10 @@ object AxmlDecoder {
                     Json.parseToJsonElement(rawHeader).jsonObject["is_axml"]?.jsonPrimitive?.booleanOrNull
                 }.getOrNull()
                 if (isNativeAxml == false) {
+                    decodeProtoXml(bytes, maxOutputChars)?.let { return it }
                     return String(bytes, Charsets.UTF_8)
                 }
             }
-        }
-        if (!isBinaryXml(bytes)) {
-            return String(bytes, Charsets.UTF_8)
         }
 
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -295,6 +300,331 @@ object AxmlDecoder {
             .replace("\"", "&quot;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
+    }
+
+    private fun isPlainTextXml(bytes: ByteArray): Boolean {
+        val sample = bytes.take(64)
+        var i = 0
+        while (i < sample.size && sample[i].toInt() in listOf(0x20, 0x09, 0x0A, 0x0D)) i++
+        if (i + 1 < sample.size && sample[i] == '<'.code.toByte()) return true
+        // UTF-8 BOM + '<'
+        if (i + 3 < sample.size && sample[i] == 0xEF.toByte() && sample[i + 1] == 0xBB.toByte() &&
+            sample[i + 2] == 0xBF.toByte() && sample[i + 3] == '<'.code.toByte()
+        ) return true
+        return false
+    }
+
+    /**
+     * Decodes Android App Bundle (.aab) aapt2 Protobuf XML (`aapt.pb.XmlNode`) into readable XML.
+     * Returns null if [bytes] does not match a valid Protobuf XmlNode root.
+     */
+    internal fun decodeProtoXml(bytes: ByteArray, maxOutputChars: Int = 180_000): String? {
+        if (bytes.size < 4 || (bytes[0].toInt() and 0xFF) != 0x0A) return null
+        return runCatching {
+            val sb = StringBuilder(minOf(bytes.size * 2, 32_768))
+            sb.appendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+            val nsMap = LinkedHashMap<String, String>()
+            val parsedRoot = parseProtoXmlNode(bytes, 0, bytes.size, depth = 0, nsMap = nsMap, sb = sb, maxOutputChars = maxOutputChars)
+            if (parsedRoot && sb.length > 44) sb.toString() else null
+        }.getOrNull()
+    }
+
+    private data class ProtoAttr(val nsUri: String, val name: String, val value: String)
+    private data class ProtoNs(val prefix: String, val uri: String)
+
+    private fun parseProtoXmlNode(
+        data: ByteArray,
+        start: Int,
+        end: Int,
+        depth: Int,
+        nsMap: MutableMap<String, String>,
+        sb: StringBuilder,
+        maxOutputChars: Int
+    ): Boolean {
+        if (depth > 48 || sb.length >= maxOutputChars) return false
+        var pos = start
+        var didRender = false
+        while (pos < end) {
+            val tagRes = readVarint(data, pos, end) ?: break
+            val tag = tagRes.first
+            pos = tagRes.second
+            val fieldNum = (tag ushr 3).toInt()
+            val wireType = (tag and 0x7).toInt()
+            when (wireType) {
+                2 -> {
+                    val lenRes = readVarint(data, pos, end) ?: break
+                    val len = lenRes.first.toInt().coerceAtLeast(0)
+                    pos = lenRes.second
+                    if (pos + len > end) break
+                    when (fieldNum) {
+                        1 -> if (parseProtoXmlElement(data, pos, pos + len, depth, nsMap, sb, maxOutputChars)) didRender = true
+                        2 -> {
+                            val txt = String(data, pos, len, Charsets.UTF_8).trim()
+                            if (txt.isNotEmpty()) {
+                                sb.appendIndent(depth).appendLine(escapeXml(txt))
+                                didRender = true
+                            }
+                        }
+                    }
+                    pos += len
+                }
+                0 -> pos = readVarint(data, pos, end)?.second ?: break
+                1 -> pos += 8
+                5 -> pos += 4
+                else -> break
+            }
+        }
+        return didRender
+    }
+
+    private fun parseProtoXmlElement(
+        data: ByteArray,
+        start: Int,
+        end: Int,
+        depth: Int,
+        nsMap: MutableMap<String, String>,
+        sb: StringBuilder,
+        maxOutputChars: Int
+    ): Boolean {
+        if (depth > 48 || sb.length >= maxOutputChars) return false
+        val decls = ArrayList<ProtoNs>()
+        var nsUri = ""
+        var elemName = ""
+        val attrs = ArrayList<ProtoAttr>()
+        val childRanges = ArrayList<IntRange>()
+
+        var pos = start
+        while (pos < end) {
+            val tagRes = readVarint(data, pos, end) ?: break
+            val tag = tagRes.first
+            pos = tagRes.second
+            val fieldNum = (tag ushr 3).toInt()
+            val wireType = (tag and 0x7).toInt()
+            when (wireType) {
+                2 -> {
+                    val lenRes = readVarint(data, pos, end) ?: break
+                    val len = lenRes.first.toInt().coerceAtLeast(0)
+                    pos = lenRes.second
+                    if (pos + len > end) break
+                    when (fieldNum) {
+                        1 -> parseProtoNamespace(data, pos, pos + len)?.let { decls.add(it) }
+                        2 -> nsUri = String(data, pos, len, Charsets.UTF_8)
+                        3 -> elemName = String(data, pos, len, Charsets.UTF_8)
+                        4 -> parseProtoAttribute(data, pos, pos + len)?.let { attrs.add(it) }
+                        5 -> childRanges.add(pos until (pos + len))
+                    }
+                    pos += len
+                }
+                0 -> pos = readVarint(data, pos, end)?.second ?: break
+                1 -> pos += 8
+                5 -> pos += 4
+                else -> break
+            }
+        }
+
+        if (elemName.isBlank()) return false
+        val prevNs = LinkedHashMap<String, String?>()
+        for (ns in decls) {
+            prevNs[ns.uri] = nsMap[ns.uri]
+            nsMap[ns.uri] = ns.prefix
+        }
+
+        val qElem = nsMap[nsUri]?.takeIf { it.isNotBlank() }?.let { "$it:$elemName" } ?: elemName
+        sb.appendIndent(depth).append('<').append(qElem)
+        for (ns in decls) {
+            sb.append(" xmlns:").append(ns.prefix).append("=\"").append(escapeXml(ns.uri)).append('"')
+        }
+        for (a in attrs) {
+            val aPrefix = nsMap[a.nsUri]?.takeIf { it.isNotBlank() }
+                ?: if (a.nsUri.contains("android", ignoreCase = true)) "android" else null
+            val qAttr = if (aPrefix != null) "$aPrefix:${a.name}" else a.name
+            sb.append(' ').append(qAttr).append("=\"").append(escapeXml(a.value)).append('"')
+        }
+
+        if (childRanges.isEmpty()) {
+            sb.appendLine(" />")
+        } else {
+            sb.appendLine(">")
+            for (r in childRanges) {
+                if (sb.length >= maxOutputChars) break
+                parseProtoXmlNode(data, r.first, r.last + 1, depth + 1, nsMap, sb, maxOutputChars)
+            }
+            sb.appendIndent(depth).append("</").append(qElem).appendLine(">")
+        }
+
+        for ((u, old) in prevNs) {
+            if (old == null) nsMap.remove(u) else nsMap[u] = old
+        }
+        return true
+    }
+
+    private fun parseProtoNamespace(data: ByteArray, start: Int, end: Int): ProtoNs? {
+        var prefix = ""
+        var uri = ""
+        var pos = start
+        while (pos < end) {
+            val tagRes = readVarint(data, pos, end) ?: break
+            val fieldNum = (tagRes.first ushr 3).toInt()
+            val wireType = (tagRes.first and 0x7).toInt()
+            pos = tagRes.second
+            when (wireType) {
+                2 -> {
+                    val lenRes = readVarint(data, pos, end) ?: break
+                    val len = lenRes.first.toInt().coerceAtLeast(0)
+                    pos = lenRes.second
+                    if (pos + len > end) break
+                    if (fieldNum == 1) prefix = String(data, pos, len, Charsets.UTF_8)
+                    else if (fieldNum == 2) uri = String(data, pos, len, Charsets.UTF_8)
+                    pos += len
+                }
+                0 -> pos = readVarint(data, pos, end)?.second ?: break
+                1 -> pos += 8
+                5 -> pos += 4
+                else -> break
+            }
+        }
+        return if (prefix.isNotEmpty() && uri.isNotEmpty()) ProtoNs(prefix, uri) else null
+    }
+
+    private fun parseProtoAttribute(data: ByteArray, start: Int, end: Int): ProtoAttr? {
+        var nsUri = ""
+        var name = ""
+        var value = ""
+        var resId = 0
+        var pos = start
+        while (pos < end) {
+            val tagRes = readVarint(data, pos, end) ?: break
+            val fieldNum = (tagRes.first ushr 3).toInt()
+            val wireType = (tagRes.first and 0x7).toInt()
+            pos = tagRes.second
+            when (wireType) {
+                2 -> {
+                    val lenRes = readVarint(data, pos, end) ?: break
+                    val len = lenRes.first.toInt().coerceAtLeast(0)
+                    pos = lenRes.second
+                    if (pos + len > end) break
+                    when (fieldNum) {
+                        1 -> nsUri = String(data, pos, len, Charsets.UTF_8)
+                        2 -> name = String(data, pos, len, Charsets.UTF_8)
+                        3 -> value = String(data, pos, len, Charsets.UTF_8)
+                        6 -> if (value.isEmpty()) value = parseProtoCompiledItemHint(data, pos, pos + len).orEmpty()
+                    }
+                    pos += len
+                }
+                0 -> {
+                    val vRes = readVarint(data, pos, end) ?: break
+                    if (fieldNum == 5) resId = vRes.first.toInt()
+                    pos = vRes.second
+                }
+                1 -> pos += 8
+                5 -> pos += 4
+                else -> break
+            }
+        }
+        if (name.isBlank()) return null
+        val resolvedVal = value.ifEmpty { if (resId != 0) "@0x%08x".format(resId) else "" }
+        return ProtoAttr(nsUri, name, resolvedVal)
+    }
+
+    private fun parseProtoCompiledItemHint(data: ByteArray, start: Int, end: Int): String? {
+        var pos = start
+        while (pos < end) {
+            val tagRes = readVarint(data, pos, end) ?: break
+            val fieldNum = (tagRes.first ushr 3).toInt()
+            val wireType = (tagRes.first and 0x7).toInt()
+            pos = tagRes.second
+            when (wireType) {
+                2 -> {
+                    val lenRes = readVarint(data, pos, end) ?: break
+                    val len = lenRes.first.toInt().coerceAtLeast(0)
+                    pos = lenRes.second
+                    if (pos + len > end) break
+                    if (fieldNum == 1) { // ref
+                        val inner = parseProtoRefId(data, pos, pos + len)
+                        if (inner != null) return "@0x%08x".format(inner)
+                    } else if (fieldNum == 2 || fieldNum == 3) { // str / raw_str
+                        val s = String(data, pos, len, Charsets.UTF_8)
+                        if (s.isNotEmpty() && !s.startsWith("\u0000")) return s
+                    } else if (fieldNum == 4) { // prim
+                        parseProtoPrimHint(data, pos, pos + len)?.let { return it }
+                    }
+                    pos += len
+                }
+                0 -> pos = readVarint(data, pos, end)?.second ?: break
+                1 -> pos += 8
+                5 -> pos += 4
+                else -> break
+            }
+        }
+        return null
+    }
+
+    private fun parseProtoRefId(data: ByteArray, start: Int, end: Int): Int? {
+        var pos = start
+        while (pos < end) {
+            val tagRes = readVarint(data, pos, end) ?: break
+            val fieldNum = (tagRes.first ushr 3).toInt()
+            val wireType = (tagRes.first and 0x7).toInt()
+            pos = tagRes.second
+            when (wireType) {
+                0 -> {
+                    val v = readVarint(data, pos, end) ?: break
+                    if (fieldNum == 1) return v.first.toInt()
+                    pos = v.second
+                }
+                2 -> {
+                    val l = readVarint(data, pos, end) ?: break
+                    pos = l.second + l.first.toInt().coerceAtLeast(0)
+                }
+                1 -> pos += 8
+                5 -> pos += 4
+                else -> break
+            }
+        }
+        return null
+    }
+
+    private fun parseProtoPrimHint(data: ByteArray, start: Int, end: Int): String? {
+        var pos = start
+        while (pos < end) {
+            val tagRes = readVarint(data, pos, end) ?: break
+            val fieldNum = (tagRes.first ushr 3).toInt()
+            val wireType = (tagRes.first and 0x7).toInt()
+            pos = tagRes.second
+            when (wireType) {
+                0 -> {
+                    val v = readVarint(data, pos, end) ?: break
+                    when (fieldNum) {
+                        11 -> return if (v.first != 0L) "true" else "false"
+                        4 -> return v.first.toInt().toString()
+                        5 -> return "0x%x".format(v.first.toInt())
+                    }
+                    pos = v.second
+                }
+                2 -> {
+                    val l = readVarint(data, pos, end) ?: break
+                    pos = l.second + l.first.toInt().coerceAtLeast(0)
+                }
+                1 -> pos += 8
+                5 -> pos += 4
+                else -> break
+            }
+        }
+        return null
+    }
+
+    private fun readVarint(data: ByteArray, start: Int, end: Int): Pair<Long, Int>? {
+        var pos = start
+        var result = 0L
+        var shift = 0
+        while (pos < end && shift <= 63) {
+            val b = data[pos].toInt() and 0xFF
+            pos++
+            result = result or ((b.toLong() and 0x7FL) shl shift)
+            if ((b and 0x80) == 0) return result to pos
+            shift += 7
+        }
+        return null
     }
 
     private fun StringBuilder.appendIndent(depth: Int): StringBuilder {

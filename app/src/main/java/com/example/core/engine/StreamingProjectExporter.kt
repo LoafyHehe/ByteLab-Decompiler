@@ -86,28 +86,30 @@ class StreamingProjectExporter(
                     wasTruncated = wasTruncated,
                     maxEntries = maxEntries.coerceAtLeast(1)
                 )
-                usedPaths.add("BYTELAB_RECONSTRUCTION_REPORT.md")
-                totalBytesOut += writeTextEntry(zipOut, "BYTELAB_RECONSTRUCTION_REPORT.md", readme)
-                usedPaths.add("bytelab_metadata.json")
-                totalBytesOut += writeTextEntry(zipOut, "bytelab_metadata.json", metadataJson)
-                exportedFiles += 2
+        usedPaths.add("bytelab_reconstruction_report.md")
+        totalBytesOut += writeTextEntry(zipOut, "BYTELAB_RECONSTRUCTION_REPORT.md", readme)
+        usedPaths.add("bytelab_metadata.json")
+        totalBytesOut += writeTextEntry(zipOut, "bytelab_metadata.json", metadataJson)
+        exportedFiles += 2
 
-                var lastProgressMs = 0L
-                val rawQueue = ArrayList<Pair<ReconstructedNode, String>>()
-                val nonRawQueue = ArrayList<Pair<ReconstructedNode, String>>()
+        var lastProgressMs = 0L
+        val rawQueue = ArrayList<Pair<ReconstructedNode, String>>()
+        val nonRawQueue = ArrayList<Pair<ReconstructedNode, String>>()
 
-                for (node in exportable) {
-                    val safePath = archiveReader.sanitizeZipPath(node.virtualPath) ?: continue
-                    val canStreamRaw = zipSession != null &&
-                        node.rawArchivePath != null &&
-                        isRawStreamKind(node.kind) &&
-                        node.sizeBytes <= MAX_STREAM_ASSET_BYTES
-                    if (canStreamRaw) {
-                        rawQueue.add(node to safePath)
-                    } else {
-                        nonRawQueue.add(node to safePath)
-                    }
-                }
+        for (node in exportable) {
+            val safePath = archiveReader.sanitizeZipPath(node.virtualPath) ?: continue
+            val rawPath = node.rawArchivePath
+            val canStreamRaw = zipSession != null &&
+                rawPath != null &&
+                isRawStreamKind(node.kind) &&
+                node.sizeBytes <= MAX_STREAM_ASSET_BYTES &&
+                (!rawPath.contains("!/") || sourceIsZip)
+            if (canStreamRaw) {
+                rawQueue.add(node to safePath)
+            } else {
+                nonRawQueue.add(node to safePath)
+            }
+        }
 
                 // Write raw compressed assets sequentially in archive order with zero barriers while
                 // worker coroutines render source files concurrently in a bounded Channel pipeline.
@@ -176,11 +178,21 @@ class StreamingProjectExporter(
                             val skipCompress = isAlreadyCompressedPath(uniquePath)
                             zipOut.setLevel(if (skipCompress) Deflater.NO_COMPRESSION else Deflater.BEST_SPEED)
                             zipOut.putNextEntry(entry)
-                            val copied = zipSession!!.copyEntryToStreamBounded(
-                                rawPath,
-                                zipOut,
-                                MAX_STREAM_ASSET_BYTES
-                            )
+                            val copied = if (rawPath.contains("!/")) {
+                                val nestedBytes = archiveReader.readEntryBounded(
+                                    sourceFile,
+                                    rawPath,
+                                    MAX_STREAM_ASSET_BYTES.toInt()
+                                ).bytes
+                                zipOut.write(nestedBytes)
+                                nestedBytes.size.toLong()
+                            } else {
+                                zipSession!!.copyEntryToStreamBounded(
+                                    rawPath,
+                                    zipOut,
+                                    MAX_STREAM_ASSET_BYTES
+                                )
+                            }
                             zipOut.closeEntry()
                             totalBytesOut += copied
                             exportedFiles++
@@ -266,7 +278,7 @@ class StreamingProjectExporter(
                 ),
                 Charsets.UTF_8
             )
-            usedPaths.add("BYTELAB_RECONSTRUCTION_REPORT.md")
+            usedPaths.add("bytelab_reconstruction_report.md")
             extraFiles.add(NativeExtraFile("BYTELAB_RECONSTRUCTION_REPORT.md", readmeFile.absolutePath))
 
             val metaFile = File(stageDir, "f_${stageIndex++}.tmp")
@@ -289,32 +301,52 @@ class StreamingProjectExporter(
 
             for (node in exportable) {
                 val safePath = archiveReader.sanitizeZipPath(node.virtualPath) ?: continue
-                if (node.rawArchivePath != null &&
+                val rawPath = node.rawArchivePath
+                if (rawPath != null &&
+                    !rawPath.contains("!/") &&
                     isRawStreamKind(node.kind) &&
                     node.sizeBytes <= MAX_STREAM_ASSET_BYTES
                 ) {
                     val uniquePath = deduplicateZipPath(safePath, usedPaths)
-                    rawCopies.add(NativeRawCopy(src = node.rawArchivePath, dst = uniquePath))
+                    rawCopies.add(NativeRawCopy(src = rawPath, dst = uniquePath))
                     reportFastStep(node.displayName)
                 } else {
                     nonRawWork.add(Triple(node, safePath, stageIndex++))
                 }
             }
 
-            // Render & write non-raw files in parallel across worker cores using buffered I/O
+            // Render & write non-raw and nested split-APK raw files in parallel across worker cores
             val parallelism = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
             coroutineScope {
                 nonRawWork.chunked(parallelism * 4).forEach { chunk ->
                     val results = chunk.map { (node, safePath, tmpIdx) ->
                         async(Dispatchers.Default) {
                             runCatching {
-                                val rendered = renderNodeContent(node)
-                                val resolvedPath = resolveExportPath(safePath, rendered)
-                                val tmp = File(stageDir, "f_$tmpIdx.tmp")
-                                BufferedOutputStream(FileOutputStream(tmp), 32 * 1024).use { bos ->
-                                    bos.write(rendered.content.toByteArray(Charsets.UTF_8))
+                                val rawPath = node.rawArchivePath
+                                if (rawPath != null &&
+                                    rawPath.contains("!/") &&
+                                    isRawStreamKind(node.kind) &&
+                                    node.sizeBytes <= MAX_STREAM_ASSET_BYTES
+                                ) {
+                                    val nestedBytes = archiveReader.readEntryBounded(
+                                        sourceFile,
+                                        rawPath,
+                                        MAX_STREAM_ASSET_BYTES.toInt()
+                                    ).bytes
+                                    val tmp = File(stageDir, "f_$tmpIdx.tmp")
+                                    BufferedOutputStream(FileOutputStream(tmp), 32 * 1024).use { bos ->
+                                        bos.write(nestedBytes)
+                                    }
+                                    Triple(node.displayName, safePath, tmp.absolutePath)
+                                } else {
+                                    val rendered = renderNodeContent(node)
+                                    val resolvedPath = resolveExportPath(safePath, rendered)
+                                    val tmp = File(stageDir, "f_$tmpIdx.tmp")
+                                    BufferedOutputStream(FileOutputStream(tmp), 32 * 1024).use { bos ->
+                                        bos.write(rendered.content.toByteArray(Charsets.UTF_8))
+                                    }
+                                    Triple(node.displayName, resolvedPath, tmp.absolutePath)
                                 }
-                                Triple(node.displayName, resolvedPath, tmp.absolutePath)
                             }
                         }
                     }.awaitAll()
@@ -400,8 +432,8 @@ class StreamingProjectExporter(
         return bytes.size.toLong()
     }
 
-    private fun deduplicateZipPath(path: String, usedPaths: MutableSet<String>): String {
-        if (usedPaths.add(path)) return path
+    private fun deduplicateZipPath(path: String, usedPathsLower: MutableSet<String>): String {
+        if (usedPathsLower.add(path.lowercase())) return path
         val dot = path.lastIndexOf('.')
         val slash = path.lastIndexOf('/')
         val base = if (dot > slash) path.substring(0, dot) else path
@@ -409,7 +441,7 @@ class StreamingProjectExporter(
         var i = 1
         while (true) {
             val candidate = "${base}_$i$ext"
-            if (usedPaths.add(candidate)) return candidate
+            if (usedPathsLower.add(candidate.lowercase())) return candidate
             i++
         }
     }
@@ -460,7 +492,7 @@ class StreamingProjectExporter(
         private const val STREAM_BUF = 512 * 1024
         private const val PROGRESS_INTERVAL_COUNT = 25
         private const val PROGRESS_INTERVAL_MS = 120L
-        const val MAX_EXPORT_ENTRIES = 3000
+        const val MAX_EXPORT_ENTRIES = 8000
         private const val MAX_STREAM_ASSET_BYTES = 16L * 1024L * 1024L
         private val ALREADY_COMPRESSED_EXTS = setOf(
             "png", "jpg", "jpeg", "webp", "gif", "mp3", "mp4", "m4a", "ogg", "opus",
@@ -589,6 +621,9 @@ class StreamingProjectExporter(
             NodeKind.RUST_CRATE,
             NodeKind.PYTHON_MODULE,
             NodeKind.LUA_SCRIPT,
+            NodeKind.JS_BUNDLE,
+            NodeKind.SCRIPT_SOURCE,
+            NodeKind.WASM_MODULE,
             NodeKind.ACTIONSCRIPT,
             NodeKind.IOS_SYMBOL -> true
             else -> false

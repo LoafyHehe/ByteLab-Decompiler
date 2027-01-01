@@ -14,6 +14,9 @@ import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstructio
 import com.android.tools.smali.dexlib2.iface.instruction.ThreeRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.formats.ArrayPayload
+import com.android.tools.smali.dexlib2.iface.instruction.formats.PackedSwitchPayload
+import com.android.tools.smali.dexlib2.iface.instruction.formats.SparseSwitchPayload
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
@@ -120,7 +123,7 @@ object FastJavaDecompiler {
         val fields = classDef.fields.toList()
         if (fields.isNotEmpty()) {
             sb.appendLine()
-            for (f in fields.take(250)) {
+            for (f in fields.take(2500)) {
                 renderAnnotations(f.annotations, sb, indent = "    ", typeFormatter = typeFormatter)
                 val fAccess = formatAccess(f.accessFlags)
                 val fType = typeFormatter(f.type)
@@ -128,14 +131,21 @@ object FastJavaDecompiler {
                 val initStr = if (initialVal != null) " = $initialVal" else ""
                 sb.appendLine("    $fAccess$fType ${f.name}$initStr;")
             }
+            if (fields.size > 2500) {
+                sb.appendLine("    // ... ${fields.size - 2500} additional field(s)")
+            }
         }
 
         // 5. Methods & Constructors
         val methods = classDef.methods.toList()
         if (methods.isNotEmpty()) {
-            for (m in methods.take(300)) {
+            for (m in methods.take(2500)) {
                 sb.appendLine()
                 renderMethod(m, simpleName, isInterface || isAnnotation, typeFormatter, sb)
+            }
+            if (methods.size > 2500) {
+                sb.appendLine()
+                sb.appendLine("    // ... ${methods.size - 2500} additional method(s)")
             }
         }
 
@@ -208,23 +218,45 @@ object FastJavaDecompiler {
     private fun decompileMethodBody(
         method: Method,
         typeFormatter: (String) -> String,
-        maxLines: Int = 220
+        maxLines: Int = 4000
     ): List<String> {
         val impl = method.implementation ?: return emptyList()
         val instrs = impl.instructions.toList()
         if (instrs.isEmpty()) return emptyList()
 
-        // Compute code-unit offset for every instruction
+        // Compute code-unit offset for every instruction & index payloads (switch tables, fill-array-data)
         val offsets = IntArray(instrs.size)
         var cursorOffset = 0
+        val packedPayloads = HashMap<Int, PackedSwitchPayload>()
+        val sparsePayloads = HashMap<Int, SparseSwitchPayload>()
+        val arrayPayloads = HashMap<Int, ArrayPayload>()
         for (i in instrs.indices) {
             offsets[i] = cursorOffset
+            when (val ins = instrs[i]) {
+                is PackedSwitchPayload -> packedPayloads[cursorOffset] = ins
+                is SparseSwitchPayload -> sparsePayloads[cursorOffset] = ins
+                is ArrayPayload -> arrayPayloads[cursorOffset] = ins
+            }
             cursorOffset += instrs[i].codeUnits
         }
         val totalCodeUnits = cursorOffset
         val offsetToIndex = HashMap<Int, Int>(instrs.size * 2)
         for (i in instrs.indices) {
             offsetToIndex[offsets[i]] = i
+        }
+
+        // Index try/catch handlers so encrypted control-flow blocks stay annotated and recover registers
+        val tryStartMap = HashMap<Int, MutableList<Pair<Int, String>>>()
+        val catchHandlerMap = HashMap<Int, MutableList<String>>()
+        for (tb in impl.tryBlocks) {
+            val tryEnd = tb.startCodeAddress + tb.codeUnitCount
+            val labels = tb.exceptionHandlers.map { h ->
+                val exName = h.exceptionType?.let(typeFormatter) ?: "Throwable"
+                catchHandlerMap.getOrPut(h.handlerCodeAddress) { ArrayList() }.add(exName)
+                exName
+            }.distinct()
+            tryStartMap.getOrPut(tb.startCodeAddress) { ArrayList() }
+                .add(tryEnd to labels.joinToString(" | "))
         }
 
         val regs = HashMap<Int, String>(32)
@@ -259,6 +291,13 @@ object FastJavaDecompiler {
             }
         }
 
+        for (tb in impl.tryBlocks) {
+            for (h in tb.exceptionHandlers) {
+                if (h.handlerCodeAddress == 0) continue
+                snapshots.putIfAbsent(h.handlerCodeAddress, RegSnapshot(HashMap(regs), HashMap(regTypes)))
+            }
+        }
+
         for (i in instrs.indices) {
             if (lines.size >= maxLines) {
                 while (openBlocks.isNotEmpty()) {
@@ -286,6 +325,20 @@ object FastJavaDecompiler {
                 justTerminated = false
             }
 
+            // Annotate try/catch boundaries and save snapshots at try entry
+            tryStartMap[curOffset]?.forEach { (tryEnd, exNames) ->
+                for (tb in impl.tryBlocks) {
+                    if (tb.startCodeAddress == curOffset) {
+                        tb.exceptionHandlers.forEach { h -> saveSnapshot(h.handlerCodeAddress) }
+                    }
+                }
+                emitLine("// try (@0x${curOffset.toString(16)}..@0x${tryEnd.toString(16)}) -> catch ($exNames)")
+            }
+            catchHandlerMap[curOffset]?.let { exNames ->
+                emitLine("// catch (${exNames.joinToString(" | ")}) @0x${curOffset.toString(16)}")
+                justTerminated = false
+            }
+
             // Close any structured if/else blocks whose end offset has been reached
             while (openBlocks.isNotEmpty() && openBlocks.last().endOffset <= curOffset) {
                 openBlocks.removeLast()
@@ -293,10 +346,15 @@ object FastJavaDecompiler {
             }
 
             when {
+                op == Opcode.NOP ||
+                    op == Opcode.PACKED_SWITCH_PAYLOAD ||
+                    op == Opcode.SPARSE_SWITCH_PAYLOAD ||
+                    op == Opcode.ARRAY_PAYLOAD -> Unit
+
                 op == Opcode.CONST_STRING || op == Opcode.CONST_STRING_JUMBO -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA ?: continue
                     val str = ((instr as? ReferenceInstruction)?.reference as? StringReference)?.string.orEmpty()
-                    val escaped = str.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").take(180)
+                    val escaped = str.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").take(4096)
                     regs[reg] = "\"$escaped\""
                     regTypes[reg] = "Ljava/lang/String;"
                 }
@@ -354,6 +412,55 @@ object FastJavaDecompiler {
                     val elemType = typeFormatter(typeRef).removeSuffix("[]")
                     regs[instr.registerA] = "new $elemType[$size]"
                     regTypes[instr.registerA] = typeRef
+                }
+
+                op == Opcode.FILLED_NEW_ARRAY || op == Opcode.FILLED_NEW_ARRAY_RANGE -> {
+                    val typeRef = ((instr as? ReferenceInstruction)?.reference as? TypeReference)?.type.orEmpty()
+                    val elemType = typeFormatter(typeRef).removeSuffix("[]")
+                    val argRegs = collectInvokeRegisters(instr)
+                    val elems = argRegs.joinToString(", ") { r -> regs[r] ?: "r$r" }
+                    lastResult = "new $elemType[] { $elems }"
+                    lastResultType = typeRef
+                }
+
+                op == Opcode.FILL_ARRAY_DATA -> {
+                    val reg = (instr as? OneRegisterInstruction)?.registerA ?: continue
+                    val delta = (instr as? OffsetInstruction)?.codeOffset ?: 0
+                    val payload = arrayPayloads[curOffset + delta]
+                    val arrName = regs[reg] ?: "r$reg"
+                    if (payload != null) {
+                        val elems = payload.arrayElements
+                        val width = payload.elementWidth
+                        val maxShow = 128
+                        val preview = elems.take(maxShow).joinToString(", ") { num ->
+                            if (width == 8) "${num.toLong()}L" else num.toString()
+                        } + if (elems.size > maxShow) ", /* +${elems.size - maxShow} more */" else ""
+                        val asciiHint = if (width == 1 && elems.isNotEmpty()) {
+                            val ascii = elems.take(96).map { (it.toInt() and 0xFF) }.takeWhile { it in 32..126 }
+                            if (ascii.size >= 4 && ascii.size == minOf(elems.size, 96)) {
+                                " /* ascii: \"${ascii.map { it.toChar() }.joinToString("").replace("*/", "* /")}\" */"
+                            } else ""
+                        } else ""
+                        val typePrefix = when (width) {
+                            1 -> "byte[]"
+                            2 -> "short[]"
+                            8 -> "long[]"
+                            else -> "int[]"
+                        }
+                        val targetExpr = if (arrName.startsWith("new ")) {
+                            val varName = nextVar()
+                            emitLine("$typePrefix $varName = { $preview };$asciiHint")
+                            regs[reg] = varName
+                            regTypes[reg] = "[${when (width) { 1 -> "B"; 2 -> "S"; 8 -> "J"; else -> "I" }}"
+                            varName
+                        } else {
+                            emitLine("$arrName = new ${typePrefix.removeSuffix("[]")}[] { $preview };$asciiHint")
+                            arrName
+                        }
+                        lastResult = targetExpr
+                    } else {
+                        emitLine("// fill-array-data($arrName, @0x${(curOffset + delta).toString(16)})")
+                    }
                 }
 
                 op == Opcode.ARRAY_LENGTH && instr is TwoRegisterInstruction -> {
@@ -689,7 +796,28 @@ object FastJavaDecompiler {
                 op == Opcode.PACKED_SWITCH || op == Opcode.SPARSE_SWITCH -> {
                     val reg = (instr as? OneRegisterInstruction)?.registerA
                     val expr = reg?.let { regs[it] ?: "r$it" } ?: "value"
-                    emitLine("switch ($expr) { /* cases omitted */ }")
+                    val delta = (instr as? OffsetInstruction)?.codeOffset ?: 0
+                    val payloadOff = curOffset + delta
+                    val elements = when (op) {
+                        Opcode.PACKED_SWITCH -> packedPayloads[payloadOff]?.switchElements
+                        else -> sparsePayloads[payloadOff]?.switchElements
+                    }
+                    if (elements.isNullOrEmpty()) {
+                        emitLine("switch ($expr) { /* payload @0x${payloadOff.toString(16)} */ }")
+                    } else {
+                        emitLine("switch ($expr) {")
+                        for (el in elements.take(128)) {
+                            val targetOff = curOffset + el.offset
+                            saveSnapshot(targetOff)
+                            emitLine("    case ${el.key}: /* -> @0x${targetOff.toString(16)} */ break;")
+                        }
+                        if (elements.size > 128) {
+                            emitLine("    // ... +${elements.size - 128} additional switch cases")
+                        }
+                        saveSnapshot(curOffset + instr.codeUnits)
+                        emitLine("    default: break;")
+                        emitLine("}")
+                    }
                 }
 
                 op == Opcode.RETURN_VOID -> {

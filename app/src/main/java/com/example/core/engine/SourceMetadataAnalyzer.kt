@@ -165,23 +165,34 @@ class SourceMetadataAnalyzer {
         }
         val hasUnityMono = entries.any { it.path.contains("libmono") || it.path.contains("assets/bin/Data/Managed/") }
         val hasReactNative = entries.any {
-            it.path.contains("index.android.bundle") ||
-                it.path.contains("main.jsbundle") ||
-                it.path.contains("libhermes.so") ||
-                it.path.contains("libreactnative") ||
-                it.path.contains("libjsc.so") ||
-                it.path.contains("hermes.framework/")
+            val p = it.path.lowercase()
+            p.contains("index.android.bundle") ||
+                p.contains("main.jsbundle") ||
+                p.endsWith(".hbc") ||
+                p.endsWith(".jsbundle") ||
+                p.endsWith(".bundle.js") ||
+                p.contains("libhermes.so") ||
+                p.contains("libreactnative") ||
+                p.contains("libjsc.so") ||
+                p.contains("hermes.framework/")
         }
         val hasGodot = entries.any {
             it.path.contains("libgodot_android.so") ||
                 it.path.endsWith(".pck", ignoreCase = true) ||
                 it.path.contains("project.godot")
         }
-        val hasHermes = entries.any { it.path.contains("libhermes.so") || it.path.contains("hermes.framework/") }
+        val hasHermes = entries.any {
+            val p = it.path.lowercase()
+            p.contains("libhermes.so") || p.contains("hermes.framework/") || p.endsWith(".hbc") || p.endsWith(".hermes")
+        }
         val jsBundles = entries.filter {
             !it.isDirectory && (it.path.endsWith(".bundle", ignoreCase = true) ||
                 it.path.endsWith(".js", ignoreCase = true) ||
-                it.path.endsWith(".jsbundle", ignoreCase = true))
+                it.path.endsWith(".cjs", ignoreCase = true) ||
+                it.path.endsWith(".mjs", ignoreCase = true) ||
+                it.path.endsWith(".jsbundle", ignoreCase = true) ||
+                it.path.endsWith(".hbc", ignoreCase = true) ||
+                it.path.endsWith(".hermes", ignoreCase = true))
         }
         val pckFiles = entries.filter { !it.isDirectory && it.path.endsWith(".pck", ignoreCase = true) }
         val peAssemblies = entries.filter {

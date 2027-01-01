@@ -231,19 +231,81 @@ class StreamingArchiveReader {
     }
 
     /**
-     * Reads at most [maxBytes] of a single ZIP entry while enforcing decompression ratio checks.
+     * Reads at most [maxBytes] of a single ZIP entry (or nested `outer.apk!/inner/entry` path)
+     * while enforcing decompression ratio checks.
      */
     fun readEntryBounded(
         archiveFile: File,
         entryPath: String,
         maxBytes: Int = MAX_TEXT_PREVIEW_BYTES
     ): ReadResult {
+        val nestedIdx = entryPath.indexOf("!/")
+        if (nestedIdx >= 0) {
+            return readNestedZipEntryBounded(archiveFile, entryPath, maxBytes)
+        }
         ZipFile(archiveFile).use { zip ->
             val entry = zip.getEntry(entryPath)
                 ?: return ReadResult(ByteArray(0), isTruncated = false, actualBytesRead = 0L)
             zip.getInputStream(entry).use { input ->
                 return readStreamBounded(input, entry.compressedSize, maxBytes)
             }
+        }
+    }
+
+    /**
+     * Reads a bounded slice regardless of whether [sourceFile] is a standalone file,
+     * a direct ZIP entry, or a nested archive entry (`base.apk!/assets/index.android.bundle`).
+     */
+    fun readEntryOrStandaloneBounded(
+        sourceFile: File,
+        entryPath: String,
+        maxBytes: Int = MAX_TEXT_PREVIEW_BYTES
+    ): ReadResult {
+        if (!sourceFile.exists() || !sourceFile.isFile) {
+            return ReadResult(ByteArray(0), isTruncated = false, actualBytesRead = 0L)
+        }
+        return if (isZipArchive(sourceFile)) {
+            readEntryBounded(sourceFile, entryPath, maxBytes)
+        } else {
+            sourceFile.inputStream().use { input ->
+                readStreamBounded(input, sourceFile.length(), maxBytes)
+            }
+        }
+    }
+
+    private fun readNestedZipEntryBounded(
+        outerArchive: File,
+        combinedPath: String,
+        maxBytes: Int
+    ): ReadResult {
+        val sepIdx = combinedPath.indexOf("!/")
+        if (sepIdx <= 0) return ReadResult(ByteArray(0), isTruncated = false, actualBytesRead = 0L)
+        val outerEntryPath = combinedPath.substring(0, sepIdx)
+        val innerEntryPath = combinedPath.substring(sepIdx + 2).replace('\\', '/').trimStart('/')
+        if (innerEntryPath.isEmpty()) return ReadResult(ByteArray(0), isTruncated = false, actualBytesRead = 0L)
+
+        return runCatching {
+            ZipFile(outerArchive).use { zip ->
+                val outerEntry = zip.getEntry(outerEntryPath)
+                    ?: return@use ReadResult(ByteArray(0), isTruncated = false, actualBytesRead = 0L)
+                var matched: ReadResult? = null
+                zip.getInputStream(outerEntry).use { raw ->
+                    java.util.zip.ZipInputStream(raw.buffered(STREAM_BUFFER_SIZE)).use { zis ->
+                        var sub = zis.nextEntry
+                        while (sub != null) {
+                            val subNorm = sub.name.replace('\\', '/').trimStart('/')
+                            if (!sub.isDirectory && subNorm == innerEntryPath) {
+                                matched = readStreamBounded(zis, sub.compressedSize, maxBytes)
+                                break
+                            }
+                            sub = zis.nextEntry
+                        }
+                    }
+                }
+                matched ?: ReadResult(ByteArray(0), isTruncated = false, actualBytesRead = 0L)
+            }
+        }.getOrElse {
+            ReadResult(ByteArray(0), isTruncated = false, actualBytesRead = 0L)
         }
     }
 

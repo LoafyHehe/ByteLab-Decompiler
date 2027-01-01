@@ -272,7 +272,7 @@ object JvmClassIndexer {
     ): NestedApkExtraction {
         val apkEntries = entries.filter { !it.isDirectory && it.path.endsWith(".apk", ignoreCase = true) }
             .sortedByDescending { it.path.equals("base.apk", ignoreCase = true) || it.path.contains("base", ignoreCase = true) }
-            .take(8)
+            .take(24)
         if (apkEntries.isEmpty()) return NestedApkExtraction(emptyList(), emptyList())
 
         val extracted = ArrayList<File>(apkEntries.size)

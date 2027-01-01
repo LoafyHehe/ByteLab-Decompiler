@@ -75,8 +75,9 @@ android {
   packaging {
     jniLibs {
       keepDebugSymbols += setOf("**/libbytelab_core.so")
+      excludes += setOf("lib/x86/**")
       if (project.findProperty("bytelab.experimentalArm64Only")?.toString()?.toBoolean() == true) {
-        excludes += setOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+        excludes += setOf("lib/armeabi-v7a/**", "lib/x86_64/**")
       }
     }
     resources {

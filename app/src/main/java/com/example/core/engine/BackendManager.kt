@@ -242,31 +242,11 @@ class BackendManager(
             )
         }
 
-        if (rawPath == null || !isZip) {
-            return ReconstructionOutput(
-                backend = BackendType.RAW_INFO,
-                title = node.displayName,
-                virtualPath = node.virtualPath,
-                content = buildString {
-                    appendLine("ByteLab Node Inspector")
-                    appendLine("Path       : ${node.virtualPath}")
-                    appendLine("Kind       : ${node.kind.label}")
-                    appendLine("Provenance : ${node.provenance.shortLabel}")
-                    appendLine("Confidence : ${(node.confidence * 100).toInt()}%")
-                    appendLine("Summary    : ${node.summary}")
-                },
-                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
-                confidence = node.confidence,
-                availableBackends = availableBackendsFor(node, classSummary),
-                durationMs = System.currentTimeMillis() - startMs
-            )
-        }
-
         if (node.kind == NodeKind.DEX_CLASS) {
             val content = buildString {
                 appendLine("ByteLab DEX Class Inspector")
                 appendLine("Virtual Path : ${node.virtualPath}")
-                appendLine("Source DEX   : $rawPath")
+                appendLine("Source DEX   : ${rawPath ?: workspaceArchive.name}")
                 classSummary?.let {
                     appendLine("Descriptor   : ${it.descriptor}")
                     appendLine("Package      : ${it.packageName}")
@@ -291,7 +271,29 @@ class BackendManager(
             )
         }
 
-        val read = archiveReader.readEntryBounded(workspaceArchive, rawPath, 192 * 1024)
+        val canReadPayload = workspaceArchive.exists() && workspaceArchive.isFile && (isZip && rawPath != null || !isZip)
+        if (!canReadPayload) {
+            return ReconstructionOutput(
+                backend = BackendType.RAW_INFO,
+                title = node.displayName,
+                virtualPath = node.virtualPath,
+                content = buildString {
+                    appendLine("ByteLab Node Inspector")
+                    appendLine("Path       : ${node.virtualPath}")
+                    appendLine("Kind       : ${node.kind.label}")
+                    appendLine("Provenance : ${node.provenance.shortLabel}")
+                    appendLine("Confidence : ${(node.confidence * 100).toInt()}%")
+                    appendLine("Summary    : ${node.summary}")
+                },
+                provenance = SourceProvenance.RECONSTRUCTED_METADATA,
+                confidence = node.confidence,
+                availableBackends = availableBackendsFor(node, classSummary),
+                durationMs = System.currentTimeMillis() - startMs
+            )
+        }
+
+        val effectiveRawPath = rawPath ?: workspaceArchive.name
+        val read = archiveReader.readEntryOrStandaloneBounded(workspaceArchive, effectiveRawPath, 512 * 1024)
         val bytes = read.bytes
 
         if (AxmlDecoder.isBinaryXml(bytes)) {
@@ -326,8 +328,8 @@ class BackendManager(
             )
         }
 
-        if (node.kind == NodeKind.RESOURCE_TABLE || rawPath.endsWith(".arsc")) {
-            val arscReport = inspectArscTable(rawPath, bytes, node.sizeBytes)
+        if (node.kind == NodeKind.RESOURCE_TABLE || effectiveRawPath.endsWith(".arsc")) {
+            val arscReport = inspectArscTable(effectiveRawPath, bytes, node.sizeBytes)
             return ReconstructionOutput(
                 backend = BackendType.RAW_INFO,
                 title = node.displayName,
@@ -451,7 +453,7 @@ class BackendManager(
         backend == BackendType.REACT_NATIVE -> if (node.rawArchivePath?.endsWith(".ts") == true || node.rawArchivePath?.endsWith(".tsx") == true) {
             SourceProvenance.ORIGINAL_SOURCE
         } else {
-            SourceProvenance.GENERATED_APPROXIMATION
+            SourceProvenance.DECOMPILED_REPRESENTATION
         }
         backend == BackendType.GODOT -> if (node.rawArchivePath?.endsWith(".pck") == true) {
             SourceProvenance.RECONSTRUCTED_METADATA

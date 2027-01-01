@@ -172,7 +172,8 @@ class SourceReconstructionEngine(
                 }
                 val afterArchiveKb = ResourceManager.measureUsedHeapKb()
 
-                val signals = metadataAnalyzer.summarizeArchive(entries)
+                var signals = metadataAnalyzer.summarizeArchive(entries)
+                var mutableEntries = entries
                 var manifestInfo: AxmlDecoder.ManifestInfo? = null
                 val diagnostics = ArrayList<String>()
                 if (signals.hasManifest && isZip) {
@@ -304,8 +305,10 @@ class SourceReconstructionEngine(
                         archiveReader = archiveReader,
                         isCancelled = { !jobContext.isActive }
                     )
+                    val extraNestedEntries = ArrayList<ArchiveEntryMeta>(256)
                     for ((idx, nestedApk) in extraction.nestedApkFiles.withIndex()) {
                         jobContext.ensureActive()
+                        val nestedOuterPath = extraction.nestedArchivePaths.getOrNull(idx) ?: nestedApk.name
                         runCatching {
                             val subEntries = archiveReader.listEntriesLazily(nestedApk)
                             if (manifestInfo == null && subEntries.any { it.path == "AndroidManifest.xml" }) {
@@ -313,7 +316,7 @@ class SourceReconstructionEngine(
                                 manifestInfo = AxmlDecoder.extractManifestSummary(AxmlDecoder.decode(mfRead.bytes))
                             }
                             subEntries.filter { !it.isDirectory && it.path.matches(CLASSES_DEX_REGEX) }
-                                .take(8)
+                                .take(24)
                                 .forEach { subDex ->
                                     val dexKey = "${nestedApk.name}_${subDex.path}"
                                     val outDex = File(tempDexDir, dexKey)
@@ -339,9 +342,36 @@ class SourceReconstructionEngine(
                                     )
                                     dexSummaries.add(summary)
                                 }
+                            // Expose nested APK bundles, manifests, native libs, resources, and scripts
+                            for (sub in subEntries) {
+                                if (sub.isDirectory) continue
+                                if (extraNestedEntries.size >= 4000) break
+                                val low = sub.path.lowercase()
+                                val shouldSurface = sub.path == "AndroidManifest.xml" ||
+                                    sub.path == "resources.arsc" ||
+                                    low.startsWith("assets/") ||
+                                    low.startsWith("lib/") ||
+                                    (low.startsWith("res/") && low.endsWith(".xml")) ||
+                                    low.endsWith(".bundle") ||
+                                    low.endsWith(".jsbundle") ||
+                                    low.endsWith(".hbc") ||
+                                    low.endsWith(".wasm") ||
+                                    low.endsWith(".py") || low.endsWith(".pyc") ||
+                                    low.endsWith(".lua") || low.endsWith(".luac") ||
+                                    low.endsWith(".pck")
+                                if (shouldSurface) {
+                                    extraNestedEntries.add(
+                                        sub.copy(path = "$nestedOuterPath!/${sub.path}")
+                                    )
+                                }
+                            }
                         }.onFailure { err ->
-                            diagnostics.add("Nested APK warning (${extraction.nestedArchivePaths.getOrNull(idx)}): ${err.message}")
+                            diagnostics.add("Nested APK warning ($nestedOuterPath): ${err.message}")
                         }
+                    }
+                    if (extraNestedEntries.isNotEmpty()) {
+                        mutableEntries = entries + extraNestedEntries
+                        signals = metadataAnalyzer.summarizeArchive(mutableEntries)
                     }
                 }
 
@@ -514,7 +544,6 @@ class SourceReconstructionEngine(
                 val swfInputs = ArrayList<ProjectStructureReconstructor.SwfTreeInput>()
                 var asarInput: ProjectStructureReconstructor.AsarTreeInput? = null
                 var tauriInput: ProjectStructureReconstructor.TauriTreeInput? = null
-                var mutableEntries = entries
 
                 if (!isZip) {
                     when {
@@ -565,6 +594,33 @@ class SourceReconstructionEngine(
                                 }
                                 pythonCount += asarMeta.count { it.path.endsWith(".py", true) || it.path.endsWith(".pyc", true) }
                                 luaCount += asarMeta.count { it.path.endsWith(".lua", true) || it.path.endsWith(".luac", true) }
+                            }
+                        }
+                        lowerName.endsWith(".bundle") ||
+                        lowerName.endsWith(".jsbundle") ||
+                        lowerName.endsWith(".bundle.js") ||
+                        lowerName.endsWith(".hbc") ||
+                        lowerName.endsWith(".hermes") -> {
+                            val head = runCatching {
+                                localFile.inputStream().use { inp ->
+                                    val arr = ByteArray(4096)
+                                    val n = inp.read(arr).coerceAtLeast(0)
+                                    arr.copyOf(n)
+                                }
+                            }.getOrDefault(ByteArray(0))
+                            val isHbc = com.example.core.engine.backends.HermesBytecodeParser.isHermesBytecode(head)
+                            if (isHbc || !signals.hasReactNative) {
+                                signals = signals.copy(
+                                    hasReactNative = true,
+                                    hasHermes = signals.hasHermes || isHbc ||
+                                        lowerName.endsWith(".hbc") || lowerName.endsWith(".hermes")
+                                )
+                            }
+                            if (head.isNotEmpty() && !isHbc) {
+                                val headText = String(head, Charsets.UTF_8)
+                                if (headText.contains("__d(") || headText.contains("react-native", ignoreCase = true)) {
+                                    stringSamples.add("react-native metro bundle")
+                                }
                             }
                         }
                     }

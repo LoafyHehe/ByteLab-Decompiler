@@ -35,18 +35,19 @@ object DeobfuscationEngine {
         val score: Int
     )
 
-    private val OBFUSCATED_IDENT = Regex("""\b([a-z]{1,2}|[A-Z]\d{2,4}|f\d+[a-zA-Z0-9]{0,4}|[a-z]\d{1,3})\b""")
+    private val OBFUSCATED_IDENT = Regex("""\b(_0x[0-9a-fA-F]{3,}|[a-z]{1,2}|[A-Z]\d{2,4}|f\d+[a-zA-Z0-9]{0,4}|[a-z]\d{1,3})\b""")
     private val METHOD_DECL = Regex("""(?:public|private|protected|internal|fun|static|\s)+([A-Za-z0-9_<>$]+)\s*\([^)]*\)""")
+    private val QUOTED_LITERAL_REGEX = Regex(""""([A-Za-z0-9+/=]{12,}|(?:[0-9a-fA-F]{2}){6,})"|"([^"\\]*\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})[^"]*)"""")
 
     /**
-     * Inspects decompiled Java/Kotlin/C#/Smali source and builds semantic rename suggestions
-     * plus an annotated preview with inferred identifier names applied.
+     * Inspects decompiled Java/Kotlin/C#/Smali/JS source and builds semantic rename suggestions
+     * plus an annotated preview with inferred identifier names and decoded strings applied.
      */
     fun analyzeAndSuggestRenames(code: String, className: String = "ObfuscatedClass"): DeobfuscationReport {
         if (code.isBlank()) {
             return DeobfuscationReport(className, 0, emptyList(), "")
         }
-        val sample = if (code.length > 120_000) code.substring(0, 120_000) else code
+        val sample = if (code.length > 400_000) code.substring(0, 400_000) else code
         val suggestions = LinkedHashMap<String, RenameSuggestion>()
 
         // 1. Class-level semantic inference from superclass, interfaces, and string literals
@@ -70,7 +71,7 @@ object DeobfuscationEngine {
             val line = lines[i].trim()
             val m = METHOD_DECL.find(line) ?: continue
             val mName = m.groupValues[1]
-            if (mName.length > 3 && !Regex("""^[A-Za-z]\d+$""").matches(mName)) continue
+            if (mName.length > 3 && !Regex("""^(?:_0x[0-9a-fA-F]+|[A-Za-z]\d+)$""").matches(mName)) continue
             if (mName in setOf("if", "for", "while", "get", "set", "run", "add", "put", "map", "log", "to", "of", "on")) continue
 
             val block = lines.subList(i, minOf(lines.size, i + 18)).joinToString("\n")
@@ -86,24 +87,25 @@ object DeobfuscationEngine {
             }
         }
 
-        // 3. Field / variable frequency scan for remaining single/double-letter symbols
+        // 3. Field / variable frequency scan for remaining short or _0x JS symbols
         val obfTokens = OBFUSCATED_IDENT.findAll(sample).map { it.value }.toSet()
         val lower = sample.lowercase(Locale.US)
-        if ("retrofit" in lower || "okhttp" in lower) {
-            obfTokens.firstOrNull { !suggestions.containsKey(it) && it.length <= 2 && it !in listOf("i", "j", "k", "id", "io") }?.let { tok ->
-                suggestions[tok] = RenameSuggestion(tok, "apiClient", "Field/Var", "Co-occurs with HTTP/Retrofit calls", 0.68f)
+        if ("retrofit" in lower || "okhttp" in lower || "fetch(" in lower || "xmlhttprequest" in lower) {
+            obfTokens.firstOrNull { !suggestions.containsKey(it) && (it.length <= 2 || it.startsWith("_0x")) && it !in listOf("i", "j", "k", "id", "io") }?.let { tok ->
+                suggestions[tok] = RenameSuggestion(tok, "apiClient", "Field/Var", "Co-occurs with HTTP/Network calls", 0.68f)
             }
         }
-        if ("cipher" in lower || "secretkeyspec" in lower) {
-            obfTokens.firstOrNull { !suggestions.containsKey(it) && it.length <= 2 && it !in listOf("i", "j", "k", "iv") }?.let { tok ->
-                suggestions[tok] = RenameSuggestion(tok, "cryptoHelper", "Field/Var", "Co-occurs with javax.crypto.Cipher", 0.70f)
+        if ("cipher" in lower || "secretkeyspec" in lower || "cryptojs" in lower) {
+            obfTokens.firstOrNull { !suggestions.containsKey(it) && (it.length <= 2 || it.startsWith("_0x")) && it !in listOf("i", "j", "k", "iv") }?.let { tok ->
+                suggestions[tok] = RenameSuggestion(tok, "cryptoHelper", "Field/Var", "Co-occurs with crypto / Cipher", 0.70f)
             }
         }
 
-        var rewritten = sample.take(40_000)
+        var rewritten = sample.take(400_000)
         for ((obf, sug) in suggestions) {
             rewritten = rewritten.replace(Regex("""\b${Regex.escape(obf)}\b"""), "${sug.suggestedName} /*$obf*/")
         }
+        rewritten = annotateDecodedStringLiterals(rewritten)
 
         val header = buildString {
             appendLine("// ByteLab Heuristic Deobfuscator (#13) — $className")
@@ -120,6 +122,61 @@ object DeobfuscationEngine {
             suggestions = suggestions.values.toList(),
             rewrittenPreview = header + rewritten
         )
+    }
+
+    private fun annotateDecodedStringLiterals(code: String): String {
+        var count = 0
+        return QUOTED_LITERAL_REGEX.replace(code) { m ->
+            if (count >= 120) return@replace m.value
+            val b64OrHex = m.groupValues[1]
+            val jsEsc = m.groupValues[2]
+            val decoded = when {
+                b64OrHex.isNotEmpty() -> {
+                    val hexBytes = decodeHexOrNull(b64OrHex)
+                    val candidateBytes = hexBytes ?: runCatching {
+                        if (b64OrHex.length % 4 == 0 || b64OrHex.endsWith("=")) {
+                            Base64.getDecoder().decode(b64OrHex)
+                        } else null
+                    }.getOrNull()
+                    if (candidateBytes != null && candidateBytes.size >= 4 && readabilityScore(candidateBytes) > 0) {
+                        String(candidateBytes, StandardCharsets.UTF_8).replace("*/", "* /")
+                    } else null
+                }
+                jsEsc.isNotEmpty() -> unescapeSimpleJs(jsEsc).takeIf { it != jsEsc && it.length >= 2 }
+                else -> null
+            }
+            if (decoded != null) {
+                count++
+                "${m.value} /* decoded: \"$decoded\" */"
+            } else {
+                m.value
+            }
+        }
+    }
+
+    private fun unescapeSimpleJs(s: String): String {
+        val sb = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            if (s[i] == '\\' && i + 3 < s.length && s[i + 1] == 'x') {
+                val code = s.substring(i + 2, i + 4).toIntOrNull(16)
+                if (code != null && code in 32..126) {
+                    sb.append(code.toChar())
+                    i += 4
+                    continue
+                }
+            } else if (s[i] == '\\' && i + 5 < s.length && s[i + 1] == 'u') {
+                val code = s.substring(i + 2, i + 6).toIntOrNull(16)
+                if (code != null && code in 32..0xD7FF) {
+                    sb.append(code.toChar())
+                    i += 6
+                    continue
+                }
+            }
+            sb.append(s[i])
+            i++
+        }
+        return sb.toString()
     }
 
     /**

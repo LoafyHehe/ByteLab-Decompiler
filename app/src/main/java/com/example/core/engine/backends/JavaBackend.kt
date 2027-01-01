@@ -91,8 +91,9 @@ class JavaBackend(
         var usedFastDecompiler = false
 
         if (cachedSourceFile.exists() && cachedSourceFile.length() > 0) {
-            javaCode = runCatching { cachedSourceFile.readText(Charsets.UTF_8) }.getOrNull()
-            if (javaCode != null) {
+            val candidate = runCatching { cachedSourceFile.readText(Charsets.UTF_8) }.getOrNull()
+            if (candidate != null && matchesTargetClass(candidate, targetBinaryName)) {
+                javaCode = candidate
                 usedPreload = true
                 notes.add("Loaded from disk-backed pre-loaded storage (instantaneous, < 1ms, 0 MB heap).")
             }
@@ -111,6 +112,16 @@ class JavaBackend(
                     notes.add("Decompiled via FastJavaDecompiler (${dexFile.name}, direct bytecode reconstruction, 0-JADX).")
                     break
                 }
+            }
+        }
+
+        // 2.5. If FastJavaDecompiler couldn't match inner/synthetic class directly, try bounded JADX
+        if (javaCode == null && candidateDexFiles.isNotEmpty()) {
+            val jadxHit = tryDecompileWithJadx(candidateDexFiles, targetBinaryName, notes)
+            if (jadxHit != null) {
+                javaCode = jadxHit.first
+                matchedDexName = jadxHit.second
+                usedFastDecompiler = true
             }
         }
 
@@ -134,7 +145,7 @@ class JavaBackend(
         }
 
         val full = header + javaCode.orEmpty()
-        val maxChars = 180_000
+        val maxChars = 1_200_000
         val truncated = full.length > maxChars
 
         val usedHighSpeed = usedPreload || usedFastDecompiler
@@ -150,7 +161,7 @@ class JavaBackend(
                 else -> 0.62f
             },
             isTruncated = truncated,
-            truncationNote = if (truncated) "Output capped at 180 KB chars for low-memory safety." else null,
+            truncationNote = if (truncated) "Output capped at 1.2M chars for low-memory safety." else null,
             metadataNotes = notes,
             availableBackends = buildList {
                 add(BackendType.JAVA)
@@ -186,7 +197,7 @@ class JavaBackend(
         }
         if (cachedSourceFile.exists() && cachedSourceFile.length() > 0L) {
             val cached = runCatching { cachedSourceFile.readText(Charsets.UTF_8) }.getOrNull()
-            if (!cached.isNullOrBlank()) {
+            if (!cached.isNullOrBlank() && matchesTargetClass(cached, targetBinaryName)) {
                 return cached to "disk-cache ($primaryDexName)"
             }
         }
@@ -352,6 +363,20 @@ class JavaBackend(
             .replace('/', '.')
             .removePrefix("default_package.")
         return pkgAndClass.takeIf { it.isNotBlank() && !it.contains(' ') }
+    }
+
+    private fun matchesTargetClass(source: String, targetBinaryName: String): Boolean {
+        val simple = targetBinaryName.substringAfterLast('.')
+        val pkg = targetBinaryName.substringBeforeLast('.', "")
+        val pkgOk = pkg.isBlank() || pkg == "(default)" || source.contains("package $pkg;")
+        if (!pkgOk) return false
+        return source.contains("class $simple ") ||
+            source.contains("class $simple{") ||
+            source.contains("interface $simple ") ||
+            source.contains("interface $simple{") ||
+            source.contains("enum $simple ") ||
+            source.contains("enum $simple{") ||
+            source.contains("@interface $simple ")
     }
 
     companion object {
