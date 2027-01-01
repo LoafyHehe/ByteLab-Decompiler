@@ -219,32 +219,50 @@ std::string xor_sweep_file_json(const char* path, int min_printable_len) {
         std::string preview;
         bool high_signal;
     };
-    std::vector<XorHit> hits;
-    hits.reserve(32);
+    std::vector<XorHit> high_hits;
+    std::vector<XorHit> low_hits;
+    high_hits.reserve(32);
+    low_hits.reserve(32);
 
     for (uint16_t key = 1; key <= 255; ++key) {
         xor_buffer_range(raw.data(), decoded.data(), n, static_cast<uint8_t>(key));
         size_t run_start = 0;
         size_t run_len = 0;
+        size_t per_key_hits = 0;
+        auto flush_run = [&]() {
+            if (run_len >= min_len && per_key_hits < 4) {
+                const size_t take = std::min<size_t>(run_len, 96);
+                std::string text(reinterpret_cast<const char*>(decoded.data() + run_start), take);
+                const bool sig = has_interesting_indicator(text);
+                if (sig && high_hits.size() < 128) {
+                    high_hits.push_back(XorHit{static_cast<uint8_t>(key), run_start, std::move(text), true});
+                    ++per_key_hits;
+                } else if (!sig && run_len >= min_len + 8 && low_hits.size() < 64) {
+                    low_hits.push_back(XorHit{static_cast<uint8_t>(key), run_start, std::move(text), false});
+                    ++per_key_hits;
+                }
+            }
+            run_len = 0;
+        };
         for (size_t i = 0; i < n; ++i) {
             if (is_printable_ascii(decoded[i])) {
                 if (run_len == 0) run_start = i;
                 ++run_len;
             } else {
-                if (run_len >= min_len) {
-                    const size_t take = std::min<size_t>(run_len, 96);
-                    std::string text(reinterpret_cast<const char*>(decoded.data() + run_start), take);
-                    const bool sig = has_interesting_indicator(text);
-                    if (sig || run_len >= min_len + 8) {
-                        hits.push_back(XorHit{static_cast<uint8_t>(key), run_start, std::move(text), sig});
-                        if (hits.size() >= 64) break;
-                    }
-                }
-                run_len = 0;
+                flush_run();
+                if (per_key_hits >= 4) break;
             }
         }
-        if (hits.size() >= 64) break;
+        if (per_key_hits < 4) {
+            flush_run();
+        }
+        if (high_hits.size() >= 128) break;
     }
+
+    std::vector<XorHit> hits;
+    hits.reserve(high_hits.size() + low_hits.size());
+    for (auto& h : high_hits) hits.push_back(std::move(h));
+    for (auto& h : low_hits) hits.push_back(std::move(h));
 
     std::sort(hits.begin(), hits.end(), [](const XorHit& a, const XorHit& b) {
         if (a.high_signal != b.high_signal) return a.high_signal > b.high_signal;
